@@ -22,6 +22,7 @@ use bevy::pbr::{DistanceFog, ScreenSpaceAmbientOcclusion};
 use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::view::ColorGrading;
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
@@ -69,7 +70,7 @@ fn garage_app() -> App {
             crate::SimPlugin,
             crate::damage_cam::delivery::offline_clock,
             crate::flow::plugin,
-            crate::render_policy::plugin,
+            (crate::render_policy::plugin, crate::sky::plugin),
             crate::view::plugin,
             crate::geometry_lod::plugin,
             crate::track::view_plugin,
@@ -253,7 +254,7 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// player relies on it: a pipeline that is not there is a freeze, or a missing floor or tank, as the
 /// start screen opens. Mutants: a part of the room or a cut mesh with no specimen, an eye that is no
 /// `camera::window_view`, one with no light of a sky, one whose light is made as the screen opens,
-/// which its first frame is drawn without, one with a curve that no camera of the rig has, or a
+/// which its first frame is drawn without, one with a last pass that no camera of the rig has, or a
 /// camera of the rig that Bevy skips.
 #[test]
 fn the_garage_draws_nothing_the_warm_up_lacks() {
@@ -389,12 +390,12 @@ fn key(world: &World, view: Entity) -> impl PartialEq + std::fmt::Debug + use<> 
 }
 
 /// What `view` puts into the choice of its last pass, as Bevy reads it
-/// (`bevy_core_pipeline::tonemapping::prepare_view_tonemapping_pipelines`), its colour grading apart,
-/// which no view of the game has.
+/// (`bevy_core_pipeline::tonemapping::prepare_view_tonemapping_pipelines`).
 fn last_pass(world: &World, view: Entity) -> impl PartialEq + std::fmt::Debug + use<> {
     let view = world.entity(view);
     (
         view.get::<Tonemapping>().copied(),
+        view.get::<ColorGrading>().cloned(),
         view.get::<DebandDither>().copied(),
         view.contains::<Hdr>(),
     )

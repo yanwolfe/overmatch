@@ -28,7 +28,9 @@ profiler instead (`build-remote.sh` says how it differs from the release's); its
 DRIVE prices one drive workload (`scripts/aws/drive/`, read by `drive_price.py`, which owns what a
 workload is and what is read from it) on a server with the hosted allocation to itself: the same
 two machines as RUN, booted without an archive; the operator uploads each its BUILD archive and
-`deliver` verifies, unpacks and starts it. The server runs the workload's levers and the harness
+`deliver` verifies and unpacks it, and `bring-map` puts the workload's own copy of the played map over
+the build's (`drive_price.placed`). So a build that plays another map than this checkout's is refused
+before anything is created (`plays_this_map`). The server runs the workload's levers and the harness
 script of its `--trajectory` (`drive_price.trajectory`); every client starts at once on the second
 machine, maintaining its input slot, so the
 server's two CPUs carry the server, journald and the 1 Hz sampler and nothing of the clients.
@@ -108,7 +110,8 @@ the rule if it changed (`SshAccess`), and a transfer whose connection is cut sta
 
 OUT: every command but `teardown` requires `--out`, made and proved writable before anything is
 paid for; what a caller keeps is written there and on stdout, all of it through `scrub`: the report
-and its numbers, the journals (gzipped), a drive's tick rows and profile, a build's archives. A
+and its numbers, the journals (gzipped), a drive's tick rows and profile, and as they are a drive's two
+map files and a build's archives. A
 drive keeps its server journal as soon as it is read, a run its journals once its windows are
 counted: a refusal after that (a drive with no whole observation, a client's missing records)
 leaves them, and a run refused while counting its windows leaves none.
@@ -130,9 +133,9 @@ exists); 2 a malformed setting; 3 harness resources may be left (run `teardown`)
 from __future__ import annotations
 
 import argparse
-import base64
 import gzip
 import hashlib
+import io
 import ipaddress
 import json
 import math
@@ -170,7 +173,7 @@ NET_TIMING = "assets/net_timing.ron"
 BATTLE_MODE = "assets/modes/battle.ron"
 TRIPLE = "x86_64-unknown-linux-gnu"
 # The server's UDP port: src/net/server.rs PORT, fixed, no lever.
-PORT = drive_price.PORT
+PORT = drive_price.ENDPOINT[1]
 AMI_PARAMETER = "/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 AMI_NAME = re.compile(r"ubuntu/images/hvm-ssd-gp3/ubuntu-[a-z]+-26\.04-amd64-server-[0-9.]+")
 # The account's Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instance quota here, vCPUs.
@@ -563,6 +566,7 @@ def preflight_drive(s: Settings) -> Plan:
                       "checkout's HEAD; build again")
     if diff.returncode != 0:
         raise Refused(f"cannot compare the archive's shipped sources: git diff exit {diff.returncode}: {diff.stderr.strip()}")
+    plays_this_map(built, f"the archives' commit {built[:10]}")
     archives, uploads = build_archives(s.archives)
     combat = fits_combat(s.workload)
     place = cloud([s.server_type, s.client_type])
@@ -649,11 +653,29 @@ def fields_the_clients(each: Arm, clients: int) -> None:
                       "build the arm from a commit that does")
 
 
+def plays_this_map(commit: str, where: str) -> None:
+    """Refuse a build whose map is not this checkout's: a workload's houses stand in a copy of this
+    checkout's, which takes the place of the build's own on the rented machines. How the sky looks
+    (`view/`) may differ: no server reads it."""
+    land = drive_price.ground.played()
+    try:
+        theirs = drive_price.ground.map_id(git("show", f"{commit}:src/map.rs"))
+    except ValueError as error:
+        raise Refused(f"{where}: {error}") from error
+    if theirs != land.name:
+        raise Refused(f"{where} plays the map {theirs}, and this checkout {land.name}; a workload's houses stand on this checkout's")
+    folder = f"assets/maps/{land.name}"
+    if changed := git("diff", "--name-only", commit, "--", folder, f":(exclude){folder}/view").split():
+        raise Refused(f"{where} has another {land.name} than this checkout: {', '.join(changed)}")
+
+
 def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
     if s.session_s > CLIENT_SECONDS:
         raise Refused(f"session {s.session_s} s exceeds the client script cap {CLIENT_SECONDS} s")
     for drive in drives:
         fields_the_clients(drive.arm, drive.workload["clients"])
+    for each in {drive.arm.name: drive.arm for drive in drives}.values():
+        plays_this_map(each.commit, f"arm {each.name}")
     script = machine_script()
     aws("sts", "get-caller-identity")
     combat = min(fits_combat(drive.workload) for drive in drives)
@@ -1757,6 +1779,21 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
         raise Refused(f"{len(failed)} of {len(drives)} drives failed: {', '.join(failed)}{cleanup}")
 
 
+def bring_map(workload: dict, machines: tuple[Machine, ...], out: Path) -> None:
+    """The played map with the workload's houses, over the delivered build's own on each machine, and kept
+    in `out`: the drive's price holds for this map alone."""
+    out.mkdir(parents=True, exist_ok=True)
+    kept = out / "map.tar.gz"
+    with tarfile.open(kept, "w:gz") as pack:
+        for name, text in workload["map_files"].items():
+            entry = tarfile.TarInfo(f"assets/maps/{workload['map']}/{name}")
+            entry.size = len(text.encode())
+            pack.addfile(entry, io.BytesIO(text.encode()))
+    for machine in machines:
+        machine.copy(str(kept), ":map.tar.gz")
+        machine.drive("bring-map", "map.tar.gz")
+
+
 def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, host: dict[str, str], archive: str,
               archives: dict[str, tuple[str, str]], built: str, out: Path,
               round_number: int | None = None, arm_name: str | None = None) -> None:
@@ -1764,6 +1801,7 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     fresh clients, the observation, and its readings, scrubbed, into `out`."""
     for machine in (server, client):
         machine.drive("deliver", archive, archives[machine.role][1].split()[0])
+    bring_map(workload, (server, client), out)
     if s.perf:
         say("server: " + server.drive("perf-install", timeout=PERF_INSTALL_TIMEOUT_S).strip().splitlines()[-1])
     # The server reads its script where `drive-machine.sh` writes it.
@@ -2171,7 +2209,7 @@ def main(argv: list[str] | None = None) -> int:
     drive.add_argument("--client-type", required=True, type=machine_type)
     drive.add_argument("--workload", required=True, type=Path, help="scripts/aws/drive/<name>.json")
     drive.add_argument("--trajectory", type=count(0), default=0,
-                       help="which of the workload's `nudges_m` (default 0, as authored); a session drives all")
+                       help="which of the workload's `nudges_m` (default 0, unnudged); a session drives all")
     drive.add_argument("--out", required=True, type=Path,
                        help="where the report, its numbers, the journal, tick rows and profile go")
     drive.add_argument("--perf", action="store_true",

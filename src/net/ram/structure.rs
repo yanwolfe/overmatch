@@ -11,20 +11,28 @@
 //! across grade; chunks built below it are counted apart. The volume-weighted displacement of what
 //! a body still carries above grade is read beside it, for a reader judging the limit.
 //!
-//! PANEL. The construction component the approaching tank meets first: the element that a ray
-//! along the recipe's heading from any point of the tank's collision construction enters first.
-//! Chosen before play from the heading and the two geometries, never by the construction's shape.
-//! Its face is the plane that ray enters through, clipped at grade; the opening is that face's
-//! area over the panel's chunks not in place.
+//! PANEL. The construction component the approaching tank meets first: that of the element the tank
+//! touches first along the recipe's heading ([`Panel::met`]). Chosen before play from the heading and
+//! the two geometries, never by the construction's shape. Its face is the element's where they touch,
+//! of several the one most square to the heading, clipped at grade; the opening is that face's area
+//! over the panel's chunks not in place.
 
+use avian3d::{collision::collider::contact_query::time_of_impact, prelude::Collider};
 use bevy::prelude::*;
 use serde::Serialize;
 
-use crate::construction::{
-    ConstructionKind,
-    breakage::{Breakage, GRADE_M, Piece},
-    fracture::{Block, Fate},
+use crate::{
+    construction::{
+        ConstructionKind,
+        breakage::{Breakage, GRADE_M, Piece},
+        fracture::{Block, Fate},
+    },
+    tank::CollisionSolid,
 };
+
+/// Resolution: faces whose distances from a touch differ by less than this, m, are touched alike: a
+/// shape cast's rounding over an approach of tens of metres, and far under any thickness built.
+const TOUCH_M: f32 = 1e-3;
 
 /// The panel the approach meets.
 #[derive(Serialize)]
@@ -33,7 +41,7 @@ pub(super) struct Panel {
     component: u16,
     /// The component's authored name.
     name: String,
-    /// Where the approach ray enters it, and its face's outward normal, construction frame.
+    /// Where the tank first touches it, and its face's outward normal, construction frame.
     at: [f32; 3],
     normal: [f32; 3],
     /// The face's area above grade, m².
@@ -41,13 +49,15 @@ pub(super) struct Panel {
 }
 
 impl Panel {
-    /// The component whose element a ray from one of `origins` along unit `heading` (construction
-    /// frame) enters first, the first origin's lowest element on a tie, and how far that ray runs
-    /// before it enters, m. Refused, naming the recipe field, for a construction with no breakable
-    /// matter above grade and for rays that meet no element or a face with no area above grade.
+    /// The component whose element `tank` touches first as it moves along unit `heading`, and how far it
+    /// moves, m. `tank` is its convex solids, its root standing at `from` in the construction's frame, clear
+    /// of it: between its tracks a tank reaches less far forward, and higher, than one hull round them all.
+    /// Refused, naming the recipe field, for a construction with no breakable matter above grade and for
+    /// a tank that meets no element or a face with no area above grade.
     pub(super) fn met(
         kind: &ConstructionKind,
-        origins: impl IntoIterator<Item = Vec3>,
+        tank: &[CollisionSolid],
+        from: Isometry3d,
         heading: Vec3,
     ) -> Result<(Self, f32), &'static str> {
         if !(kind.layout.chunks.iter())
@@ -58,15 +68,42 @@ impl Panel {
         let missed =
             "a heading_deg whose approach meets a panel of the instance with face area above grade";
         let blocks = &kind.layout.element_blocks;
-        let (element, ahead_m, at, normal) = (origins.into_iter())
-            .flat_map(|origin| {
-                (blocks.iter().enumerate()).filter_map(move |(k, block)| {
-                    let (d, n) = block.entry_face(origin, heading)?;
-                    Some((k, d, origin + heading * d, n))
+        let still = (Vec3::ZERO, Quat::IDENTITY);
+        let (element, touch) = (blocks.iter().enumerate())
+            .flat_map(|(k, block)| {
+                let element =
+                    Collider::convex_hull(&block.points).expect("a block is a closed solid");
+                (tank.iter()).filter_map(move |solid| {
+                    let pose = from * solid.pose;
+                    time_of_impact(
+                        &solid.hull,
+                        pose.translation.into(),
+                        pose.rotation,
+                        heading,
+                        &element,
+                        still.0,
+                        still.1,
+                        Vec3::ZERO,
+                        f32::MAX,
+                    )
+                    .expect("two convex hulls cast")
+                    .map(|touch| (k, touch))
                 })
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .min_by(|(_, a), (_, b)| a.time_of_impact.total_cmp(&b.time_of_impact))
             .ok_or(missed)?;
+        // The touch lies on or under every face, so the nearest is the one it is least under.
+        let facing = (blocks[element].planes.iter())
+            .filter(|(normal, _)| normal.dot(heading) < 0.0)
+            .map(|&(normal, offset)| (normal, normal.dot(touch.point2) - offset));
+        let nearest = (facing.clone())
+            .map(|(_, over_m)| over_m)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let (normal, over_m) = facing
+            .filter(|&(_, over_m)| over_m > nearest - TOUCH_M)
+            .min_by(|(a, _), (b, _)| a.dot(heading).total_cmp(&b.dot(heading)))
+            .expect("a closed solid has a face toward any heading");
+        let at = touch.point2 - normal * over_m;
         let component = kind.asset.elements[element].component;
         let face_m2 = (kind.asset.elements.iter().zip(blocks))
             .filter(|(element, _)| element.component == component)
@@ -82,7 +119,7 @@ impl Panel {
             normal: normal.to_array(),
             face_m2,
         };
-        Ok((panel, ahead_m))
+        Ok((panel, touch.time_of_impact))
     }
 }
 
@@ -217,12 +254,65 @@ pub(super) mod tests {
     use super::*;
     use crate::construction::tests::column_construction_from;
 
-    /// Fixture: a column of three unit cubes standing 1 m below grade, and a ray along +X at
-    /// 1 m over grade meeting its west face.
+    /// Fixture: the box from `min` to `max` about the root, a hull that stands there turned a quarter and
+    /// off its own origin, as a tank's part may.
+    pub(in crate::net::ram) fn box_solid(min: Vec3, max: Vec3) -> CollisionSolid {
+        let pose = Isometry3d::new(min, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let corners: Vec<Vec3> = (0..8)
+            .map(|k| Vec3::select(BVec3::new(k & 1 > 0, k & 2 > 0, k & 4 > 0), max, min))
+            .map(|corner| pose.inverse() * corner)
+            .collect();
+        CollisionSolid {
+            hull: Collider::convex_hull(&corners).expect("a box is solid"),
+            pose,
+        }
+    }
+
+    /// Fixture: what a hull 4 m wide meets as it moves along +X, its nose at x −5 a metre over grade.
+    fn met_by_a_wide_hull(kind: &ConstructionKind) -> (Panel, f32) {
+        let hull = box_solid(Vec3::new(-11.0, 0.5, -2.0), Vec3::new(-5.0, 1.5, 2.0));
+        Panel::met(kind, &[hull], Isometry3d::IDENTITY, Vec3::X).expect("the hull meets the column")
+    }
+
+    /// Fixture: a column of three unit cubes standing 1 m below grade, met on its west face.
     pub(in crate::net::ram) fn column_panel() -> Panel {
+        met_by_a_wide_hull(&column_construction_from(-1.0)).0
+    }
+
+    /// THE HULL'S WHOLE OUTLINE MEETS: a target thinner than the hull is wide, with no corner of the
+    /// hull before it, is met on the face toward the hull, after the free distance between them. The run-up
+    /// is laid from it, so a post or a trunk stands the contact's gap from the nose and not within
+    /// it. A mutant casting the hull's corners alone finds no panel.
+    #[test]
+    fn a_target_between_the_hulls_corners_is_met_on_its_near_face() {
         let kind = column_construction_from(-1.0);
-        let met = Panel::met(&kind, [Vec3::new(-5.0, 1.0, 0.0)], Vec3::X);
-        met.expect("the column faces the ray").0
+        let west = kind.bounds().0.x;
+        let (panel, ahead_m) = met_by_a_wide_hull(&kind);
+        assert!(Vec3::from(panel.normal).dot(Vec3::NEG_X) > 0.999_999);
+        assert!((panel.at[0] - west).abs() < 1e-4, "{:?}", panel.at);
+        assert!((ahead_m - (west + 5.0)).abs() < 1e-3, "{ahead_m}");
+    }
+
+    /// WHAT STANDS BETWEEN THE TRACKS IS MET BY THE NOSE: the free distance to it is the nose's, not that
+    /// of the tracks beside it, which reach further forward. A pass from rest relies on it: its gap is
+    /// centimetres, and measured from the tracks the tank would come from a metre off. A mutant that
+    /// casts one hull round the whole tank reads the tracks'.
+    #[test]
+    fn a_target_between_the_tracks_is_met_by_the_nose() {
+        let kind = column_construction_from(-1.0);
+        let west = kind.bounds().0.x;
+        // Fixture: tracks a metre ahead of the nose, wider apart than the unit column is wide.
+        let track = |z: f32| {
+            box_solid(
+                Vec3::new(-11.0, 0.0, z - 0.25),
+                Vec3::new(-5.0, 1.0, z + 0.25),
+            )
+        };
+        let nose = box_solid(Vec3::new(-11.0, 0.5, -1.5), Vec3::new(-6.0, 1.5, 1.5));
+        let tank = [track(-1.75), nose, track(1.75)];
+        let (_, ahead_m) = Panel::met(&kind, &tank, Isometry3d::IDENTITY, Vec3::X)
+            .expect("the nose meets the column");
+        assert!((ahead_m - (west + 6.0)).abs() < 1e-3, "{ahead_m}");
     }
 
     /// HOW MUCH STANDS: a chunk is in place while every corner lies within the one limit of where
@@ -316,8 +406,7 @@ pub(super) mod tests {
     #[test]
     fn the_share_reads_each_chunk_whole_as_baked() {
         let kind = column_construction_from(-1.6);
-        let (panel, _) = Panel::met(&kind, [Vec3::new(-5.0, 1.0, 0.0)], Vec3::X)
-            .expect("the column faces the ray");
+        let (panel, _) = met_by_a_wide_hull(&kind);
         let root = Breakage::new(kind, 3);
         assert!(
             matches!(

@@ -110,7 +110,7 @@ fn bricks(kind: &ConstructionKind, c: usize, matter: &Matter, rng: &mut ViewRng)
     let bond = matter.bond;
     let (head, course) = (bond.head_m.0, bond.course_m.0);
     let block = &kind.layout.blocks[c];
-    let halves = kind.dressing.halves.of_chunk(c);
+    let halves = kind.dressing().halves.of_chunk(c);
     let wall = Wall::of(kind, c);
     let along = (block.points.iter())
         .map(|p| p.dot(wall.axes.x_axis))
@@ -338,7 +338,7 @@ pub(super) fn parts(
     };
     let volume = (kind.layout.blocks[c].matter(bevy::math::DVec3::ZERO)).volume as f32;
     let mut room = (matter.shed.loose_bulking - matter.units.rubble.bulking) * volume;
-    let mut halves: Vec<(usize, Solid)> = (kind.dressing.halves.of_chunk(c).iter())
+    let mut halves: Vec<(usize, Solid)> = (kind.dressing().halves.of_chunk(c).iter())
         .map(Solid::of)
         .enumerate()
         .collect();
@@ -417,7 +417,7 @@ mod tests {
                 let inside = |block: &Block, at: Vec3, by: f32| {
                     (block.planes.iter()).all(|(normal, offset)| normal.dot(at) - offset < -by)
                 };
-                let cut = kind.dressing.halves.of_chunk(c);
+                let cut = kind.dressing().halves.of_chunk(c);
                 let holds = whole.matter(DVec3::ZERO).volume as f32;
                 let halves = parts.halves.iter().map(|(_, half)| half.volume);
                 let clumps = parts.clumps.iter().map(|clump| clump.solid.volume);

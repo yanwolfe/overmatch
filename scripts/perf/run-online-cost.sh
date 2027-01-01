@@ -72,7 +72,9 @@
 #   src/net/harness.rs; default `drive: Idle, aim: Sweep(radius_m: 800, rate_rad_s: 1.28)`: parked, turret sweeping, no fire), BASE_FIELDS
 #   (`pen_cam_corner: Off, kill_cam: Off,`), SERVER_ENV (env words for a LOCAL server, e.g.
 #   `OVERMATCH_BOT=10`; it always gets OVERMATCH_SERVER_BIND=127.0.0.1, so it never listens on the
-#   network and the host firewall has nothing to ask), STATS_PERIOD_S (the local server's
+#   network and the host firewall has nothing to ask, and the plan one-sky.ron, so that its first
+#   Battle is under the same sky in every run; a deployment draws its own, and either's log names
+#   it: `server: Battle 1 under …`), STATS_PERIOD_S (the local server's
 #   OVERMATCH_SERVER_STATS_S, default 1, 0 unset: a deployment gets it from session.sh deploy).
 
 set -eu
@@ -284,7 +286,7 @@ condition_gates() {
 
 {
   echo "target: $ADDR${DEPLOYMENT:+ (Edgegap deployment $DEPLOYMENT)}"
-  [[ "$TARGET" == local ]] && echo "local server: $BIN/overmatch-server  env [OVERMATCH_SERVER_BIND=127.0.0.1 OVERMATCH_SERVER_STATS_S=$STATS_PERIOD_S $SERVER_ENV]"
+  [[ "$TARGET" == local ]] && echo "local server: $BIN/overmatch-server  env [OVERMATCH_SERVER_BIND=127.0.0.1 OVERMATCH_CAPTURE=one-sky.ron OVERMATCH_SERVER_STATS_S=$STATS_PERIOD_S $SERVER_ENV]"
   echo "base video fields: $BASE_FIELDS"
   echo "measured client: OVERMATCH_WINDOW=$FRAME_RUN_WINDOW script (duration_s: $SIM_SECONDS, $CLIENT_WORKLOAD); load clients: GPU-less, script (duration_s: $SIM_SECONDS, $LOAD_WORKLOAD)"
   echo "client network: nettop -P -p <measured pid> -x at the window's edges, rates over the stream span"
@@ -298,7 +300,8 @@ if [[ "$TARGET" == local ]]; then
   fi
   stats_env=()
   (( STATS_PERIOD_S > 0 )) && stats_env=("OVERMATCH_SERVER_STATS_S=$STATS_PERIOD_S")
-  env BEVY_ASSET_ROOT="$ASSET_ROOT" OVERMATCH_SERVER_BIND=127.0.0.1 "${stats_env[@]}" ${=SERVER_ENV} \
+  env BEVY_ASSET_ROOT="$ASSET_ROOT" OVERMATCH_SERVER_BIND=127.0.0.1 \
+    OVERMATCH_CAPTURE="$REPO/scripts/perf/one-sky.ron" "${stats_env[@]}" ${=SERVER_ENV} \
     "$BIN/overmatch-server" >"$OUT/server.log" 2>&1 &
   SERVER_PID=$!
   for _ in {1..150}; do

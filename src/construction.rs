@@ -5,6 +5,8 @@
 //! the joints between chunks and the chunks the ground holds. No game code builds or edits one; the bake is `tools/`, which the game
 //! never depends on. Read once at startup into the map's [`ConstructionLibrary`], validated there
 //! (ADR-0011), and folded into the map's content digest, so two peers spawn the same construction state.
+//! What it wears and is drawn in lies in files beside it, which only a process that draws reads
+//! ([`ConstructionLibrary::dress`]).
 //!
 //! THE BODY, INTACT. One static root per construction, and one child per element: its own convex
 //! collider (the element's hull) on `[Terrain, Armor]` with filters `ALL`, and its own
@@ -25,19 +27,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 use bevy::tasks::block_on;
 
 use crate::Layer;
+use crate::assets::require_text;
 use crate::ballistics::{BallisticVolume, VolumeMaterial};
 use crate::scatter::MapInstance;
 use crate::substances::SubstanceRegistry;
 
 pub mod attachments;
 pub(crate) mod breakage;
+pub mod drawn;
 pub(crate) mod fracture;
 pub(crate) mod hulls;
 pub mod schema;
@@ -49,6 +53,9 @@ use schema::ConstructionAsset;
 /// Directory under the asset root holding one folder per construction asset.
 const CONSTRUCTIONS_DIR: &str = "constructions";
 
+/// What mends a construction's file or one that dresses it, for the refusal of one.
+const BAKE_AGAIN: &str = "rebake it (`bake-constructions`)";
+
 /// The file the bake (`bake-constructions`) writes asset `id` to under the asset `root`, and the
 /// loader reads.
 pub fn construction_file(root: &Path, id: &str) -> PathBuf {
@@ -57,10 +64,22 @@ pub fn construction_file(root: &Path, id: &str) -> PathBuf {
         .join(format!("{id}.construction.ron"))
 }
 
-/// The view dressing of asset `id` under the asset `root`, beside its construction: the bake's where the
-/// construction holds a chunk laid of units, its author's where not.
+/// The file asset `id`'s dressing is read from ([`view::Dressing`]), beside its
+/// [`construction_file`]; the bake writes a grown tree's.
 pub fn dressing_file(root: &Path, id: &str) -> PathBuf {
     construction_file(root, id).with_file_name(format!("{id}.dressing.ron"))
+}
+
+/// The file the bake writes the shapes of asset `id` to ([`drawn`]), beside its [`construction_file`],
+/// where it is not drawn as its hulls.
+pub fn view_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.view.glb"))
+}
+
+/// The file the bake writes the parts to that a crushed chunk of asset `id` may leave, beside its
+/// [`construction_file`], where it holds a chunk laid of units.
+pub fn halves_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.halves.ron"))
 }
 
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
@@ -83,14 +102,15 @@ pub(crate) struct ConstructionKind {
     bounds: (Vec3, Vec3),
     /// What the fracture laws read of it.
     pub(crate) layout: breakage::Layout,
-    /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
-    /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
-    pub(crate) dressing: view::Dressing,
+    /// [`Self::dressing`], empty where nothing draws.
+    dressing: OnceLock<view::Dressing>,
     /// How its view draws each element's breaks, view only.
     pub(crate) relief: view::Reliefs,
     /// The kind's checked geometry with its joints' facts, as level ground holds it
     /// ([`breakage::footings`]).
     pub(crate) structure: Arc<fracture::bound::Built>,
+    /// The hulls of `structure`'s footed parts, in slot order.
+    pub(crate) parts: Arc<hulls::Hulls>,
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
     carry: Asked,
@@ -101,7 +121,7 @@ pub(crate) struct ConstructionKind {
 /// What [`ConstructionKind::carry`] keeps, once it is read. It follows from the rest of its kind: two
 /// kinds are equal with it or without.
 #[derive(Debug, Clone, Default)]
-struct Asked(std::sync::OnceLock<fracture::carry::Kept>);
+struct Asked(OnceLock<fracture::carry::Kept>);
 
 impl PartialEq for Asked {
     fn eq(&self, _: &Self) -> bool {
@@ -114,6 +134,7 @@ pub(crate) struct LawState {
     /// Its structure as baked.
     pub(crate) baked: fracture::bound::Built,
     pub(crate) structure: Arc<fracture::bound::Built>,
+    pub(crate) parts: Arc<hulls::Hulls>,
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
 }
 
@@ -189,13 +210,14 @@ impl ConstructionKind {
         let LawState {
             baked,
             structure,
+            parts,
             equilibrium,
         } = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
             element_hulls,
-            dressing: view::Dressing::bare(&layout)?,
+            dressing: OnceLock::new(),
             relief,
             asset,
             materials,
@@ -204,6 +226,7 @@ impl ConstructionKind {
             bounds,
             layout,
             structure,
+            parts,
             equilibrium,
             carry: Asked::default(),
         };
@@ -226,7 +249,7 @@ impl ConstructionKind {
                 group[0]
             ));
         }
-        let level = breakage::on_level(&layout.blocks, &baked).map_err(|unfaced| {
+        let (level, parts) = breakage::on_level(&layout.blocks, &baked).map_err(|unfaced| {
             format!("on level ground, {unfaced}: cut the chunk so its part there keeps that face")
         })?;
         let structure = Arc::new(level);
@@ -234,6 +257,7 @@ impl ConstructionKind {
         Ok(LawState {
             baked,
             structure,
+            parts: Arc::new(parts),
             equilibrium,
         })
     }
@@ -304,6 +328,14 @@ impl ConstructionKind {
         self.element_friction(usize::from(self.layout.element_of[c]))
     }
 
+    /// What its view adds to the law geometry. View only.
+    pub(crate) fn dressing(&self) -> &view::Dressing {
+        (self.dressing.get()).expect(
+            "whatever draws a map's constructions dresses their library first \
+             (`ConstructionLibrary::dress`)",
+        )
+    }
+
     /// The bounds of the elements and their chunks in the construction frame,
     /// `(min, max)`.
     pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
@@ -316,26 +348,56 @@ impl ConstructionKind {
 /// ([`ConstructionKind::carry`]): what the bake runs on each asset before it writes it, so a refusal
 /// stops there in the game's own words.
 pub fn admit(id: &str, text: &str) -> Result<(), String> {
-    ConstructionKind::resolve(
-        id,
-        text,
-        SubstanceRegistry::shipped_static(),
-        Attachments::shipped_static(),
-    )?
-    .carried()
-    .map(drop)
+    admitted(id, text).map(drop)
 }
 
-/// The map's load gate on asset `id`'s `dressing`, beside its construction's `text` ([`admit`]): what the
-/// bake runs on a dressing before it writes it.
-pub fn admit_dressing(id: &str, text: &str, dressing: &str) -> Result<(), String> {
+fn admitted(id: &str, text: &str) -> Result<ConstructionKind, String> {
     let kind = ConstructionKind::resolve(
         id,
         text,
         SubstanceRegistry::shipped_static(),
         Attachments::shipped_static(),
     )?;
-    view::Dressing::resolve(dressing, &kind.asset, &kind.layout).map(drop)
+    kind.carried()?;
+    Ok(kind)
+}
+
+/// [`admit`] of an asset that is `drawn` in shapes, with the text of its [`halves_file`], and the bytes of its
+/// [`view_file`]: those shapes, and the parts of them that `dressing`, its dressing's text, says break with
+/// their solid, cut along its chunks. `cuts` is how each of its elements was cut into those. The files have
+/// been through the gate that reads them in the game ([`ConstructionLibrary::dress`]).
+pub fn admit_drawn(
+    id: &str,
+    text: &str,
+    dressing: &str,
+    drawn: &drawn::Drawn,
+    gaps_m: &[f32],
+    cuts: &[drawn::ElementCut],
+    halves: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let kind = admitted(id, text)?;
+    let undressed = |error: String| format!("its dressing: {error}");
+    let view = view::bake(dressing, drawn, gaps_m, cuts, text, &kind).map_err(undressed)?;
+    let (asset, layout, blamed) = (&kind.asset, &kind.layout, view::ShapeFile::Authored);
+    let files = view::Files {
+        dressing,
+        shapes: Some(&view),
+        halves,
+    };
+    view::Dressing::resolve(files, text, asset, layout, blamed).map_err(undressed)?;
+    Ok(view)
+}
+
+/// The game's load gate on `halves`, the text of asset `id`'s [`halves_file`], beside its construction's
+/// `text` ([`admit`]): what the bake runs on it before it writes it.
+pub fn admit_halves(id: &str, text: &str, halves: &str) -> Result<(), String> {
+    let kind = ConstructionKind::resolve(
+        id,
+        text,
+        SubstanceRegistry::shipped_static(),
+        Attachments::shipped_static(),
+    )?;
+    view::Halves::resolve(Some(halves), id, &kind.layout).map(drop)
 }
 
 /// Every construction asset the selected map places, keyed by asset id.
@@ -356,37 +418,63 @@ impl ConstructionLibrary {
         let mut library = Self::default();
         for id in ids {
             let path = construction_file(root, id);
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|err| {
-                panic!("construction: {} cannot be read: {err}", path.display())
-            });
-            let mut kind = ConstructionKind::resolve(id, &text, registry, attachments)
-                .unwrap_or_else(|err| {
-                    panic!(
-                        "construction: {}: {err}; rebake it (`bake-constructions`)",
-                        path.display()
-                    )
+            let text = require_text(&path, BAKE_AGAIN);
+            let kind =
+                ConstructionKind::resolve(id, &text, registry, attachments).unwrap_or_else(|err| {
+                    panic!("construction: {}: {err}; {BAKE_AGAIN}", path.display())
                 });
-            let dressed = dressing_file(root, id);
-            let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
-                panic!("construction: {} cannot be read: {err}", dressed.display())
-            });
-            kind.dressing = crate::provenance::shipped(&dressed.display().to_string(), || {
-                view::Dressing::resolve(&dressing, &kind.asset, &kind.layout)
-            })
-            .unwrap_or_else(|err| panic!("construction: {err}"));
-            library.texts.extend([text, dressing]);
+            library.texts.push(text);
             library.kinds.insert(id.to_owned(), Arc::new(kind));
         }
         library
+    }
+
+    /// Dress every kind for its view, from its [`dressing_file`], its [`view_file`] and its [`halves_file`]
+    /// under `root`; one that is dressed keeps what it wears. Each must hold (ADR-0011).
+    pub(crate) fn dress(&self, root: &Path) {
+        for ((id, kind), text) in self.kinds.iter().zip(&self.texts) {
+            kind.dressing.get_or_init(|| {
+                let path = dressing_file(root, id);
+                let dressing = require_text(&path, BAKE_AGAIN);
+                // Its dressing says whether it needs the one, its matter the other.
+                let (shapes, halves) = (view_file(root, id), halves_file(root, id));
+                let shapes = found(&shapes, std::fs::read(&shapes));
+                let halves = found(&halves, std::fs::read_to_string(&halves));
+                let files = view::Files {
+                    dressing: &dressing,
+                    shapes: shapes.as_deref(),
+                    halves: halves.as_deref(),
+                };
+                crate::provenance::shipped(&path.display().to_string(), || {
+                    let (asset, layout, blamed) =
+                        (&kind.asset, &kind.layout, view::ShapeFile::Baked);
+                    view::Dressing::resolve(files, text, asset, layout, blamed)
+                })
+                .unwrap_or_else(|err| panic!("construction: {err}"))
+            });
+        }
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<ConstructionKind>> {
         self.kinds.get(id)
     }
 
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &ConstructionKind> {
+        self.kinds.values().map(Arc::as_ref)
+    }
+
     /// The bytes of every file the library was read from, in id order.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &[u8]> {
         self.texts.iter().map(String::as_bytes)
+    }
+}
+
+/// What was `read` of the file at `path`; `None` where there is none.
+fn found<T>(path: &Path, read: std::io::Result<T>) -> Option<T> {
+    match read {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("construction: {}: {error}", path.display()),
     }
 }
 
@@ -424,35 +512,43 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
     )
 }
 
-/// Spawn one construction of `kind` at `pose`, the ground pose: the authored XZ, the grid's Y, the
-/// authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
-/// ([`breakage::footings`]). Refused (ADR-0011): a tilted instance, since a construction stands on
+/// One construction of `kind` as every Battle starts it at `pose`, the ground pose: the authored XZ,
+/// the grid's Y, the authored yaw, on `site`, the ground under that pose, which foots each chunk by
+/// its corners ([`breakage::footings`]). Refused (ADR-0011): a tilted instance, since a construction stands on
 /// its foundation plane, and one whose ground leaves a footed part the laws cannot take
-/// ([`breakage::Unsited`]), which the map must place on other ground. Returns the root; the body is
-/// whole without a view.
-/// The root carries `Visibility` because a view, where one draws, is its child and inherits
-/// visibility through it.
-pub(crate) fn spawn(
-    commands: &mut Commands,
+/// ([`breakage::Unsited`]), which the map must place on other ground.
+pub(crate) fn sited(
     kind: &Arc<ConstructionKind>,
-    identity: MapInstance,
+    identity: &MapInstance,
     pose: Isometry3d,
     site: breakage::Site,
-) -> Entity {
+) -> breakage::Sited {
     assert!(
         (pose.rotation * Vec3::Y).y >= 1.0 - UPRIGHT_EPSILON,
         "construction: instance {} is tilted ({:?}); a construction stands upright",
         identity.id,
         pose.rotation,
     );
-    let breakage =
-        breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|refusal| {
-            panic!(
-                "construction: instance {} of {} cannot stand on its ground: {refusal}; place it \
-                 on other ground",
-                identity.id, kind.asset.id
-            )
-        });
+    breakage::Sited::new(kind.clone(), identity.ordinal, site).unwrap_or_else(|refusal| {
+        panic!(
+            "construction: instance {} of {} cannot stand on its ground: {refusal}; place it \
+             on other ground",
+            identity.id, kind.asset.id
+        )
+    })
+}
+
+/// Spawn `start` ([`sited`] at `pose`) as the body `identity` names. Returns the root; the body is
+/// whole without a view.
+/// The root carries `Visibility` because a view, where one draws, is its child and inherits
+/// visibility through it.
+pub(crate) fn stand(
+    commands: &mut Commands,
+    identity: MapInstance,
+    pose: Isometry3d,
+    start: &breakage::Sited,
+) -> Entity {
+    let kind = &start.kind;
     let root = commands
         .spawn((
             Name::new(format!("construction {}", identity.id)),
@@ -461,13 +557,26 @@ pub(crate) fn spawn(
             RigidBody::Static,
             identity,
             Body,
-            breakage,
+            start.start(),
         ))
         .id();
     for k in 0..kind.asset.elements.len() {
         commands.spawn((ChildOf(root), element_bundle(kind, k)));
     }
     root
+}
+
+/// Site one construction ([`sited`]) and [`stand`] it at once: for tests and the dev capture's wall. A map's
+/// are sited while it loads ([`crate::scatter`]).
+pub(crate) fn spawn(
+    commands: &mut Commands,
+    kind: &Arc<ConstructionKind>,
+    identity: MapInstance,
+    pose: Isometry3d,
+    site: breakage::Site,
+) -> Entity {
+    let start = sited(kind, &identity, pose, site);
+    stand(commands, identity, pose, &start)
 }
 
 /// A construction's bounds at `pose`, in the [`crate::world::TerrainMap`] block encoding (a unit cube
@@ -497,15 +606,17 @@ pub(crate) mod tests {
     }
 
     /// `text` as construction `id`, through the loader against the shipped tables
-    /// ([`compute_pool`]).
+    /// ([`compute_pool`]), drawn bare.
     pub(crate) fn resolved(id: &str, text: &str) -> Result<ConstructionKind, String> {
         compute_pool();
-        ConstructionKind::resolve(
+        let mut kind = ConstructionKind::resolve(
             id,
             text,
             SubstanceRegistry::shipped_static(),
             Attachments::shipped_static(),
-        )
+        )?;
+        kind.dressing = view::Dressing::bare(&kind.layout).into();
+        Ok(kind)
     }
 
     /// Fixture: a column of three unit cubes, joined over their full faces, anchored at its base.
@@ -657,7 +768,7 @@ pub(crate) mod tests {
     /// Fixture: [`column_construction`] anchored by a root plate, which holds its base by an area
     /// share of its footprint ([`fracture::Bond::AreaShare`]).
     pub(crate) fn rooted_column() -> Arc<ConstructionKind> {
-        let (root_plate, upright) = ("norway_spruce_root_plate", schema::SurfaceFrame::Upright);
+        let (root_plate, upright) = ("broadleaf_root_plate", schema::SurfaceFrame::Upright);
         column_of(0.0, root_plate, "Brick", upright, schema::Bond::Seam)
     }
 
@@ -835,7 +946,7 @@ pub(crate) mod tests {
         HOUSE
             .get_or_init(|| {
                 compute_pool();
-                ConstructionLibrary::load(&shipped_assets(), [HOUSE_ID])
+                dressed_library([HOUSE_ID])
                     .get(HOUSE_ID)
                     .expect("the shipped house")
                     .clone()
@@ -865,8 +976,15 @@ pub(crate) mod tests {
                 })
                 .collect();
             assert!(!ids.is_empty(), "no shipped construction");
-            ConstructionLibrary::load(&assets, ids.iter().map(String::as_str))
+            dressed_library(ids.iter().map(String::as_str))
         })
+    }
+
+    /// The shipped constructions `ids`, read as a client reads them.
+    fn dressed_library<'a>(ids: impl IntoIterator<Item = &'a str>) -> ConstructionLibrary {
+        let library = ConstructionLibrary::load(&shipped_assets(), ids);
+        library.dress(&shipped_assets());
+        library
     }
 
     /// Every kind of [`shipped_library`], in id order.
@@ -1220,7 +1338,7 @@ pub(crate) mod tests {
 
     /// A CHUNK NO JOINT PATH HOLDS TO THE GROUND DOES NOT LOAD: a site buries only what its ground
     /// covers (`breakage::Site`), so a chunk held by burial alone would hang loose wherever a
-    /// slope bares it. `Breakage::sited` relies on it and checks no site for loose chunks.
+    /// slope bares it. `breakage::Sited` relies on it and checks no site for loose chunks.
     /// Fixture: the shipped house without its anchors. Mutant: the refusal removed (the house
     /// loads).
     #[test]
@@ -1232,7 +1350,7 @@ pub(crate) mod tests {
     }
 
     /// A CONSTRUCTION ITS JOINTS CANNOT HOLD IS NOT BAKED: every instance would lose a block as the
-    /// match starts, untouched. `Breakage::sited` relies on it and asks about no site on level ground.
+    /// match starts, untouched. `breakage::Sited` relies on it and asks about no site on level ground.
     /// Fixture: a wall of two cells, each 4 m long and 1 m high, without the anchor of one, which hangs
     /// from the other by the mortar of their upright face. Mutant: the answer that lets go is admitted.
     #[test]

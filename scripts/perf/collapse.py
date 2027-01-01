@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """The video game's destruction instrument (stdlib only).
 
+Every run is on this machine, a server and its clients, and prices nothing: concurrent lanes and
+this machine's cores make its timings a comparison at most. Prices are taken on the hosted
+allocation by scripts/aws/harness.py's drives (scripts/aws/drive_price.py).
+
 Real match: --schedule scripts/perf/match-collapse.json --tanks 30 --duration 60.
-Targets are local, or an operator-started Edgegap IP:PORT with --deployment ID. Before
-starting that deployment, pass each --print-server-env output line to session.sh's --env.
-The remote command reads logs only; it never deploys or stops a deployment.
+
+Each run brings its own houses (scripts/perf/ground.py). counts.json and result.json carry the name and
+digest of the copy of the map they stand on.
 
 Schedule times are seconds on the recorder's tick clock (src/net/loadtest.rs) from the server's
-admission of the requested tank count into combat. IDs are map instance IDs; one event breaks its IDs together. Targets must remain
+admission of the requested tank count into combat; one event breaks its houses together. Targets must remain
 untouched until their event. The game's normal construction laws receive work derived
 from each support's volume pool, including buried supports, then launch and replicate
 the unsupported matter. This instruments collapse, rather than projectile effectiveness.
@@ -16,21 +20,16 @@ Every report row is a complete server stats period, with its own nearest-rank pe
 the first period straddling admission is omitted. Other tick work includes game systems
 and engine scheduling outside PhysicsSchedule. Send bytes are attempted encrypted payload
 bytes before transport; raw rows also retain send time, RSS and quota throttling.
-Hosted runs require kernel evidence of two vCPU. --rehearsal is explicitly unpriced local
-plumbing on the recorded host; concurrent lanes make its timings unsuitable for pricing.
 A scheduled run saves every tick's stages, work counts and contact census, and each piece's rest
-record (piece_census); --replication-trace adds replication
-envelope size histograms, from a server started with REPLICATION_TRACE (--print-server-env).
-Ram: --ram scripts/perf/ram.json [--contact NAME] (local or hosted; every pass and contact,
-scripts/perf/proving.py).
---server-env OVERMATCH_KEY=VALUE (repeatable) sets one lever on the server only: on the local
-server in match and ram runs, or in --print-server-env's lines for a deployment. Those runs
-pass no inherited OVERMATCH_ variable to any process; the pairs are saved as server-env.json.
-Without --schedule or --ram, the tankless HE diagnostic remains available.
+record (piece_census).
+Ram: --ram scripts/perf/ram.json [--contact NAME] (every pass and contact, scripts/perf/proving.py).
+No inherited OVERMATCH_ variable reaches any process of a run.
 """
 
 import argparse
 import collections
+import contextlib
+import errno
 import json
 import math
 import os
@@ -39,6 +38,7 @@ from pathlib import Path
 import sys
 import re
 import signal
+import socket
 import subprocess
 import time
 
@@ -48,84 +48,103 @@ from trace_timing import tick_seconds
 sys.path.append(str(Path(__file__).resolve().parents[1] / "prop"))
 import ron
 
+import ground
 from online_cost import ANSI
 
 ROOT = Path(__file__).resolve().parents[2]
 # The binaries this script builds and runs unless --bin names others.
 BIN = ROOT / "target/debug"
-# Resolution: five wall seconds suppress single-frame stalls in the sustained-speed report.
-SUSTAINED_S = 5
-# Resolution: trigger sampling only for a sustained deficit of at least 10%, beyond pacing jitter.
-SAMPLE_SPEED = 0.9
+# A local server's address: the game's fixed port (src/net/client.rs, SERVER_PORT).
+ENDPOINT = ("127.0.0.1", 5888)
+# The same, as a client is told it (`OVERMATCH_SERVER`).
+ADDRESS = "%s:%d" % ENDPOINT
+# Resolution: the level ground a ram keeps before the construction, m, from the hull's nearest point as the
+# server's `plan.runup_m`, and past it, as the speed, m/s, the observation (`deadline_s`) is driven at. The
+# server plans both from the tank it admits, and a plan over either is refused (`ram_summary`); raise it then.
+KEPT_BEFORE_M = 230
+KEPT_PAST_M_S = 15
+# DERIVED from the governed contact of the Tiger I of 1942, with its runup_margin of 2: the most that rolling
+# and climb may take together of a tank's weight on a ram's ground. Where it climbed 4 to 7 m over 198 m of turf
+# (0.063 to 0.078 in all) it reached 91 % of its governed speed; at 0.059 it reaches the 95 % the contact wants.
+KEPT_RESISTANCE = 0.055
 # Resolution: admit client capacity only with 90% frame-budget compliance and wall-slot coverage.
 CLIENT_CAPACITY_SHARE = 0.9
 # Resolution: one-second telemetry bins locate burst spikes without per-tick log traffic.
 STATS_PERIOD_S = 1
 # Resolution: bound the log reader's lag without busy-waiting beside the server.
 POLL_S = 0.1
-# Resolution: two log requests per minute reduce API pressure; stats retain server time.
-# This is a conservative reader cadence, not an asserted API quota.
-HOSTED_LOG_POLL_S = 30
-# Resolution: bound one unresponsive log request without consuming the whole run watchdog.
-LOG_FETCH_TIMEOUT_S = 30
-# session.sh logs interface: EX_TEMPFAIL means HTTP 429; all other failures remain fatal.
-LOGS_RATE_LIMITED = 75
-# The server log directive whose send_server_packets lines replication_windows parses.
-REPLICATION_TRACE = "lightyear_replication::server=trace"
-# The levers this runner sets on its own server and clients; --server-env may not replace one.
-RUNNER_KEYS = frozenset({
-    "OVERMATCH_UNATTENDED", "OVERMATCH_WINDOW", "OVERMATCH_LOADTEST",
-    "OVERMATCH_RAM", "OVERMATCH_BOT", "OVERMATCH_SERVER_STATS_S", "OVERMATCH_SERVER_BIND",
-    "OVERMATCH_SERVER", "OVERMATCH_HARNESS",
-})
+# The server's capture plan: one sky, so that two runs compare.
+ONE_SKY = ROOT / "scripts/perf/one-sky.ron"
 
 
-def recipe_for(path, tanks):
-    """The game's destruction schedule names data IDs; concurrency is one event's ID list."""
-    value = json.loads(path.read_text())
+def port_free():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(ENDPOINT)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            return False
+    return True
+
+
+def require_free_port():
+    """Refuse a busy port before a child can fail, without contacting another server."""
+    if not port_free():
+        raise RuntimeError(f"UDP {ENDPOINT[1]} is taken by another local run")
+
+
+@contextlib.contextmanager
+def local_run(binaries, env, out):
+    """One local run's processes, its files in `out`: `spawn(binary, log, extra)`, which starts one of
+    `binaries` on `env` and `extra`, its output in the file `log`, and the list of what it started. However the
+    run ends, what still runs is killed, the last started first, so none keeps the port from the next run."""
+    children, logs = [], []
+
+    def spawn(binary, path, extra, cwd=ROOT):
+        logs.append(path.open("w"))
+        children.append(subprocess.Popen([str(binaries / binary)], cwd=cwd, env=dict(env, **extra), stdout=logs[-1],
+                                         stderr=subprocess.STDOUT))
+
+    require_free_port()
+    try:
+        yield spawn, children
+    except BaseException:
+        print(f"RUN INVALID; logs: {out}", file=sys.stderr)
+        raise
+    finally:
+        for child in reversed(children):
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+        for log in logs:
+            log.close()
+
+
+def local_env(assets):
+    """A local run's environment, on the asset root `assets`: no inherited measurement lever, window or
+    sound enters it."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
+    return dict(env, OVERMATCH_UNATTENDED="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(assets))
+
+
+def stated(path):
+    """What a JSON file states; a slip in it names the file."""
+    try:
+        return json.loads(path.read_text())
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def recipe_for(path, tanks, stage):
+    """The recorder's recipe for a schedule file, its houses brought onto `stage`."""
+    value = stated(path)
     if not isinstance(value, dict) or set(value) != {"events"} or not isinstance(value["events"], list) or not value["events"]:
-        raise ValueError(f"{path}: expected {{events: [{{at_s, instances}}, ...]}}")
-    seen, previous = set(), -1
-    for event in value["events"]:
-        if not isinstance(event, dict) or set(event) != {"at_s", "instances"}:
-            raise ValueError(f"{path}: each event must name at_s and instances")
-        at, ids = event["at_s"], event["instances"]
-        if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < previous or at < 0:
-            raise ValueError(f"{path}: at_s must be finite, nonnegative and ascending")
-        if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i or i in seen for i in ids) or len(set(ids)) != len(ids):
-            raise ValueError(f"{path}: instances must be nonempty unique IDs, used only once")
-        seen.update(ids)
-        previous = at
-    return dict(tanks=tanks, **value)
-
-
-def allocation(text, rehearsal=False):
-    """Only the kernel quota/cpuset and available_parallelism attest a hosted allocation."""
-    lines = [ANSI.sub("", line) for line in text.splitlines() if "server: host available_parallelism=" in line]
-    if len(lines) != 1:
-        raise RuntimeError("allocation: expected exactly one server startup host line")
-    line = lines[0]
-    if rehearsal:
-        return "UNPRICED LOCAL REHEARSAL: " + line
-    available = re.search(r"available_parallelism=(\d+)\b", line)
-    quota = re.search(r"cpu_quota=[\d.]+ cpus \((\d+)/(\d+) us\)", line)
-    cpuset = re.search(r"cpuset=([0-9,-]+)(?:\s|$)", line)
-    allowed = set()
-    if cpuset:
-        for span in cpuset[1].split(","):
-            ends = [int(v) for v in span.split("-")]
-            if len(ends) == 1:
-                allowed.add(ends[0])
-            elif len(ends) == 2 and ends[0] <= ends[1]:
-                allowed.update(range(ends[0], ends[1] + 1))
-            else:
-                raise RuntimeError("allocation: malformed cpuset")
-    # DERIVED requirement: exactly two usable CPUs, from a quota of two or a two-CPU cpuset.
-    quota_cpus = int(quota[1]) / int(quota[2]) if quota and int(quota[2]) > 0 else None
-    verified = (quota_cpus == 2 and (not allowed or len(allowed) >= 2)) or (len(allowed) == 2 and ("cpu_quota=unlimited" in line or quota_cpus is not None and quota_cpus >= 2))
-    if not available or int(available[1]) != 2 or not verified:
-        raise RuntimeError("allocation: two vCPU not verified from available_parallelism and quota/cpuset: " + line)
-    return line
+        raise ValueError(f"{path}: expected {{events: [{{at_s, kind, count}}, ...]}}")
+    try:
+        return dict(tanks=tanks, events=stage.fells(value["events"]))
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
 
 
 def match_rows(text, recipe):
@@ -395,66 +414,37 @@ def require_valid_run(verdict, out):
         raise RuntimeError(message)
 
 
-class ServerLogs:
-    """One polling/backoff/watchdog contract for every hosted recipe."""
-    def __init__(self, path, deployment):
-        self.path, self.deployment = path, deployment
-        self.next_poll, self.poll_s = 0.0, HOSTED_LOG_POLL_S
-        self.local_version = None
+def log_reader(path):
+    """The server's log when it has grown since the last read, else None."""
+    seen = None
 
-    def snapshot(self, deadline):
-        if self.deployment:
-            now = time.monotonic()
-            if now < self.next_poll or now >= deadline:
-                return None
-            try:
-                subprocess.run([str(ROOT / "scripts/edgegap/session.sh"), "logs", self.deployment, str(self.path)],
-                               check=True, timeout=min(LOG_FETCH_TIMEOUT_S, deadline - now), stdout=subprocess.DEVNULL)
-            except subprocess.CalledProcessError as error:
-                if error.returncode != LOGS_RATE_LIMITED:
-                    raise
-                self.poll_s *= 2
-                self.next_poll = time.monotonic() + self.poll_s
-                print(f"Hosted logs rate limited (HTTP 429); retry in {self.poll_s:g} s if within the run deadline.", file=sys.stderr, flush=True)
-                return None
-            self.poll_s = HOSTED_LOG_POLL_S
-            self.next_poll = time.monotonic() + self.poll_s
-        if not self.path.exists():
-            return ""
-        if not self.deployment:
-            stat = self.path.stat()
-            version = stat.st_size, stat.st_mtime_ns
-            if version == self.local_version:
-                return None
-            self.local_version = version
-        return self.path.read_text()
+    def read():
+        nonlocal seen
+        stat = path.stat()
+        version = stat.st_size, stat.st_mtime_ns
+        if version == seen:
+            return None
+        seen = version
+        return path.read_text()
+    return read
 
 
-def admit_server(snapshot, children, deadline, rehearsal):
-    """Verify the real server allocation before admitting any clients."""
+def admit_server(read, children, deadline):
+    """Wait for the server's startup line before admitting any clients."""
     while True:
         if any(child.poll() is not None for child in children) or time.monotonic() >= deadline:
-            raise RuntimeError("no verified server startup line before admission deadline")
-        text = snapshot(deadline)
-        if text is not None and "server: host available_parallelism=" in text:
-            host = allocation(text, rehearsal)
-            print(host, flush=True)
-            return host
+            raise RuntimeError("no server startup line before the admission deadline")
+        # The line names the machine's cores and quota (src/net/server_host.rs).
+        host = next((line for line in (read() or "").splitlines() if "server: host available_parallelism=" in line), None)
+        if host:
+            print("UNPRICED LOCAL RUN: " + ANSI.sub("", host), flush=True)
+            return
         time.sleep(min(POLL_S, max(0, deadline - time.monotonic())))
 
 
-def run_match(args, out, recipe):
-    """Reuse the online runner's scripted GPU-less links and session.sh log snapshots."""
-    import socket
-    children, logs = [], []
-    local = args.target == "local"
-    address = "127.0.0.1:5888" if local else args.target
-    # Inherited stress/trace levers would silently add a second workload.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless", NO_COLOR="1")
-    env["OVERMATCH_LOADTEST"] = json.dumps(recipe, separators=(",", ":"))
-    if args.replication_trace:
-        env["RUST_LOG"] = env.get("RUST_LOG", "info") + "," + REPLICATION_TRACE
+def run_match(args, out, recipe, assets):
+    """A real match on this machine: the online runner's scripted GPU-less links and one server."""
+    env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_LOADTEST=json.dumps(recipe, separators=(",", ":")))
     serverlog = out / "server.log"
     (out / "rows.json").unlink(missing_ok=True)
     client_count = args.clients or args.tanks
@@ -463,42 +453,30 @@ def run_match(args, out, recipe):
     scripts = [out / f"client{i}.harness.ron" for i in range(client_count)]
     for i, script in enumerate(scripts):
         script.write_text(f'(tank: "{client_tank(i)}", duration_s: {duration_s}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_at_s: {duration_s})\n')
-    def spawn(binary, logpath, extra):
-        log = logpath.open("w")
-        logs.append(log)
-        child = subprocess.Popen([str(args.bin / binary)], cwd=ROOT, env=dict(env, **extra), stdout=log, stderr=subprocess.STDOUT)
-        children.append(child)
-        return child
-    snapshot = ServerLogs(serverlog, None if local else args.deployment).snapshot
+    read = log_reader(serverlog)
     start = time.monotonic()
-    try:
-        if local:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.bind(("127.0.0.1", 5888))
-            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
-        verified_host = admit_server(snapshot, children, start + args.startup_grace, args.rehearsal)
-        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
+    with local_run(args.bin, env, out) as (spawn, children):
+        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S), OVERMATCH_BOT=str(args.tanks-client_count)))
+        admit_server(read, children, start + args.startup_grace)
+        for i, script in enumerate(scripts):
+            spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=ADDRESS, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl")))
         deadline = start + 2 * args.startup_grace + args.duration
         while True:
             if any(c.poll() is not None for c in children):
                 raise RuntimeError("server or load client exited before the window closed")
             if time.monotonic() >= deadline:
                 raise RuntimeError("incomplete windows or admission: server did not finish the observation by the wall deadline")
-            text = snapshot(deadline)
+            text = read()
             if text is not None:
-                if allocation(text, args.rehearsal) != verified_host:
-                    raise RuntimeError("server startup allocation changed during the run")
                 rows = match_rows(text, recipe)
                 windows = complete_windows(rows, recipe, args.duration, client_count)
                 if windows:
                     (out / "rows.json").write_text(json.dumps(rows, indent=2) + "\n")
-                    counts = match_counts(windows)
+                    counts = dict(map=ground.played().name, map_digest=ground.digest(text), **match_counts(windows))
                     trace = match_tick_summary(rows, recipe)
-                    if args.replication_trace:
-                        trace["replication_windows"] = replication_windows(text)
                     (out / "tick-attribution.json").write_text(json.dumps(trace, indent=2) + "\n")
                     counts["clients"] = {}
-                    for i, _ in enumerate(clients):
+                    for i in range(client_count):
                         log = (out / f"client{i}.log").read_text()
                         counts["clients"][f"client{i}"] = capacity_frames(log, out / f"client{i}-frames.client.jsonl", args.duration)
                     counts["all_clients_keeping_up"] = all(c["keeping_up"] for c in counts["clients"].values())
@@ -512,60 +490,59 @@ def run_match(args, out, recipe):
                     print(f"COMPLETE: {args.tanks} tanks, {client_count} real links, {last['constructions']} constructions, {len(windows)} complete windows, {last['events_fired']} events; game construction outcomes {json.dumps(last['targets'])}; artifacts: {out}")
                     return
             time.sleep(min(POLL_S, max(0, deadline - time.monotonic())))
-    except BaseException:
-        print(f"MATCH RUN INVALID; server/client logs: {out}", file=sys.stderr)
-        raise
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        for log in logs:
-            log.close()
 
 
 # Each contact kind's fields (src/net/ram.rs, Contact, which owns their domains).
 CONTACTS = dict(Governed={"minimum_fraction", "runup_margin"}, Held={"speed_m_s", "within_m_s", "runup_margin"},
-                Rest={"gap_m", "at_most_m_s"})
+                Rest={"gap_m"})
 
 
-def ram_recipes(path, only=None):
-    """A pass file's server recipes by contact name, in the file's order: operator route choices and
-    one or more named contacts, each a way the hull meets the instance. The server derives speed
-    and run-up from its admitted tank data and admits each recipe's domains (src/net/ram.rs,
-    Recipe); `only` selects one contact by name."""
-    value = json.loads(path.read_text())
-    keys = {"instance", "heading_deg", "lateral_m", "contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"}
-    if not isinstance(value, dict) or set(value) != keys or not isinstance(value["instance"], str) or not value["instance"]:
-        raise ValueError(f"{path}: expected ram pass fields {sorted(keys)} and a nonempty instance")
-    def number(v, what):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-            raise ValueError(f"{path}: {what} must be finite")
-    for key in keys - {"instance", "in_place_m", "contacts"}:
-        number(value[key], key)
-    if any(value[k] <= 0 for k in ("approach_s", "deadline_s", "settle_s")) or value["settle_s"] >= value["deadline_s"]:
-        raise ValueError(f"{path}: invalid ram timing domain")
-    contacts = value.pop("contacts")
+# What every ram pass shares: its named contacts, each a way the hull meets the construction, its limits
+# and the reading's scale.
+EVERY_RAM = ROOT / "scripts/perf/every-ram.json"
+
+
+def ram_pass(path):
+    """A pass file, read: the kind of construction and the line that meets it (words of
+    scripts/perf/ground.py), with what every pass shares, which none states again. The server
+    derives speed and run-up from its admitted tank data and admits each contact's domains
+    (src/net/ram.rs, Recipe)."""
+    own, shared = stated(path), stated(EVERY_RAM)
+    for file, words, keys in ((path, own, {"kind", "heading_deg", "side_m"}),
+                              (EVERY_RAM, shared, {"contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"})):
+        if not isinstance(words, dict) or set(words) != keys:
+            raise ValueError(f"{file}: expected the fields {sorted(keys)}")
+    value = own | shared
+    if not isinstance(value["kind"], str) or not value["kind"]:
+        raise ValueError(f"{path}: expected a nonempty kind")
+    limits = ("approach_s", "deadline_s", "settle_s")
+    for file, keys in ((path, ("heading_deg", "side_m")), (EVERY_RAM, limits)):
+        for key in keys:
+            finite(value[key], f"{file}: {key}")
+    if any(value[k] <= 0 for k in limits) or value["settle_s"] >= value["deadline_s"]:
+        raise ValueError(f"{EVERY_RAM}: invalid ram timing domain")
+    contacts = value["contacts"]
     if not isinstance(contacts, dict) or not contacts:
-        raise ValueError(f"{path}: contacts must name at least one contact")
+        raise ValueError(f"{EVERY_RAM}: contacts must name at least one contact")
     for name, contact in contacts.items():
         kind = next(iter(contact)) if isinstance(contact, dict) and len(contact) == 1 else None
         if not re.fullmatch(r"[a-z0-9-]+", name) or kind not in CONTACTS or not isinstance(contact[kind], dict) or set(contact[kind]) != CONTACTS[kind]:
-            raise ValueError(f"{path}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
+            raise ValueError(f"{EVERY_RAM}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
         for field, v in contact[kind].items():
-            number(v, f"contacts.{name}.{kind}.{field}")
-    if only is not None and only not in contacts:
-        raise ValueError(f"{path}: no contact named {only}; it states {sorted(contacts)}")
-    return {name: dict(value, contact=contact) for name, contact in contacts.items() if only in (None, name)}
+            finite(v, f"{EVERY_RAM}: contacts.{name}.{kind}.{field}")
+    return value
 
 
-def run_lead_seconds():
-    """Read the harness's authored settling duration; scripts carry no simulation rate."""
-    source = (ROOT / "src/net/harness.rs").read_text()
-    match = re.search(r"const RUN_LEAD_S: u64 = ([\d_]+);", source)
-    if not match:
-        raise RuntimeError("harness lead declaration changed: update run_lead_seconds")
-    return int(match[1].replace("_", ""))
+def ram_recipes(words, stage):
+    """A pass's server recipes by contact name, in its order, all of one construction brought onto
+    `stage`."""
+    # The ground is asked for from the tank's middle.
+    run_up_m = KEPT_BEFORE_M + ground.ENDS_M
+    start, = stage.tanks_into(words["kind"], 1, run_up_m, words["heading_deg"], words["side_m"],
+                              run_up_m + words["deadline_s"] * KEPT_PAST_M_S, resists=KEPT_RESISTANCE)
+    route = dict(instance=start.target, heading_deg=start.heading_deg, lateral_m=words["side_m"],
+                 **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")})
+    return {name: dict(route, contact=contact) for name, contact in words["contacts"].items()}
 
 
 def lineup(mode):
@@ -618,12 +595,8 @@ def ram_parts(tick):
 
 
 def finite(value, field):
-    try:
-        if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
-            return
-    except OverflowError:
-        pass
-    raise ValueError(f"invalid {field}: expected a finite number")
+    if not ground.number(value):
+        raise ValueError(f"invalid {field}: expected a finite number")
 
 
 def percentile(ordered, q):
@@ -792,41 +765,6 @@ def tick_attribution(tick):
                 **{key: tick[key] for key in MATCH_TICK_KEYS if key in tick})
 
 
-def replication_windows(text):
-    """Pinned Lightyear send_server_packets trace: plaintext envelopes, before transport retries.
-
-    The histogram preserves oversized single-entity mutations for source-based byte attribution;
-    it does not mislabel replication bytes as encrypted sends or assume poses fill every mutation.
-    """
-    windows, channels = [], {}
-    seen = False
-    for number, line in enumerate(text.splitlines(), 1):
-        line = ANSI.sub("", line)
-        if "send_server_packets: sending " in line:
-            match = re.search(r"send_server_packets: sending (\d+) bytes on channel_idx=(\d+) to ", line)
-            if match is None:
-                raise RuntimeError(f"server log line {number}: malformed replication size trace")
-            size, channel = map(int, match.groups())
-            histogram = channels.setdefault(str(channel), collections.Counter())
-            histogram[size] += 1
-            seen = True
-        if "server_stats " in line:
-            row = json.loads(line.split("server_stats ", 1)[1])
-            sequence = row["loadtest"]["sequence"]
-            if sequence != len(windows) + 1:
-                raise RuntimeError("missing, duplicated or reordered replication window")
-            windows.append(dict(sequence=sequence, channels={
-                channel: dict(messages=sum(histogram.values()),
-                              bytes=sum(size*count for size, count in histogram.items()),
-                              sizes=dict(sorted(histogram.items())))
-                for channel, histogram in sorted(channels.items())}))
-            channels = {}
-    if not seen:
-        raise RuntimeError("replication byte trace missing: start the server with --print-server-env --replication-trace")
-    # An unfinished trailing stats period is outside the complete-window report.
-    return windows
-
-
 def match_tick_summary(rows, recipe):
     """Per-tick wave attribution; the ram and match share schema checks and additive accounting."""
     batches = [r["loadtest"] for r in rows]
@@ -863,6 +801,12 @@ def ram_summary(text, recipe):
     if last is None:
         return None
     plan, impact = last["plan"], last["impact"]
+    if plan and plan["runup_m"] > KEPT_BEFORE_M:
+        raise RuntimeError(f"the server planned a run-up of {plan['runup_m']:.1f} m, and level ground is kept for "
+                           f"{KEPT_BEFORE_M} m: lower the contact's runup_margin or raise KEPT_BEFORE_M")
+    if plan and plan["governed_m_s"] > KEPT_PAST_M_S:
+        raise RuntimeError(f"the tank's governed speed is {plan['governed_m_s']:.1f} m/s, and the ground past the "
+                           f"construction is kept for {KEPT_PAST_M_S} m/s: raise KEPT_PAST_M_S")
     if impact:
         if plan is None:
             raise RuntimeError("impact without a plan")
@@ -927,15 +871,10 @@ def report_ram(result):
     print("MEASURED ram (shared physics; send outside fixed ticks): " + json.dumps(compact), flush=True)
 
 
-def run_ram(args, out, recipe):
-    """Same locked runner and hosted log plumbing, with one real driving UDP client."""
-    import socket
-    local = args.target == "local"
-    address = "127.0.0.1:5888" if local else args.target
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless",
-               NO_COLOR="1", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
-               OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1")
+def run_ram(args, out, recipe, assets):
+    """The same locked runner, with one real driving UDP client."""
+    env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
+               OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S))
     # DERIVED: the client outlives approach, observation and both admission watchdog spans.
     drive_window_s = recipe["approach_s"] + recipe["deadline_s"]
     wall_limit = 2*args.startup_grace + drive_window_s
@@ -946,23 +885,13 @@ def run_ram(args, out, recipe):
     held = recipe["contact"].get("Held")
     hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
     script.write_text(f'(tank: "{client_tank(0)}", duration_s: {duration_s}, drive: Ram(throttle_s: {drive_window_s}, hold_m_s: {hold}))\n')
-    children, logs = [], []
     serverlog = out / "server.log"
-    snapshot = ServerLogs(serverlog, None if local else args.deployment).snapshot
-    def spawn(binary, path, extra, cwd=ROOT):
-        log = path.open("w")
-        logs.append(log)
-        child = subprocess.Popen([str(args.bin / binary)], cwd=cwd, env=dict(env, **extra), stdout=log, stderr=subprocess.STDOUT)
-        children.append(child)
-        return child
+    read = log_reader(serverlog)
     start = time.monotonic()
-    try:
-        if local:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.bind(("127.0.0.1", 5888))
-            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", **dict(args.server_env)))
-        host = admit_server(snapshot, children, start + args.startup_grace, local)
-        client = dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
+    with local_run(args.bin, env, out) as (spawn, children):
+        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY)))
+        admit_server(read, children, start + args.startup_grace)
+        client = dict(OVERMATCH_SERVER=ADDRESS, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
         if args.clip:
             # A hidden window renders the plan's frames; its paths resolve in the run's folder,
             # and the owner's graphics settings stay out of the comparison.
@@ -978,10 +907,8 @@ def run_ram(args, out, recipe):
                 raise RuntimeError("ram complete, but by the wall deadline its client never logged 'capture: N of N frames saved'")
             if time.monotonic() >= deadline:
                 raise RuntimeError("ram incomplete by wall deadline (no contact, slow sim, or missing logs)")
-            text = snapshot(deadline)
+            text = read()
             if text is not None:
-                if allocation(text, rehearsal=local) != host:
-                    raise RuntimeError("server startup allocation changed during ram")
                 result = ram_summary(text, recipe)
                 if result and args.clip and not re.search(r"capture: (\d+) of \1 frames saved", (out / "client.log").read_text()):
                     # The clip's frames may outlast the capture; the deadline bounds an approach
@@ -994,6 +921,7 @@ def run_ram(args, out, recipe):
                     # The release precedes the first captured tick; omit the writer's buffered tail.
                     duration = sum(t["dt_s"] for t in result["ticks"])
                     result["client_frames"] = capacity_frames(log, out / "client-frames.client.jsonl", duration)
+                    result.update(map=ground.played().name, map_digest=ground.digest(text))
                     result["capacity"] = capacity_verdict(ram_capacity_rows(result["rows"]), {"client": result["client_frames"]})
                     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
                     report_ram(result)
@@ -1001,26 +929,6 @@ def run_ram(args, out, recipe):
                     print(f"COMPLETE: ram artifacts: {out}", flush=True)
                     return
             time.sleep(min(POLL_S, max(0, deadline-time.monotonic())))
-    except BaseException:
-        print(f"RAM RUN INVALID; logs: {out}", file=sys.stderr)
-        raise
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        for log in logs:
-            log.close()
-
-
-def server_env(text):
-    """One --server-env pair: an OVERMATCH_ lever this runner does not set, and a value."""
-    key, sep, value = text.partition("=")
-    if not sep or not value or not re.fullmatch(r"OVERMATCH_[A-Z0-9_]+", key):
-        raise argparse.ArgumentTypeError("must be OVERMATCH_<NAME>=<non-empty value>")
-    if key in RUNNER_KEYS:
-        raise argparse.ArgumentTypeError(f"{key} is set by this runner")
-    return key, value
 
 
 def positive(text):
@@ -1037,178 +945,24 @@ def count(text):
     return value
 
 
-def speed(rows):
-    return sum(r["ticks"] * r["budget_us"] / 1e6 for r in rows) / sum(
-        r["period_s"] for r in rows
-    )
-
-
-def milliseconds(row, field):
-    summary = row[field]
-    return None if summary is None else summary["p50"] / 1000
-
-
 def display(value, places=2):
     return "-" if value is None else f"{value:.{places}f}"
 
 
-def report(rows):
-    report_core_balance(rows)
-    print("| time s | bursts | awake | asleep | speed | tick ms | physics ms | send ms | RSS MiB |")
-    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-    for row in rows:
-        print("| " + " | ".join([
-            display(row["wall_s"], 1), str(row["bursts"]),
-            str(row["debris"]["live"]), str(row["debris"]["sleeping"]),
-            display(speed([row])) + "x", display(milliseconds(row, "tick_us")),
-            display(milliseconds(row, "physics_us")), display(milliseconds(row, "send_us")),
-            display(row["rss_mb"], 1),
-        ]) + " |")
-    window = collections.deque()
-    worst = None
-    for row in rows:
-        window.append(row)
-        while len(window) > 1 and sum(r["period_s"] for r in list(window)[1:]) >= SUSTAINED_S:
-            window.popleft()
-        if sum(r["period_s"] for r in window) >= SUSTAINED_S:
-            if worst is None or speed(window) < speed(worst):
-                worst = list(window)
-    if worst is None:
-        print(f"No {SUSTAINED_S} s sustained window; increase --duration.")
-        return
-    # These are duration-weighted means of each period's p50, not whole-run percentiles.
-    def mean(field):
-        present = [r for r in worst if r[field] is not None]
-        if not present:
-            return None
-        return sum(milliseconds(r, field) * r["period_s"] for r in present) / sum(r["period_s"] for r in present)
-    tick, physics, send = [mean(f) for f in ("tick_us", "physics_us", "send_us")]
-    other = None if tick is None or physics is None else tick - physics
-    print(f"Worst sustained speed: {speed(worst):.3f}x at {worst[0]['wall_s'] - worst[0]['period_s']:.1f}–{worst[-1]['wall_s']:.1f} s; "
-          f"mean period p50: tick {display(tick)} ms, physics {display(physics)} ms, "
-          f"other tick work {display(other)} ms, send {display(send)} ms (outside tick).")
-
-
-def top_symbols(path):
-    text = path.read_text()
-    anchor = "Sort by top of stack, same collapsed (when >= 5):"
-    if anchor in text:
-        lines = text.split(anchor, 1)[1].split("Binary Images:", 1)[0].strip().splitlines()[:20]
-    else:
-        lines = text.split("Call graph:", 1)[-1].splitlines()[:25]
-    demangled = subprocess.run(["/usr/bin/c++filt"], input="\n".join(lines),
-                               text=True, capture_output=True, check=True).stdout
-    print("macOS sample top symbols (includes waiting threads):\n" + demangled)
-
-
-def run(args, out):
-    rows = []
-    bursts = fired = 0
-    sample = None
-    sampled = False
-    window = collections.deque()
-    env = os.environ.copy()
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless",
-               OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0", OVERMATCH_DEBRIS_STRESS="off",
-               OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S), OVERMATCH_HE_STRESS=f"{args.bursts}:{args.period}",
-               RUST_BACKTRACE="1")
-    # Refuse a busy port before the child can fail, without contacting another server.
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(("127.0.0.1", 5888))
-    logpath = out / "server.log"
-    start = time.monotonic()
-    server = None
-    try:
-        with logpath.open("w") as log:
-            server = subprocess.Popen([str(BIN / "overmatch-server")], cwd=ROOT,
-                                      env=env, stdout=log, stderr=subprocess.STDOUT)
-            with logpath.open() as reader:
-                while True:
-                    if server.poll() is not None:
-                        raise RuntimeError(f"SERVER EXITED EARLY (status {server.returncode})")
-                    for line in reader.readlines():
-                        if line.startswith("he_stress "):
-                            census = json.loads(line.removeprefix("he_stress "))
-                            bursts, fired = census["bursts"], census["fired"]
-                        elif line.startswith("server_stats "):
-                            row = json.loads(line.removeprefix("server_stats "))
-                            row.update(wall_s=time.monotonic() - start, bursts=bursts)
-                            rows.append(row)
-                            window.append(row)
-                            while len(window) > 1 and sum(r["period_s"] for r in list(window)[1:]) >= SUSTAINED_S:
-                                window.popleft()
-                    now = time.monotonic()
-                    if now - start >= args.duration:
-                        break
-                    # Sample once a sustained slowdown is visible. If none appears, sample the
-                    # settled observation after the requested burst count, labelled in the output.
-                    sustained = window and sum(r["period_s"] for r in window) >= SUSTAINED_S
-                    slow = sustained and speed(window) < SAMPLE_SPEED
-                    if args.sample and not sampled and sustained and (slow or bursts >= args.bursts):
-                        print("Sampling sustained slowdown." if slow else "No slowdown yet; sampling after the bursts.", file=sys.stderr)
-                        sample = subprocess.Popen(["/usr/bin/sample", str(server.pid), "3", "1", "-file", str(out / "sample.txt")],
-                                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                        sampled = True
-                    time.sleep(min(POLL_S, args.duration - (now - start)))
-                if server.poll() is not None:
-                    raise RuntimeError(f"SERVER EXITED EARLY (status {server.returncode})")
-        if not rows:
-            raise RuntimeError("SERVER PRINTED NO STATS")
-        tail_s = time.monotonic() - start - rows[-1]["wall_s"]
-        # A report is due every stats period, with at most one reader poll of delivery lag.
-        # Beyond that bound the final interval is censored, not evidence of healthy speed.
-        if tail_s > STATS_PERIOD_S + POLL_S:
-            raise RuntimeError(f"UNMEASURED TRAILING INTERVAL: no stats for {tail_s:.2f} s at deadline; run incomplete")
-        if sample:
-            _, error = sample.communicate(timeout=15)
-            if sample.returncode:
-                raise RuntimeError("macOS sample failed: " + error.decode())
-            top_symbols(out / "sample.txt")
-        elif args.sample:
-            raise RuntimeError("No sample window reached; increase --duration")
-        if server.poll() is not None:
-            raise RuntimeError(f"SERVER EXITED EARLY (status {server.returncode})")
-        report(rows)
-        print(f"Completed {time.monotonic() - start:.2f} s; fired {fired}/{args.bursts}, actual bursts {bursts}; artifacts: {out}")
-        (out / "rows.json").write_text(json.dumps(rows, indent=2) + "\n")
-    except BaseException:
-        lines = logpath.read_text().splitlines()
-        # Keep the cause even when a long backtrace follows it.
-        causes = [line for line in lines[:-80] if any(word in line.lower() for word in ("panic", "fatal", "error"))]
-        print("\n!!! COLLAPSE RUN FAILED !!!\n" + "\n".join(causes + lines[-80:]), file=sys.stderr)
-        raise
-    finally:
-        if sample and sample.poll() is None:
-            sample.kill()
-            sample.wait()
-        if server and server.poll() is None:
-            server.kill()
-            server.wait()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--duration", type=positive, default=60, help="observation wall seconds after match admission; tankless diagnosis includes startup (default 60)")
-    parser.add_argument("--bursts", type=count, default=20, help="operator shot count (default 20)")
-    parser.add_argument("--period", type=positive, default=1, help="simulation seconds between shots (default 1)")
-    parser.add_argument("--sample", action="store_true", help="macOS sample during sustained slowdown, or after bursts if still real time")
+    parser.add_argument("--duration", type=positive, default=60, help="--schedule only: observation wall seconds after match admission (default 60)")
     parser.add_argument("--out", type=Path, help="artifact directory; default tmp/collapse-<timestamp>")
-    parser.add_argument("--ram", type=Path, help="ram pass JSON: one instance and heading met at each of its named contacts; shared local/hosted runner")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--ram", type=Path, help="ram pass JSON: one kind of construction and the line that meets it, at each of its named contacts")
     parser.add_argument("--contact", help="--ram only: run this one of the pass's contacts, into --out; without it every contact runs in turn, each into --out/NAME")
-    parser.add_argument("--schedule", type=Path, help="real-match mode: JSON {events: [{at_s, instances}]} for the game's construction workload")
-    parser.add_argument("--target", default="local", help="local, or ip:port of a deployment the operator already started")
-    parser.add_argument("--deployment", help="existing Edgegap deployment ID; only its logs are read")
+    what.add_argument("--schedule", type=Path, help="real-match mode: JSON {events: [{at_s, kind, count}]} for the game's construction workload")
     parser.add_argument("--tanks", type=count, help="total tanks, including bots and real links (owner workload: 30)")
     parser.add_argument("--clients", type=count, help="real window-less clients; remaining tanks are bots (default: all tanks)")
     parser.add_argument("--startup-grace", type=positive, default=90, help="admission and trailing-window watchdog seconds")
     parser.add_argument("--bin", type=Path, default=BIN, help="binary directory (default target/debug; other directories must already be built)")
-    parser.add_argument("--rehearsal", action="store_true", help="local plumbing only: print unpriced observations without claiming a two-vCPU allocation")
-    parser.add_argument("--print-server-env", action="store_true", help="print the recipe/environment for the operator's deployment, then exit without a build or run")
-    parser.add_argument("--replication-trace", action="store_true", help="require and save replication envelope size histograms (the server runs REPLICATION_TRACE)")
-    parser.add_argument("--server-env", type=server_env, action="append", default=[], metavar="OVERMATCH_KEY=VALUE", help="repeatable: set one OVERMATCH_ lever on the server only (match and ram runs; saved as server-env.json)")
-    parser.add_argument("--clip", type=Path, help="local --ram only: the driving client takes this capture plan's frames on a hidden window, its paths resolved in --out (scripts/debris-lab)")
-    parser.add_argument("--print-client-tanks", type=count, metavar="N", help="print the tanks a run's first N scripted clients bring, one a line in client order, then exit without a build or run")
+    parser.add_argument("--clip", type=Path, help="--ram only: the driving client takes this capture plan's frames on a hidden window, its paths resolved in --out (scripts/debris-lab)")
+    what.add_argument("--print-client-tanks", type=count, metavar="N", help="print the tanks a run's first N scripted clients bring, one a line in client order, then exit without a build or run")
     parser.add_argument("--holding-lock", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.print_client_tanks:
@@ -1217,79 +971,37 @@ def main():
         return 0
     args.bin = args.bin.resolve()
     args.tanks = args.tanks if args.tanks is not None else (1 if args.ram else 30)
-    if args.replication_trace and not args.schedule:
-        parser.error("--replication-trace requires --schedule")
     if args.ram and args.tanks != 1:
         parser.error("--ram requires exactly one tank")
     if args.clients is not None and args.clients > args.tanks:
         parser.error("--clients cannot exceed --tanks")
-    if args.rehearsal and args.target != "local":
-        parser.error("--rehearsal is local only; hosted runs must verify two vCPU")
-    if args.target != "local" and (not (args.schedule or args.ram) or not args.deployment):
-        parser.error("remote runs require --schedule or --ram, and --deployment")
-    if args.clip and not (args.ram and args.target == "local" and args.contact):
-        parser.error("--clip requires a local --ram run of one --contact")
-    if args.ram and (args.schedule or args.sample or args.clients is not None):
-        parser.error("--ram is one client; incompatible with --schedule, --sample and --clients")
+    if args.clip and not (args.ram and args.contact):
+        parser.error("--clip requires a --ram run of one --contact")
+    if args.ram and args.clients is not None:
+        parser.error("--ram is one client; incompatible with --clients")
     if args.contact and not args.ram:
         parser.error("--contact names one of a --ram pass's contacts")
-    rams = ram_recipes(args.ram, args.contact) if args.ram else None
-    if rams and len(rams) > 1 and (args.target != "local" or args.print_server_env):
-        parser.error(f"a deployment runs one contact; name one of {sorted(rams)} with --contact")
-    ram = next(iter(rams.values())) if rams else None
-    recipe = recipe_for(args.schedule, args.tanks) if args.schedule else None
-    if args.deployment and args.target == "local":
-        parser.error("--deployment requires its explicit remote --target IP:PORT")
-    if args.rehearsal and not (recipe or ram):
-        parser.error("--rehearsal requires a real-match --schedule")
-    if recipe and args.sample:
-        parser.error("--sample belongs to the tankless diagnostic; match mode observes server windows")
-    if args.server_env:
-        keys = [key for key, _ in args.server_env]
-        if len(set(keys)) != len(keys):
-            parser.error("--server-env names a key twice")
-        if not (recipe or ram):
-            parser.error("--server-env requires --schedule or --ram")
-        if args.target != "local" and not args.print_server_env:
-            parser.error("--server-env cannot reach a running deployment; start it with --print-server-env's lines")
-    if args.print_server_env:
-        if ram:
-            print("OVERMATCH_RAM=" + json.dumps(ram, separators=(",", ":")))
-            print("OVERMATCH_BOT=0")
-            print("OVERMATCH_SERVER_STATS_S=1")
-            print("OVERMATCH_UNATTENDED=1")
-            print("OVERMATCH_WINDOW=headless")
-            for key, value in args.server_env:
-                print(f"{key}={value}")
-            return 0
-        if not recipe:
-            parser.error("--print-server-env requires --schedule")
-        print("OVERMATCH_LOADTEST=" + json.dumps(recipe, separators=(",", ":")))
-        print(f"OVERMATCH_BOT={args.tanks - (args.clients or args.tanks)}")
-        print("OVERMATCH_SERVER_STATS_S=1")
-        if args.replication_trace:
-            print("RUST_LOG=info," + REPLICATION_TRACE)
-        for key, value in args.server_env:
-            print(f"{key}={value}")
-        return 0
+    stage = ground.Stage(ground.played())
+    rams = ram_recipes(ram_pass(args.ram), stage) if args.ram else None
+    if args.contact:
+        if args.contact not in rams:
+            parser.error(f"{args.ram}: no contact named {args.contact}; the pass states {sorted(rams)}")
+        rams = {args.contact: rams[args.contact]}
+    recipe = recipe_for(args.schedule, args.tanks, stage) if args.schedule else None
     if recipe and args.duration <= recipe["events"][-1]["at_s"] + STATS_PERIOD_S:
         parser.error("--duration must leave a complete stats period after the last scheduled break")
     out = (args.out or ROOT / "tmp" / time.strftime("collapse-%Y%m%d-%H%M%S")).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if args.sample and not Path("/usr/bin/sample").is_file():
-        parser.error("--sample needs macOS /usr/bin/sample")
     if args.holding_lock:
-        if args.server_env:
-            (out / "server-env.json").write_text(json.dumps(dict(args.server_env), indent=2) + "\n")
-            print("server env (server only): " + " ".join(f"{k}={v}" for k, v in args.server_env), flush=True)
-        if ram:
+        assets = ground.staged(stage.land, stage.files(), out / "game")
+        if rams:
             # One run is one folder; a failed contact does not cost the pass its others.
             failed = []
             for name, one in rams.items():
                 folder = out if len(rams) == 1 else out / name
                 folder.mkdir(exist_ok=True)
                 try:
-                    run_ram(args, folder, one)
+                    run_ram(args, folder, one, assets)
                 except RuntimeError as error:
                     if len(rams) == 1:
                         raise
@@ -1297,20 +1009,14 @@ def main():
                     failed.append(name)
             if failed:
                 raise RuntimeError(f"contacts failed: {failed}; logs under {out}")
-        elif recipe:
-            run_match(args, out, recipe)
         else:
-            run(args, out)
+            run_match(args, out, recipe, assets)
         return 0
     env = os.environ.copy()
     env["OVERMATCH_CARGO_LOCK_WAIT_S"] = "10800"
     start = time.monotonic()
-    build = [str(ROOT / "scripts/serial-cargo"), "build", "--locked"]
-    if not (recipe or ram) or args.target == "local":
-        build.extend(["--bin", "overmatch-server"])
-    if recipe or ram:
-        build.extend(["--bin", "overmatch"])
-    build.extend(["--features", "dev_ui"])
+    build = [str(ROOT / "scripts/serial-cargo"), "build", "--locked", "--bin", "overmatch-server", "--bin", "overmatch",
+             "--features", "dev_ui"]
     built = subprocess.run(build, cwd=ROOT, env=env) if args.bin == BIN else None
     elapsed = time.monotonic() - start
     print(f"Build/freshness wall time (including lock wait): {elapsed:.2f} s", file=sys.stderr)

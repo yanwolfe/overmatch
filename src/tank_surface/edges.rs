@@ -13,7 +13,7 @@ use crate::geometry_lod::certificate::Certificate;
 use crate::geometry_lod::chain_key;
 
 /// Where one primitive's part of the table lies (`Edges` in the shader).
-#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Edges {
     corner: Vec3,
     step: f32,

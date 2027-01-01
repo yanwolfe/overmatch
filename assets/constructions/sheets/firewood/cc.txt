@@ -1,0 +1,20 @@
+The picture and the shapes of the woodpile (`firewood_1`): split logs, a chopping block, and boards on stakes.
+
+Scans
+-----
+Each was cut to the logs we use, thinned to fewer triangles, coloured to match the others and laid on one sheet:
+
+"Dry Firewood" (https://sketchfab.com/3d-models/dry-firewood-01edee22484048ff94c64e404e20771b) by DigitalSouls is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Birch firewood" (https://sketchfab.com/3d-models/birch-firewood-1066cc5b342c4226a41f3221ce91f130) by Second Studio is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Maple Log" (https://sketchfab.com/3d-models/maple-log-fad305f15ba44a4c81bc2c99252e8ce0) by Nik is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Cutted Log Firewood" (https://sketchfab.com/3d-models/cutted-log-firewood-7124028916374ad8a9840d9a03b367fb) by CL4PTRAP is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Wood chopping trunk base" (https://sketchfab.com/3d-models/wood-chopping-trunk-base-a8196d4889464ab7b5dfdbae60cfd708) by matousekfoto is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+
+Boards and stakes
+-----------------
+"dark_planks" (https://polyhaven.com/a/dark_planks) and "Tree Bark 03" (https://polyhaven.com/a/tree_bark_03) by Poly
+Haven are licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/). Brightened.
+
+The shapes for a distance, and the picture of the whole pile they wear, are made from the above.
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
+`scripts/encode-terrain-ktx2.sh firewood_sheet`.

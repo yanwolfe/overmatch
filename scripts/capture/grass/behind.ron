@@ -1,0 +1,9 @@
+// From the bay, after scripts/serial-cargo build --features dev_ui --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=300,130,270 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/behind.ron target/debug/overmatch --offline
+// From above and behind the tank, 18 m off, on turf.
+(
+    frames: (
+        out: "tmp/capture/grass/behind.png", at: [12.0], size: (1920, 1080), scale_factor: 1.0,
+        ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (17.0, 6.0, 0.0)),
+    ),
+)

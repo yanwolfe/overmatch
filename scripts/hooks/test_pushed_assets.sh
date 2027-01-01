@@ -14,9 +14,9 @@
 # deletes it: no network, no remote, no LFS daemon, and nothing read out of this work tree.
 # No function reads an asset's bytes, so each is one line of text.
 #
-# The exception is the shared-surface coverage cases, which read each build's declared
-# `PIPELINE_SOURCES` out of this tree. They have to: the thing they prove is that each list and its
-# lane agree, and a synthetic copy of one of them would prove nothing about the pair that ships.
+# The exception is the shared-surface coverage case, which reads the build's declared
+# `PIPELINE_SOURCES` out of this tree. It has to: the thing it proves is that the list and the
+# surface agree, and a synthetic copy of either would prove nothing about the pair that ships.
 
 set -u
 
@@ -168,35 +168,15 @@ commit "delete an asset file, and change code no verdict reads"
 DELETE_MIXED=$(at HEAD)
 git -C "$REPO" checkout -q "$MAIN"
 
-# A TREE, on a branch of its own: a trio whose sheet is a `.tree.ron`, one directory deeper than a
-# vehicle's, beside the species table the prop build reads. The revisions the rest of this file
-# reads are untouched.
-git -C "$REPO" checkout -q -b treelane "$TWO"
-write   assets/trees/fir_1/fir_1.blend "fir blend v1"
-write   assets/trees/fir_1/fir_1.tree.ron "TreeSource(species: \"norway_spruce\")"
-write   assets/trees/fir_1/fir_1.glb   "fir model v1"
-write   assets/trees/fir_1/fir_1.lod.json "{}"
-write   assets/trees/species.ron "{}"
-commit "a tree"
-TREE=$(at HEAD)
-git -C "$REPO" checkout -q "$MAIN"
-
-# THE LANES, on a branch of their own from the tree, so every range below runs over two tank trios
-# and one tree trio. One commit per kind of change, and each range is one commit long: a path only
-# the tree build reads, a path only the tank build reads, a path both read, and a trio's own file.
-git -C "$REPO" checkout -q -b lanes "$TREE"
-write assets/trees/species.ron "{ \"edited\": () }"
-commit "the species table moves"
-LANE_TREE=$(at HEAD)
-write scripts/lod/measure.py "# the measure of a far shape"
-commit "the measure moves"
-LANE_TANK=$(at HEAD)
+# WHAT MOVES WHAT, on a branch of its own: every range below runs over two trios and is one commit
+# long: the shared surface, then a trio's own file.
+git -C "$REPO" checkout -q -b selection "$TWO"
 write assets/materials/materials.ron "SubstanceRegistry(edited)"
 commit "the substance registry moves"
-LANE_BOTH=$(at HEAD)
+SELECT_ALL=$(at HEAD)
 write   assets/tiger_1/tiger_1.glb "tiger model, re-exported"
 commit "re-export the tiger"
-LANE_TRIO=$(at HEAD)
+SELECT_TRIO=$(at HEAD)
 git -C "$REPO" checkout -q "$MAIN"
 
 cd "$REPO" || exit 1
@@ -237,20 +217,6 @@ is "the list is sorted, byte by byte" \
 
 is "a stem names the source trio and what the build publishes beside it, and nothing else" \
    "5" "$(git -C "$REPO" ls-tree -r --name-only "$TWO" | grep -c '^assets/panther/panther\.')"
-
-is "a tree is a trio whose sheet is a .tree.ron, one directory deeper" \
-   "assets/panther/panther
-assets/tiger_1/tiger_1
-assets/trees/fir_1/fir_1" "$(assets_trios "$TREE")"
-
-is "a .tank.ron sheet names the tank build" \
-   "tank" "$(assets_trio_lane "$TREE" assets/tiger_1/tiger_1)"
-
-is "a .tree.ron sheet names the prop build" \
-   "tree" "$(assets_trio_lane "$TREE" assets/trees/fir_1/fir_1)"
-
-assets_trio_lane "$TREE" assets/shell/shell >/dev/null
-says "a stem with no sheet names no lane" no $?
 
 # ── selection: which trios a push must verify ────────────────────────────────────────────────────
 
@@ -294,52 +260,41 @@ is "the same path under another root is not the trio" \
 is "a path inside the trio's directory is not the trio" \
    "" "$(changed_of assets/tiger_1/notes.txt)"
 
-is "a tree whose sheet changed is selected" \
-   "assets/trees/fir_1/fir_1" \
-   "$(printf 'assets/trees/fir_1/fir_1.tree.ron\n' > "$SCRATCH/changed"
-      assets_trios "$TREE" | assets_changed_trios "$SCRATCH/changed")"
+group "selection — assets_shared_surface"
 
-group "selection — assets_shared_lanes"
-
-# The lanes a changed set moves, on one line: `tank`, `tree`, `tank tree`, or nothing.
-lanes() { printf '%s\n' "$1" | assets_shared_lanes | tr '\n' ' ' | sed 's/ $//'; }
-
-while read -r path expected; do
-    is "$path selects the $expected lane(s)" "$expected" "$(lanes "$path")"
+while read -r path; do
+    printf '%s\n' "$path" | assets_shared_surface
+    says "$path moves every verdict" yes $?
 done <<'ROWS'
-assets/materials/materials.ron tank tree
-assets/materials/materials.blend tank tree
-scripts/toolchain.py tank tree
-scripts/tank/report.py tank tree
-src/bake.rs tank tree
-src/bake/embedding.rs tank tree
-src/spec.rs tank tree
-src/exact.rs tank tree
-src/substances.rs tank tree
-src/bin/asset_verify.rs tank tree
-scripts/encode-tank-ktx2.sh tank
-scripts/serial-cargo tank
-scripts/tank/asset_door.py tank
-scripts/tank/build.py tank
-scripts/tank/trio.py tank
-scripts/tank/far_shapes.py tank
-scripts/tank/glb_ktx2.py tank
-scripts/lod/measure.py tank
-.agents/blender/export_tank.py tank
-scripts/prop/build.py tree
-scripts/prop/gen_tree.py tree
-scripts/prop/test_prop.py tree
-assets/trees/species.ron tree
-src/kind/stance.rs tank
-src/track/contact/envelope.rs tank
+assets/materials/materials.ron
+assets/materials/materials.blend
+scripts/toolchain.py
+scripts/tank/report.py
+src/bake.rs
+src/bake/embedding.rs
+src/spec.rs
+src/exact.rs
+src/substances.rs
+src/bin/asset_verify.rs
+scripts/encode-tank-ktx2.sh
+scripts/serial-cargo
+scripts/tank/asset_door.py
+scripts/tank/build.py
+scripts/tank/trio.py
+scripts/tank/far_shapes.py
+scripts/tank/glb_ktx2.py
+scripts/lod/measure.py
+.agents/blender/export_tank.py
+src/kind/stance.rs
+src/track/contact/envelope.rs
 ROWS
 
-# EVERY SOURCE A BUILD DECLARES, READ OUT OF THE BUILD AND FED TO THE REAL PREDICATE. The one case
-# in this file that reads THIS work tree rather than the scratch repository, and it has to: a list of
-# lane paths kept by hand beside a build's own `PIPELINE_SOURCES` is a second list, and a declared
-# source the lane pattern misses is a push that moves that build's output and verifies none of it.
+# EVERY SOURCE THE BUILD DECLARES, READ OUT OF IT AND FED TO THE REAL PREDICATE. The one case in
+# this file that reads THIS work tree rather than the scratch repository, and it has to: a list of
+# paths kept by hand beside the build's own `PIPELINE_SOURCES` is a second list, and a declared
+# source the pattern misses is a push that moves the build's output and verifies none of it.
 #
-# The names come out of each build by TEXT rather than by import: importing one drags in numpy and
+# The names come out of the build by TEXT rather than by import: importing it drags in numpy and
 # the whole door, and this suite is `sh` and git and nothing else.
 uncovered=$(sed -n '/^PIPELINE_SOURCES = (/,/^)$/p' \
                 "$_here/../tank/build.py" |
@@ -348,43 +303,29 @@ uncovered=$(sed -n '/^PIPELINE_SOURCES = (/,/^)$/p' \
                 # Relative to `scripts/tank/`, as the build declares them.
                 _path=$(printf 'scripts/tank/%s' "$_name" |
                         sed -e ':a' -e 's![^/][^/]*/\.\./!!;ta' -e 's!^\./!!')
-                printf '%s\n' "$_path" | assets_shared_lanes | grep -qx tank ||
-                    printf '%s\n' "$_path"
+                printf '%s\n' "$_path" | assets_shared_surface || printf '%s\n' "$_path"
             done)
-is "the tank lane covers every source scripts/tank/build.py declares" "" "$uncovered"
-
-# The same for the prop build, whose `PIPELINE_SOURCES` resolve relative to `scripts/prop/`.
-uncovered=$(sed -n '/^PIPELINE_SOURCES = (/,/^)$/p' "$_here/../prop/build.py" |
-            tr ',' '\n' | sed -n 's/^[^"]*"\([^"]*\)".*$/\1/p' |
-            while read -r _name; do
-                _path=$(printf 'scripts/prop/%s' "$_name" |
-                        sed -e ':a' -e 's![^/][^/]*/\.\./!!;ta' -e 's!^\./!!')
-                printf '%s\n' "$_path" | assets_shared_lanes | grep -qx tree ||
-                    printf '%s\n' "$_path"
-            done)
-is "…and the tree lane every source scripts/prop/build.py declares" "" "$uncovered"
+is "the surface covers every source scripts/tank/build.py declares" "" "$uncovered"
 
 for path in \
     assets/tiger_1/tiger_1.glb \
     assets/tiger_1/tiger_1.blend \
-    assets/maps/kalinovo/derived/map_ui.png \
-    assets/maps/kalinovo/level.json \
+    assets/maps/hreblyn/derived/map_ui.png \
+    assets/maps/hreblyn/level.json \
     src/net.rs \
     src/lib.rs \
     src/track/sim.rs \
     scripts/tank/test_asset_door.py \
     scripts/lod/test_refusals.py \
-    assets/trees/fir_1/fir_1.tree.ron \
+    scripts/prop/drawn.py \
     README.md
 do
-    printf '%s\n' "$path" | assets_shared_lanes >/dev/null
-    says "$path moves no lane of its own" no $?
+    printf '%s\n' "$path" | assets_shared_surface
+    says "$path is no part of it" no $?
 done
 
-is "one shared path in a long changed set selects both lanes" \
-   "tank tree" "$(lanes "$(printf 'README.md\nsrc/net.rs\nsrc/substances.rs\nCargo.lock')")"
-is "a tank path and a tree path together select both lanes" \
-   "tank tree" "$(lanes "$(printf 'scripts/lod/measure.py\nassets/trees/species.ron')")"
+printf 'README.md\nsrc/net.rs\nsrc/substances.rs\nCargo.lock\n' | assets_shared_surface
+says "one shared path in a long changed set moves every verdict" yes $?
 
 group "selection — assets_lib_exposure"
 
@@ -496,25 +437,17 @@ is "…while the two-tree diff of the same pair does see the asset" \
    "assets/panther/panther.glb" \
    "$(git diff --name-only "$PANTHER" "$SIDE" | grep 'panther')"
 
-# WHAT A RANGE SELECTS: every trio of each lane it moves, and every trio it changes. Over the
-# `lanes` history, which holds two tank trios and one tree trio and moves one kind of path per commit.
+# WHAT A RANGE SELECTS: every trio where it moves the shared surface, else every trio it changes.
 selects() {   # <base> <head>; the trios of <head> the range selects, on one line
     assets_range_affected "$1" "$2" "$SCRATCH" >/dev/null 2>&1
     assets_selected_trios "$2" "$SCRATCH/selection" | tr '\n' ' ' | sed 's/ $//'
 }
 
-is "a tree-only change selects only the tree trios" \
-   "assets/trees/fir_1/fir_1" "$(selects "$TREE" "$LANE_TREE")"
-
-is "a tank-lane path selects only the tank trios" \
-   "assets/panther/panther assets/tiger_1/tiger_1" "$(selects "$LANE_TREE" "$LANE_TANK")"
-
-is "a path both builds read selects every trio" \
-   "assets/panther/panther assets/tiger_1/tiger_1 assets/trees/fir_1/fir_1" \
-   "$(selects "$LANE_TANK" "$LANE_BOTH")"
+is "a path the build reads selects every trio" \
+   "assets/panther/panther assets/tiger_1/tiger_1" "$(selects "$TWO" "$SELECT_ALL")"
 
 is "a changed trio alone selects that trio" \
-   "assets/tiger_1/tiger_1" "$(selects "$LANE_BOTH" "$LANE_TRIO")"
+   "assets/tiger_1/tiger_1" "$(selects "$SELECT_ALL" "$SELECT_TRIO")"
 
 is "a crate-root game refactor selects no trio" \
    "" "$(selects "$LIB_WIRED" "$LIB_GAME")"
@@ -523,8 +456,7 @@ is "a crate-root contract rewire selects every trio" \
    "assets/panther/panther assets/tiger_1/tiger_1" "$(selects "$LIB_GAME" "$LIB_UNWIRED")"
 
 is "a range it cannot know selects every trio" \
-   "assets/panther/panther assets/tiger_1/tiger_1 assets/trees/fir_1/fir_1" \
-   "$(selects "$ZERO" "$LANE_TRIO")"
+   "assets/panther/panther assets/tiger_1/tiger_1" "$(selects "$ZERO" "$SELECT_TRIO")"
 
 group "the CI gate — assets_ci_scope"
 
@@ -553,7 +485,7 @@ stems_of() {
         "$SCRATCH/github-output" | tr '\n' ' ' | sed 's/ $//'
 }
 
-# The scratch repository's checkout is `$SUBSTANCES`, which holds both tank trios.
+# The scratch repository's checkout is `$SUBSTANCES`, which holds both trios.
 is "…and hands the verify step the checkout's selected trios as the stems output" \
    "assets/panther/panther" "$(scope push "$TWO" "$PANTHER" >/dev/null; stems_of)"
 
@@ -628,40 +560,6 @@ commit "the tree is canonical again"
 assets_blend_shape "$(at HEAD)" 2>/dev/null
 says "…and the revision that removes it passes again" yes $?
 
-# The tree shape, one directory deeper, on the tree branch.
-git -C "$REPO" checkout -q treelane
-assets_blend_shape "$TREE" 2>/dev/null
-says "a tree's source at assets/trees/<id>/<id>.blend is canonical" yes $?
-
-write assets/trees/fir_1/scratch.blend "an authoring scratch file, in a tree's directory"
-commit "a scratch blend beside a tree"
-assets_blend_shape "$(at HEAD)" 2>/dev/null
-says "a second blend in a tree's own directory refuses the push" no $?
-
-is "…naming the file" \
-   "yes" \
-   "$(assets_blend_shape "$(at HEAD)" 2>&1 >/dev/null |
-      grep -q 'assets/trees/fir_1/scratch.blend' && echo yes || echo no)"
-
-git rm -q assets/trees/fir_1/scratch.blend
-write assets/trees/trees.blend "a blend named for assets/trees/ itself"
-commit "a blend at the trees directory"
-assets_blend_shape "$(at HEAD)" 2>/dev/null
-says "assets/trees/ is the tree lane's directory, not a vehicle named trees" no $?
-
-git rm -q assets/trees/trees.blend
-write assets/trees/fir_1/backup/fir_1.blend "a backup, one directory too deep"
-commit "a blend under a subdirectory of a tree"
-assets_blend_shape "$(at HEAD)" 2>/dev/null
-says "a blend below assets/trees/<id>/ refuses the push" no $?
-
-git rm -q assets/trees/fir_1/backup/fir_1.blend
-write assets/other/fir_1/fir_1.blend "the tree shape, outside assets/trees/"
-commit "a tree-shaped blend outside assets/trees/"
-assets_blend_shape "$(at HEAD)" 2>/dev/null
-says "the tree shape outside assets/trees/ is not canonical" no $?
-git -C "$REPO" checkout -q "$MAIN"
-
 group "tracking — the repository's own .gitignore"
 
 IGNORE=$WORK/ignore
@@ -673,9 +571,7 @@ ignored() { git -C "$IGNORE" check-ignore -q "$1"; }
 for path in \
     assets/tiger_1/tiger_1.blend \
     assets/materials/materials.blend \
-    assets/panther/panther.blend \
-    assets/trees/fir_1/fir_1.blend \
-    assets/trees/birch_2/birch_2.blend
+    assets/panther/panther.blend
 do
     ignored "$path"
     says "$path is version-controlled" no $?
@@ -685,9 +581,7 @@ for path in \
     assets/tiger_1/tiger_1.blend1 \
     assets/tiger_1/tiger_1.blend.pre-weld.bak \
     assets/tiger_1/backup/tiger_1.blend \
-    assets/trees/fir_1/fir_1.blend1 \
-    assets/trees/fir_1/backup/fir_1.blend \
-    assets/other/fir_1/fir_1.blend \
+    assets/other/panther/panther.blend \
     scratch/panther.blend \
     panther.blend
 do

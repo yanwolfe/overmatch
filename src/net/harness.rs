@@ -230,10 +230,9 @@ pub(crate) enum Drive {
     /// bump (z≈−70) and the washboard (z≈−82…−90) on the spawn axis, which the arc never leaves the
     /// flat pad for. One primary click at `fire_tick`.
     Straight,
-    /// Operator-duration straight run, used by the tracked ram recipe. Never fires. With
-    /// `hold_m_s: Hold(speed)` holds that speed over the run; `Full` demands full throttle.
-    /// A held demand falls from full to none
-    /// across [`HOLD_BAND_M_S`] under it, read from the hull's replicated speed, so a hull a wall
+    /// Operator-duration run along its line ([`Line`]), used by the tracked ram recipe. Never fires.
+    /// With `hold_m_s: Hold(speed)` holds that speed over the run; `Full` demands full throttle. A
+    /// held demand falls from full to none across [`HOLD_BAND_M_S`] under it, read from the hull's replicated speed, so a hull a wall
     /// slows is driven back up to it as a player holding that speed would.
     Ram {
         /// Omit for throttle until the session ends.
@@ -241,8 +240,8 @@ pub(crate) enum Drive {
         throttle_ticks: Option<u32>,
         hold_m_s: DriveSpeed,
     },
-    /// The same run, then the service brake until the hull is stopped, then no demand: the tank
-    /// parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
+    /// The same run, then the service brake until the hull runs forward no more, then no demand: the
+    /// tank parks where the run ended (`scripts/aws/drive/`). Zero demand alone parks only a
     /// tank released under first gear's idle speed (`track::transmission`); a faster one keeps
     /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
     Park {
@@ -250,18 +249,17 @@ pub(crate) enum Drive {
         throttle_ticks: u32,
         hold_m_s: DriveSpeed,
     },
-    /// The same lead, then out and back to the script's end, holding `hold_m_s` as [`Drive::Ram`]
-    /// does: forward until the hull stands `reach_m` from where the lead left it, in reverse until
-    /// it is back there ([`SHUTTLE_ARRIVAL_M`]), and again, so the hull passes over the same ground
+    /// The same lead, then out and back along its line ([`Line`]) to the script's end, holding
+    /// `hold_m_s` as [`Drive::Ram`] does: forward until the hull stands `reach_m` from where the lead
+    /// left it, in reverse until it is back there ([`SHUTTLE_ARRIVAL_M`]), and again, so the hull passes over the same ground
     /// on every leg, as a tank working back and forth through a breach does
     /// (`scripts/aws/drive/`). Legs turn on the authority's place, never on time: reverse
     /// gears are slower than forward ones, and timed legs walk the hull forward. A return leg
     /// opens on a forward hull, so its demand first stops the hull and then drives it backward,
-    /// as a player holding reverse sees. A hull turned off its line's heading (the way it faced
-    /// at the lead's end) by more than [`SHUTTLE_TURN_BACK`] is turned back in place, steer
-    /// alone, until it faces along its line again: whatever turned it, its legs then lie along
-    /// its line, not across it. A hull lost from its return ([`Leg::Back`]) is held to the
-    /// drive's end. Never fires.
+    /// as a player holding reverse sees. A hull turned off its line's heading by more than
+    /// [`SHUTTLE_TURN_BACK`] is turned back in place, steer alone, until it faces along its line
+    /// again: whatever turned it, its legs then lie along its line, not across it. A hull lost from
+    /// its return ([`Leg::Back`]) is held to the drive's end. Never fires.
     Shuttle { reach_m: f32, hold_m_s: f32 },
     /// Never drive, never fire: the tank sits on whatever contact it settled onto (with
     /// `spawn_poses`, a chosen patch of ground), with no drive input perturbing it.
@@ -307,8 +305,8 @@ impl Default for Aim {
 
 /// A spawn point and turn, checked and normalized once, at the script edge. The point is
 /// horizontal (`at: (x, z)`), as every spawn definition is: the server sets the height under the
-/// tank's stance at that turn (`terrain_grid::spawn_pos`) and refuses to start on a point outside
-/// the placeable square.
+/// tank's stance at that turn (`terrain_grid::spawn_pos`) and refuses to start on a point where the
+/// play area has no room for the tank.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(try_from = "AuthoredSpawnPose")]
 pub(crate) struct SpawnPose {
@@ -653,7 +651,10 @@ pub(crate) struct SimulateInput {
     primary_cleared: bool,
     /// [`Drive::Park`] has seen its hull stopped, and demands nothing from then on.
     parked: bool,
-    /// [`Drive::Shuttle`]'s leg; none before the lead's end has given the hull a place.
+    /// The line a [`Drive::Ram`], [`Drive::Park`] or [`Drive::Shuttle`] keeps; none before the lead's
+    /// end has given the hull a place.
+    line: Option<Line>,
+    /// [`Drive::Shuttle`]'s leg; none before its line is laid.
     shuttle: Option<Shuttle>,
     clock: ScriptClock,
     start: crate::cost::WorkloadStart,
@@ -666,11 +667,8 @@ pub(crate) struct SimulateInput {
 /// zero is released at least 27 ticks after admission (MEASURED 27 to 37 on the pile run-up, #383):
 /// 164 ticks suffice there (DERIVED), and the rest covers a spawn that drops farther. A lead too
 /// short opens the throttle on a rocking hull, whose rocking the Driver reads as load when it
-/// chooses a launch gear; a longer one costs wall time only. `scripts/perf/pile_park.py` counts its
-/// window from it and `collapse.py` bounds a ram's throttle by it, both through
-/// `collapse.run_lead_seconds`, which reads this declaration.
-pub(crate) const RUN_LEAD_S: u64 = 4;
-const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
+/// chooses a launch gear; a longer one costs wall time only.
+const RUN_LEAD: u32 = crate::sim_tick::seconds(4);
 
 /// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
 /// to hit an exact point would prevent the next leg.
@@ -688,23 +686,79 @@ const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 /// (`.agents/scratch/e3-held-or-working-2026-12-04.md`).
 const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 
-/// A [`Drive::Shuttle`] hull's line, laid at the lead's end: `origin`, the hull's place then, and
-/// `heading`, its forward axis then, flat (unit).
+/// The line a driven hull keeps, laid at the lead's end: `origin`, the hull's place then, and
+/// `heading`, its forward axis then, flat (unit). The driver steers along it
+/// ([`SimulateInput::keep_line`]) over the first `run_up_m`, forward and back, as a player holds a
+/// course, and never past them: what a construction does to a hull is what the runs measure.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Shuttle {
+struct Line {
     origin: Vec3,
     heading: Vec3,
+    /// [`RunUp::metres`].
+    run_up_m: f32,
+    /// The way of a turn back onto the line; none between turns.
+    turning: Option<f32>,
+}
+
+/// Resolution: how far ahead of itself along its line a hull steers for, m. Nearer, a hull at governed
+/// speed swings about its line by more than the slack in its steering; farther, it stands farther off
+/// before it steers.
+const LINE_AHEAD_M: f32 = 20.0;
+/// Resolution: how far off that point a hull points before it is steered, radians: 2°, 0.7 m off the
+/// line at [`LINE_AHEAD_M`] (DERIVED). Narrower, the steering works all the way.
+const LINE_OFF: f32 = 2.0 * std::f32::consts::PI / 180.0;
+
+/// What stands in a scripted hull's way.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct RunUp<'w> {
+    standing: Res<'w, crate::world::SpawnObstacles>,
+    lineup: Res<'w, crate::battle_mode::Lineup>,
+}
+
+impl RunUp<'_> {
+    /// How far a hull runs from `origin` along flat unit `heading` before it can touch a construction or
+    /// a pond, m: to the first outline, grown by the lineup's contact radius. Infinite where the line
+    /// meets none.
+    fn metres(&self, origin: Vec3, heading: Vec3) -> f32 {
+        let radius = self.lineup.contact_radius();
+        let way = Dir2::new(heading.xz()).expect("a line's heading is flat and of unit length");
+        (self.standing.0.iter())
+            .filter_map(|footprint| footprint.met(origin.xz(), way, radius))
+            .fold(f32::INFINITY, f32::min)
+    }
+}
+
+/// The yaw from the hull's forward onto `way`, radians, positive to the right as the command's steer
+/// is. The hull's forward is −Z and its right +X.
+fn yaw_onto(way: Vec3, rotation: Quat) -> f32 {
+    let way = rotation.inverse() * way;
+    way.x.atan2(-way.z)
+}
+
+/// The way of a turn that brings a yaw `off` ([`yaw_onto`]) to none: it opens past `bound` and goes on
+/// until the hull faces across the heading it turns onto. Across it behind the hull (something turned
+/// the hull past half a circle), the short way now lies the other way.
+fn turn_onto(turning: Option<f32>, off: f32, bound: f32) -> Option<f32> {
+    match turning {
+        Some(way) if off * way > 0.0 => Some(way),
+        _ => (off.abs() > bound).then_some(off.signum()),
+    }
+}
+
+/// Where a [`Drive::Shuttle`] is on its [`Line`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shuttle {
     /// The hull's place on the shuttle's previous tick, from which its travel is read.
     place: Vec3,
     leg: Leg,
-    /// The steer of a turn back onto `heading` ([`Drive::Shuttle`]); none between turns.
+    /// The way of a turn back onto the line's heading ([`Drive::Shuttle`]); none between turns.
     turning: Option<f32>,
 }
 
 /// Where a [`Shuttle`] has its hull.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Leg {
-    /// Forward, until the hull stands the reach from `origin`.
+    /// Forward, until the hull stands the reach from the line's `origin`.
     Out,
     /// In reverse, until the hull is back at `origin` ([`SHUTTLE_ARRIVAL_M`]). `nearest` is the
     /// nearest to `origin` the hull's return travel has brought it, m, moved with the hull by its
@@ -782,6 +836,7 @@ impl SimulateInput {
             primary_next: u64::from(script.fire_tick),
             primary_cleared: true,
             parked: false,
+            line: None,
             shuttle: None,
             start: crate::cost::WorkloadStart::from_env(),
             clock: ScriptClock::AwaitingSlot {
@@ -897,12 +952,17 @@ pub(crate) fn buffer_input(
         ResMut<super::input_arrival::FrameInput>,
         ResMut<super::input_arrival::ClientInput>,
     ),
-    // The input slot's tank, the gate slots of its weapons, and what raises its aim.
-    (slots, weapon_slots, lay): (
+    // The input slot's tank, the gate slots of its weapons, what raises its aim and what stands in its
+    // way.
+    (slots, weapon_slots, lay, run_up): (
         Query<
             (
                 Entity,
-                Option<&avian3d::prelude::LinearVelocity>,
+                Option<(
+                    &avian3d::prelude::LinearVelocity,
+                    &avian3d::prelude::Position,
+                    &avian3d::prelude::Rotation,
+                )>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
             ),
@@ -910,11 +970,12 @@ pub(crate) fn buffer_input(
         >,
         Query<&crate::tank::WeaponIndex>,
         ScriptedLay,
+        RunUp,
     ),
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (tank, velocity, combatant, primary) = match slots.single() {
+    let (tank, motion, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -960,14 +1021,16 @@ pub(crate) fn buffer_input(
             .chambered(weapon_clock.0)
             .is_some()
     });
-    sim.write(t, ready, &mut state.command);
+    let pose = motion.map(|(_, position, rotation)| (position.0, rotation.0));
+    if let Some(pose) = pose {
+        sim.lay_line(t, pose, |origin, heading| run_up.metres(origin, heading));
+    }
+    let velocity = motion.map(|(velocity, ..)| velocity.0);
+    sim.command(t, ready, pose, velocity, &mut state.command);
     // A tank not yet assembled has no gun to aim.
     state.command.aim = (state.command.aim)
         .filter(|_| primary.is_some())
         .map(|aim| lay.raised(tank, aim, sim.range));
-    let speed = velocity.map(|v| v.length());
-    sim.hold(speed, &mut state.command);
-    sim.stop(t, speed, &mut state.command);
     if (state.command.fire_primary || state.command.fire_secondary)
         && let ScriptClock::Released {
             first_fire_logged, ..
@@ -992,6 +1055,26 @@ pub(crate) fn buffer_input(
 }
 
 impl SimulateInput {
+    /// Tick `t`'s command, on the client and on the server alike: the script's demand, kept on the line, held
+    /// to the speed, then braked to a stop. `pose` is the hull's place and turn, none before its tank is
+    /// assembled; `velocity` is none until one has replicated.
+    fn command(
+        &mut self,
+        t: u32,
+        primary_ready: bool,
+        pose: Option<(Vec3, Quat)>,
+        velocity: Option<Vec3>,
+        command: &mut TankCommand,
+    ) {
+        self.write(t, primary_ready, command);
+        if let Some(pose) = pose {
+            self.keep_line(pose, command);
+        }
+        let motion = velocity.zip(pose.map(|(_, rotation)| rotation));
+        self.hold(motion, command);
+        self.stop(t, motion, command);
+    }
+
     /// Tick `t`'s scripted drive, aim and triggers into `command`; `primary_ready` is whether the
     /// own tank's primary reads ready. The caller raises the aim for the script's range.
     fn write(&mut self, t: u32, primary_ready: bool, command: &mut TankCommand) {
@@ -1003,15 +1086,14 @@ impl SimulateInput {
                     unreachable!("drive_tick holds a lost hull rather than writing it a demand")
                 }
                 Some(Shuttle {
-                    turning: Some(steer),
-                    ..
-                }) => (0.0, steer),
+                    turning: Some(way), ..
+                }) => (0.0, way),
                 Some(Shuttle {
                     leg: Leg::Back { .. },
                     ..
                 }) => (-1.0, 0.0),
-                // Outward; or no line yet, on a client's copy of a server-driven script, whose
-                // command the server replaces with its own ([`drive_from_server`]).
+                // Outward; or no leg, on a client's copy of a server-driven script, whose command the
+                // server replaces with its own ([`drive_from_server`]).
                 Some(Shuttle { leg: Leg::Out, .. }) | None => (1.0, 0.0),
             },
             _ if driving => (1.0, self.steer),
@@ -1034,25 +1116,25 @@ impl SimulateInput {
         };
     }
 
-    /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
-    /// `None` for a shuttle that has lost its hull, which the caller holds
-    /// ([`ParsedTankCommand::hold`]): the run is no longer its workload, and any demand would drive
-    /// the hull over ground the workload does not name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
-    /// rolling in gear ([`Drive::Park`]).
+    /// The authority's [`Self::command`]; `run_up_m` is [`RunUp::metres`]. `None` for a shuttle that has
+    /// lost its hull, which the caller holds ([`ParsedTankCommand::hold`]): the run is no longer its
+    /// workload, and any demand would drive the hull over ground the workload does not name. The
+    /// brakes, not a zero demand, which leaves a hull above first gear's idle speed rolling in gear
+    /// ([`Drive::Park`]).
     fn drive_tick(
         &mut self,
         tick: u32,
         (at, rotation): (Vec3, Quat),
-        speed: Option<f32>,
+        velocity: Option<Vec3>,
+        run_up_m: impl FnOnce(Vec3, Vec3) -> f32,
     ) -> Option<TankCommand> {
-        self.turn(tick, at, rotation);
+        self.lay_line(tick, (at, rotation), run_up_m);
+        self.turn(at, rotation);
         if self.lost() {
             return None;
         }
         let mut command = TankCommand::default();
-        self.write(tick, false, &mut command);
-        self.hold(speed, &mut command);
-        self.stop(tick, speed, &mut command);
+        self.command(tick, false, Some((at, rotation)), velocity, &mut command);
         Some(command)
     }
 
@@ -1061,28 +1143,68 @@ impl SimulateInput {
         matches!(self.shuttle, Some(Shuttle { leg: Leg::Lost, .. }))
     }
 
-    /// A shuttle's leg and turn from the authority's place `at` and turn `rotation`
-    /// ([`Drive::Shuttle`]), before `write` reads them.
-    fn turn(&mut self, t: u32, at: Vec3, rotation: Quat) {
-        let Drive::Shuttle { reach_m, .. } = self.drive else {
-            return;
-        };
-        if t < RUN_LEAD {
+    /// Lays the drive's [`Line`] at the lead's end, `run_up_m` ([`RunUp::metres`]) long, where the hull
+    /// then stands.
+    fn lay_line(
+        &mut self,
+        t: u32,
+        (at, rotation): (Vec3, Quat),
+        run_up_m: impl FnOnce(Vec3, Vec3) -> f32,
+    ) {
+        let kept = matches!(
+            self.drive,
+            Drive::Ram { .. } | Drive::Park { .. } | Drive::Shuttle { .. }
+        );
+        if !kept || t < RUN_LEAD || self.line.is_some() {
             return;
         }
-        let shuttle = self.shuttle.get_or_insert_with(|| Shuttle {
+        let heading = (rotation * Vec3::NEG_Z)
+            .with_y(0.0)
+            .try_normalize()
+            .expect("a hull resting on its belts at the lead's end faces along the ground");
+        self.line = Some(Line {
             origin: at,
-            heading: (rotation * Vec3::NEG_Z)
-                .with_y(0.0)
-                .try_normalize()
-                .expect("a hull resting on its belts at the lead's end faces along the ground"),
+            heading,
+            run_up_m: run_up_m(at, heading),
+            turning: None,
+        });
+    }
+
+    /// Steers a driven hull onto its [`Line`]: once it points more than [`LINE_OFF`] off the point
+    /// [`LINE_AHEAD_M`] along the line from abreast of it, the way it drives, until it points there. A
+    /// press that holds the wide detent of a steering gear, and that share of a turn elsewhere.
+    fn keep_line(&mut self, (at, rotation): (Vec3, Quat), command: &mut TankCommand) {
+        let Some(line) = &mut self.line else {
+            return; // No line yet, or a drive that keeps none.
+        };
+        let along = (at - line.origin).dot(line.heading);
+        if command.throttle == 0.0 || along > line.run_up_m {
+            line.turning = None;
+            return;
+        }
+        let way = command.throttle.signum();
+        let ahead = line.origin + line.heading * (along + way * LINE_AHEAD_M);
+        // Reversing, the hull's stern points there.
+        let off = yaw_onto((ahead - at).with_y(0.0) * way, rotation);
+        line.turning = turn_onto(line.turning, off, LINE_OFF);
+        command.steer =
+            line.turning.unwrap_or(0.0) * crate::track::transmission::detents().wide_travel();
+    }
+
+    /// A shuttle's leg and turn from the authority's place `at` and turn `rotation`
+    /// ([`Drive::Shuttle`]), before `write` reads them.
+    fn turn(&mut self, at: Vec3, rotation: Quat) {
+        let (&Drive::Shuttle { reach_m, .. }, Some(line)) = (&self.drive, &self.line) else {
+            return; // No shuttle, or no line yet.
+        };
+        let shuttle = self.shuttle.get_or_insert(Shuttle {
             place: at,
             leg: Leg::Out,
             turning: None,
         });
         let (was, away) = (
-            shuttle.place.distance(shuttle.origin),
-            at.distance(shuttle.origin),
+            shuttle.place.distance(line.origin),
+            at.distance(line.origin),
         );
         let forward =
             (at - std::mem::replace(&mut shuttle.place, at)).dot(rotation * Vec3::NEG_Z) > 0.0;
@@ -1105,24 +1227,16 @@ impl SimulateInput {
             }
             Leg::Out | Leg::Lost => shuttle.leg,
         };
-        // The line's heading in the hull's frame, whose forward is −Z and right +X (the command's
-        // steer is positive to the right): the yaw off it, positive with the heading to the right.
-        let line = rotation.inverse() * shuttle.heading;
-        let off = line.x.atan2(-line.z);
-        shuttle.turning = match shuttle.turning {
-            // Short of the line's heading, the turn goes on. Across it ahead of the hull, it ends;
-            // across it behind (something turned the hull past half a circle), the short way now
-            // lies the other way.
-            Some(steer) if off * steer > 0.0 => Some(steer),
-            _ => (off.abs() > SHUTTLE_TURN_BACK).then_some(off.signum()),
-        };
+        let off = yaw_onto(line.heading, rotation);
+        shuttle.turning = turn_onto(shuttle.turning, off, SHUTTLE_TURN_BACK);
     }
 
-    /// A drive holding a speed scales its demand by how far `speed` lies under it
-    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]). No replicated velocity yet is no reading, and the
-    /// demand stays whole. `speed` has no direction, so a leg that opens against the hull's motion
-    /// brakes on what the band leaves of its demand until the hull has slowed.
-    fn hold(&self, speed: Option<f32>, command: &mut TankCommand) {
+    /// A drive holding a speed scales its demand by how far the hull's speed lies under it
+    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]); `motion` is the hull's velocity and
+    /// turn. No replicated velocity yet is no reading, and the demand stays whole. The speed has no
+    /// direction, so a leg that opens against the hull's motion brakes on what the band leaves of
+    /// its demand until the hull has slowed.
+    fn hold(&self, motion: Option<(Vec3, Quat)>, command: &mut TankCommand) {
         if let Drive::Ram {
             hold_m_s: DriveSpeed::Hold(hold),
             ..
@@ -1132,18 +1246,18 @@ impl SimulateInput {
             ..
         }
         | Drive::Shuttle { hold_m_s: hold, .. } = self.drive
-            && let Some(speed) = speed
+            && let Some((velocity, _)) = motion
         {
-            command.throttle *= ((hold - speed) / HOLD_BAND_M_S).clamp(0.0, 1.0);
+            command.throttle *= ((hold - velocity.length()) / HOLD_BAND_M_S).clamp(0.0, 1.0);
         }
     }
 
-    /// After the run, hold reverse demand on a forward hull until replicated speed reads a
-    /// stop below `assets/driving/actuation.ron::park_engage_speed`, then release permanently.
-    /// If the hull is still above that speed after its belts have been held for
-    /// `assets/driving/actuation.ron::reversal_hold_s`, the gearbox selects reverse and the
-    /// same demand drives backward, exactly as a player holding reverse would see.
-    fn stop(&mut self, t: u32, speed: Option<f32>, command: &mut TankCommand) {
+    /// After the run, hold reverse demand until the hull runs forward slower than
+    /// `assets/driving/actuation.ron::park_engage_speed`, then release permanently. Its speed along
+    /// its own heading, never the speed alone: a hull rocking on rubble is never slow enough every
+    /// way, and once its belts have been held for `assets/driving/actuation.ron::reversal_hold_s`
+    /// the gearbox selects reverse and the same demand would drive it backward to the script's end.
+    fn stop(&mut self, t: u32, motion: Option<(Vec3, Quat)>, command: &mut TankCommand) {
         let Drive::Park { throttle_ticks, .. } = self.drive else {
             return;
         };
@@ -1151,7 +1265,9 @@ impl SimulateInput {
             return;
         }
         // No replicated velocity yet is no reading of a stop.
-        if speed.is_none_or(|speed| speed >= crate::track::transmission::park_engage_speed()) {
+        if motion.is_none_or(|(velocity, rotation)| {
+            velocity.dot(rotation * Vec3::NEG_Z) >= crate::track::transmission::park_engage_speed()
+        }) {
             command.throttle = -1.0;
         } else {
             self.parked = true;
@@ -1165,14 +1281,16 @@ impl SimulateInput {
 /// script moves a tank while another still connects.
 ///
 /// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
-/// counter. The loop is bounded by the script's poses (60 in
-/// `scripts/aws/drive/`) at a few arithmetic steps per tank, on a harness-only system; a pooled
-/// dispatch is unpriced against it.
+/// counter. The loop is bounded by the script's poses (`scripts/aws/drive/`), on a harness-only system, at
+/// a few arithmetic steps per tank; but on the tick at which the lead ends, each tank that keeps a line
+/// looks for it through every standing construction ([`RunUp::metres`]): a box cast for each pair of the two,
+/// not timed, nor a pooled dispatch priced against it.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
     recorder: Res<super::loadtest::Loadtest>,
     lay: ScriptedLay,
+    run_up: RunUp,
     mut tanks: Query<
         (
             Entity,
@@ -1198,7 +1316,12 @@ fn drive_from_server(
     };
     for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
-        let command = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        let command = sim.drive_tick(
+            *t,
+            (position.0, rotation.0),
+            Some(velocity.0),
+            |origin, heading| run_up.metres(origin, heading),
+        );
         *parsed = command.map_or_else(ParsedTankCommand::hold, |command| {
             let aim = command.aim.map(|aim| lay.raised(tank, aim, sim.range));
             ParsedTankCommand::try_from(TankCommand { aim, ..command })
@@ -1260,7 +1383,8 @@ impl ServerDrive {
             (nearest + SHUTTLE_OVERSHOOT_M, nearest),
         ];
         for (t, (wide, along)) in (RUN_LEAD..).zip(places) {
-            sim.drive_tick(t, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
+            let pose = (Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
+            sim.drive_tick(t, pose, None, |_, _| f32::NEG_INFINITY);
         }
         assert!(
             drive.lost(tank),
@@ -1807,10 +1931,11 @@ mod tests {
         ))
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let mut at = |tick, speed| {
+        let mut at = |tick, speed: Option<f32>| {
             let mut command = crate::command::TankCommand::default();
             sim.write(tick, true, &mut command);
-            sim.hold(speed, &mut command);
+            let motion = speed.map(|speed| (Vec3::X * speed, Quat::IDENTITY));
+            sim.hold(motion, &mut command);
             command.throttle
         };
         let run = super::RUN_LEAD;
@@ -1827,23 +1952,27 @@ mod tests {
         assert_eq!(at(run, Some(hold + band)), 0.0);
     }
 
-    /// The park recipe's tank must rest where its run ended (`scripts/perf/pile_park.py` reads
-    /// a parked tank): full throttle over the run, then the brake while the hull moves or its
-    /// speed is unknown, then no demand for good, whatever the hull does next. It never fires.
+    /// The park recipe's tank must rest where its run ended (the hosted park drives,
+    /// `scripts/aws/drive/`, read a parked tank): full throttle over the run, then the brake while the
+    /// hull runs forward or its motion is unknown, then no demand for good, whatever the hull does
+    /// next. A hull that only rocks and slides sideways on rubble is stopped
+    /// ([`super::SimulateInput::stop`]). The heading is off every world axis. It never fires.
     #[test]
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
         let script =
             super::Script::parse("(drive: Park(throttle_s: 1.5, hold_m_s: Full))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let (moving, stopped) = (
-            Some(2.0 * park_engage_speed()),
-            Some(0.5 * park_engage_speed()),
-        );
-        let mut at = |tick, speed| {
+        let turn = Quat::from_rotation_y(0.7);
+        let along = |forward: f32, aside: f32| {
+            let speeds = Vec3::new(aside, aside, -forward) * park_engage_speed();
+            Some((turn * speeds, turn))
+        };
+        let (moving, stopped) = (along(2.0, 0.0), along(0.5, 4.0));
+        let mut at = |tick, motion| {
             let mut command = crate::command::TankCommand::default();
             sim.write(tick, true, &mut command);
-            sim.stop(tick, speed, &mut command);
+            sim.stop(tick, motion, &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
             command.throttle
         };
@@ -1867,11 +1996,11 @@ mod tests {
         let script =
             super::Script::parse("(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])").unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let mut at = |tick, along: f32, wide: f32, speed| {
-            let mut command = crate::command::TankCommand::default();
-            sim.turn(tick, Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
-            sim.write(tick, true, &mut command);
-            sim.hold(Some(speed), &mut command);
+        let mut at = |tick, along: f32, wide: f32, speed: f32| {
+            let pose = (Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
+            let command = sim
+                .drive_tick(tick, pose, Some(Vec3::X * speed), |_, _| f32::NEG_INFINITY)
+                .expect("a hull near its line is not lost");
             assert!(!command.fire_primary && !command.fire_secondary);
             (command.throttle, command.steer)
         };
@@ -1911,7 +2040,8 @@ mod tests {
         .unwrap();
         let mut sim = SimulateInput::new(&script);
         let mut throttle = |tick, along: f32| {
-            sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None)
+            let pose = (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY);
+            sim.drive_tick(tick, pose, None, |_, _| f32::NEG_INFINITY)
                 .unwrap_or_else(|| panic!("tick {tick}, {along} m along: lost"))
                 .throttle
         };
@@ -1959,8 +2089,8 @@ mod tests {
             let mut sim = SimulateInput::new(&script);
             let mut tick = RUN_LEAD;
             let mut drive = |along: f32, wide: f32| {
-                let command =
-                    sim.drive_tick(tick, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
+                let pose = (Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
+                let command = sim.drive_tick(tick, pose, None, |_, _| f32::NEG_INFINITY);
                 tick += 1;
                 command.map(|command| command.throttle)
             };
@@ -1987,11 +2117,11 @@ mod tests {
     /// A SHUTTLE BRINGS ITS HULL BACK, WHATEVER WAY A HEAP TURNED IT: turned to any heading on its
     /// way out, at its reach or on its way back, a hull the shuttle drives stays within its reach
     /// of its origin and goes on shuttling; a turn back takes the short way and ends facing along
-    /// its line; and a hull turned no more than [`super::SHUTTLE_TURN_BACK`] is never steered, so a
-    /// working hull's legs go on unbroken. A mutant without the turn back drives off from its
+    /// its line; and a hull at a construction, turned no more than [`super::SHUTTLE_TURN_BACK`], is never
+    /// steered, so a working hull's legs go on unbroken. A mutant without the turn back drives off from its
     /// reach; one steering the wrong way turns the long way round; one that never ends a turn
-    /// back spins on. Fixture: a hull that moves where it points and turns on the spot, at fixture
-    /// rates.
+    /// back spins on. Fixture: a hull past its run-up that moves where it points and turns on the
+    /// spot, at fixture rates.
     #[test]
     fn a_shuttle_brings_its_hull_back_from_any_heading() {
         use std::f32::consts::{PI, TAU};
@@ -2017,9 +2147,9 @@ mod tests {
                         yaw += turned;
                     }
                     let rotation = Quat::from_rotation_y(yaw);
-                    let mut command = TankCommand::default();
-                    sim.turn(t, at, rotation);
-                    sim.write(t, false, &mut command);
+                    let command = sim
+                        .drive_tick(t, (at, rotation), None, |_, _| f32::NEG_INFINITY)
+                        .expect("a hull that moves where it points is not lost");
                     at += rotation * Vec3::NEG_Z * command.throttle * speed * dt;
                     // Positive steer turns right: clockwise seen from above, −Y.
                     yaw -= command.steer * rate * dt;
@@ -2044,6 +2174,111 @@ mod tests {
                     assert!(wrap(yaw).abs() <= rate * dt, "{case}: {yaw}");
                 }
             }
+        }
+    }
+
+    /// THE DRIVER KEEPS ITS LINE TO THE CONSTRUCTION AND LEAVES THE CONTACT ALONE: a ram and a
+    /// shuttle, on every leg, stay within half a hull's width of the line they were laid on though the
+    /// ground turns the hull off its course and carries it aside, and past the run-up they steer
+    /// nothing. The runners (`scripts/perf/ground.py`) stand each house on that line and read what it
+    /// does to the hull. A mutant that never steers, steers the wrong way in reverse or holds the
+    /// heading alone leaves the line; one that never lets go steers against the contact. Fixture: a hull
+    /// that moves where it points, on ground that turns it by the greatest rate a village ram showed on a
+    /// slope of a tenth, at fixture rates of turn and slide.
+    #[test]
+    fn a_driven_hull_keeps_its_line_up_to_the_construction() {
+        let (speed, rate): (f32, f32) = (4.0, 0.1); // Fixture: m/s, and rad/s at the driver's press.
+        let (turned, slid) = (0.0033, 0.02); // Fixture: rad and m aside for each metre driven.
+        let run_up = 45.0; // Fixture: m.
+        let dt = crate::sim_tick::SIM_STEP.dt();
+        for drive in [
+            "drive: Ram(hold_m_s: Full)",
+            "server_drives: true, drive: Shuttle(reach_m: 50.0, hold_m_s: 4.0), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))]",
+        ] {
+            let mut sim = SimulateInput::new(&Script::parse(&format!("({drive})")).unwrap());
+            // Off every world axis.
+            let (origin, laid) = (Vec3::new(30.0, 0.0, -80.0), Quat::from_rotation_y(0.7));
+            let (mut at, mut yaw) = (origin, 0.0_f32);
+            let (mut steered, mut back) = (0, 0);
+            for t in RUN_LEAD..RUN_LEAD + ticks(60.0) {
+                let rotation = laid * Quat::from_rotation_y(yaw);
+                let command = sim
+                    .drive_tick(t, (at, rotation), None, |from, heading| {
+                        assert!(from == origin && heading.distance(laid * Vec3::NEG_Z) < 1e-5);
+                        run_up
+                    })
+                    .expect("a hull on its line is not lost");
+                let place = laid.inverse() * (at - origin);
+                if -place.z > run_up {
+                    assert_eq!(command.steer, 0.0, "{drive}: {place}");
+                } else {
+                    assert!(place.x.abs() < 1.7, "{drive}: {place}");
+                    // `shuttle_tanks` in scripts/aws/drive_price.py takes full steering for a turn back.
+                    assert!(command.steer.abs() < 1.0, "{drive}: {place}");
+                    steered += u32::from(command.steer != 0.0);
+                    back += u32::from(command.throttle < 0.0);
+                }
+                let run = command.throttle * speed * dt;
+                at += rotation * Vec3::new(slid * run.abs(), 0.0, -run);
+                yaw += turned * run.abs();
+                if command.steer != 0.0 {
+                    // Positive steer turns right: clockwise seen from above, −Y.
+                    yaw -= rate.copysign(command.steer) * dt;
+                }
+            }
+            assert!(steered > 0, "{drive}: the ground turns the hull");
+            assert_eq!(back > 0, drive.contains("Shuttle"), "{drive}");
+        }
+    }
+
+    /// THE RUN-UP ENDS WHERE A HULL CAN FIRST TOUCH A CONSTRUCTION: at the nearest outline its line
+    /// meets, a contact radius short of it; one beside the line or behind the hull ends nothing. A mutant
+    /// that takes the last outline or counts one behind the hull holds the line into the contact or not
+    /// at all; one that takes a turned house's box along the world's axes, or turns it the wrong way, ends
+    /// a drive along a street that runs askew at the first house beside it.
+    #[test]
+    fn the_run_up_ends_a_contact_radius_short_of_the_first_construction_on_the_line() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::{Transform, World};
+        let lineup = Lineup::of_every_shipped_kind();
+        let radius = lineup.contact_radius();
+        // Fixture: a house 4 m wide, 10 m long and 3 m high, and a street 30 degrees off the axes.
+        let house = |at: Vec3, yaw: f32| {
+            Transform::from_translation(at + Vec3::Y * 1.5)
+                .with_rotation(Quat::from_rotation_y(yaw))
+                .with_scale(Vec3::new(4.0, 3.0, 10.0))
+        };
+        let on_z = |x: f32, z: f32| house(Vec3::new(x, 0.0, z), 0.0);
+        let askew = Quat::from_rotation_y(30f32.to_radians());
+        let street = |x: f32, z: f32, yaw: f32| {
+            house(askew * Vec3::new(x, 0.0, z), (30.0 + yaw).to_radians())
+        };
+        let [north, along] = [Vec3::NEG_Z, askew * Vec3::NEG_Z];
+        let mut world = World::new();
+        world.insert_resource(lineup);
+        for (standing, heading, expected) in [
+            (vec![], north, f32::INFINITY),
+            (vec![on_z(0.0, -60.0)], north, 60.0 - 5.0 - radius),
+            (
+                vec![on_z(0.0, -90.0), on_z(0.0, -60.0)],
+                north,
+                60.0 - 5.0 - radius,
+            ),
+            (vec![on_z(2.5 + radius, -60.0)], north, f32::INFINITY),
+            (vec![on_z(0.0, 60.0)], north, f32::INFINITY),
+            (vec![street(2.5 + radius, -60.0, 0.0)], along, f32::INFINITY),
+            (vec![street(0.0, -60.0, 0.0)], along, 60.0 - 5.0 - radius),
+            (vec![street(0.0, -60.0, 90.0)], along, 60.0 - 2.0 - radius),
+        ] {
+            world.insert_resource(crate::world::SpawnObstacles::standing(&standing, None));
+            let metres = world
+                .run_system_once(move |run_up: super::RunUp| run_up.metres(Vec3::ZERO, heading))
+                .unwrap();
+            assert!(
+                metres == expected || (metres - expected).abs() < 1e-3,
+                "{standing:?}: {metres} m, not {expected}"
+            );
         }
     }
 
@@ -2227,6 +2462,8 @@ mod tests {
         )
         .unwrap();
         let mut app = App::new();
+        app.insert_resource(Lineup::of_every_shipped_kind())
+            .init_resource::<crate::world::SpawnObstacles>();
         super::mount_server_drive(&mut app, script);
         super::super::loadtest::admitted_fixture(&mut app, 3);
         app.add_systems(
@@ -2720,6 +2957,8 @@ mod tests {
         .init_resource::<ClientInput>()
         .init_resource::<FrameInput>()
         .init_resource::<crate::WeaponClock>()
+        .insert_resource(Lineup::of_every_shipped_kind())
+        .init_resource::<crate::world::SpawnObstacles>()
         .add_systems(FixedPreUpdate, super::buffer_input);
         // A one-weapon fixture tank whose primary is ready.
         let bore = app.world_mut().spawn(crate::tank::WeaponIndex(0)).id();

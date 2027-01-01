@@ -10,12 +10,13 @@
 //! return to the transmission through `stop_contacts`. Replicas use
 //! [`spawn_replica_track_colliders`], retaining the queried stops and side plates.
 
-use avian3d::prelude::{Collider, CollisionLayers, Friction, LayerMask, SimpleCollider};
+use avian3d::prelude::{Collider, CollisionLayers, Friction, LayerMask};
 use bevy::prelude::*;
 
 use super::run_face::RunShape;
 use super::stop_contacts::{Bearing, BeltFace};
 use crate::Layer;
+use crate::bake::hull_corners;
 use crate::track::rig_geom::{Ride, RigGeom};
 use crate::track::route::build_route;
 use crate::track::running_gear::RunningGear;
@@ -81,40 +82,19 @@ impl TrackColliders {
     /// DERIVED root-centred sphere enclosing every prepared running-gear shape, in metres.
     /// A sphere also bounds horizontal occupancy at any body orientation.
     pub(crate) fn contact_radius(&self) -> f32 {
-        corners(
-            self.stands_on()
-                .chain(self.runs.values().map(RunShape::collider)),
-        )
-        .map(Vec3::length)
-        .fold(0.0, f32::max)
+        (self.stands_on())
+            .chain(self.runs.values().map(RunShape::collider))
+            .flat_map(hull_corners)
+            .map(|corner| corner.length())
+            .fold(0.0, f32::max)
     }
 
-    /// The body-local corners of the shapes the tank stands on: the stops and the side plates,
-    /// which reach the rest belt's ground face. A run face hangs at the contact envelope and meets loose
-    /// pieces alone, never the ground, so how the tank stands leaves it out.
-    pub(crate) fn stance_corners(&self) -> impl Iterator<Item = Vec3> + '_ {
-        corners(self.stands_on())
-    }
-
-    fn stands_on(&self) -> impl Iterator<Item = &Collider> {
+    /// The body-local hulls the tank stands on: the stops and the side plates, which reach the rest
+    /// belt's ground face. A run face hangs at the contact envelope and meets loose pieces alone, never
+    /// the ground, so how the tank stands leaves it out.
+    pub(crate) fn stands_on(&self) -> impl Iterator<Item = &Collider> {
         (self.colliders.values()).chain(self.side_plates.values().flat_map(|pair| pair.iter()))
     }
-}
-
-/// The body-local corners of each of `colliders`' bounds.
-fn corners<'a>(
-    colliders: impl Iterator<Item = &'a Collider> + 'a,
-) -> impl Iterator<Item = Vec3> + 'a {
-    colliders.flat_map(|collider| {
-        let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
-        (0..8).map(move |k| {
-            Vec3::select(
-                BVec3::new(k & 1 != 0, k & 2 != 0, k & 4 != 0),
-                bounds.max,
-                bounds.min,
-            )
-        })
-    })
 }
 
 /// Side-plane `profile` extruded across `side`'s shoe between its true lateral faces, as one convex

@@ -1,0 +1,4 @@
+// The server's capture plan in every local run that is compared with another (`collapse.py`,
+// `run-online-cost.sh`, `run-pencam-cost.sh`): without one a server draws its first Battle's sky by lot. The
+// first the map lists, which a client starts under, so no run pays for a change of sky.
+(scene: (sky: "low_sun_after_rain"))

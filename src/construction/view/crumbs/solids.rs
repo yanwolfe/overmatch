@@ -45,12 +45,12 @@ pub(super) fn draw(
             continue;
         }
         let kind = &rubble.sites[rubble.roots[&body.of.0]].kind;
-        let part = &kind.dressing.halves.of_chunk(body.of.1)[half];
+        let part = &kind.dressing().halves.of_chunk(body.of.1)[half];
         let mesh = half_mesh(kind, body.of.1, part, body.solid.centre);
         let piece = commands.spawn((
             pose,
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(look.surface.clone()),
+            MeshMaterial3d(look.worn_by(kind).clone()),
             VisualScope::WORLD_SOLID,
             CasterClass::Construction,
         ));

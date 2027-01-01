@@ -14,7 +14,7 @@
 //!   spawn the terrain colliders (the sandbox's step-19..25 field, generalized), which is the
 //!   authored course geometry in fixture worlds.
 //!
-//! Standing solids outside TerrainMap (grayboxes, standing construction) are Avian colliders that
+//! Standing constructions, which are outside TerrainMap, are Avian colliders that
 //! [`super::contact::rubble::RubbleBodies`] snapshots for the sampled support, beside this field,
 //! loose pieces included (the belt's face carries those, `super::contact::run_face`). The view's
 //! belt reads their drawn hulls through [`HullField`].
@@ -166,8 +166,8 @@ impl TerrainBlock {
         }
     }
 
-    /// World-space AABB of the block (this field's broadphase bounds, and the spawn selector's
-    /// construction footprint): extent along each world axis is the rotated half-extent's projection
+    /// World-space AABB of the block (this field's broadphase bounds, and, turned to its own heading,
+    /// its `world::Footprint`): extent along each world axis is the rotated half-extent's projection
     /// sum. [`FIELD_BURY`] moves the bottom only while the block's local +Y points up (every
     /// authored block): the centre shift and the half-extent growth cancel along world Y, so
     /// `max.y` is the authored top.

@@ -2070,6 +2070,13 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
         && a.scale.to_array().map(f32::to_bits) == b.scale.to_array().map(f32::to_bits)
 }
 
+/// The corners of one of the hulls a tank collides with.
+pub(crate) fn hull_corners(hull: &Collider) -> &[Vec3] {
+    (hull.shape().as_convex_polyhedron())
+        .expect("a proxy's hull and a track shape are convex polyhedra")
+        .points()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

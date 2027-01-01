@@ -14,12 +14,15 @@ use crate::battle_mode::BattleMode;
 pub(crate) use crate::command::HoldCommands;
 use crate::command::{ParsedTankCommand, TankCommand};
 use crate::sim_tick::{SimTick, TickSpan};
+use crate::sky::listed::SkyTurn;
 use crate::state::{GameplaySet, MatchCommands};
 
 /// One server-owned Battle, on the scoreboard's entity. Deadlines use `ShotClock`'s wrapping ticks.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BattleState {
     pub(crate) number: u32,
+    /// Looks only: no rule of the Battle reads it.
+    pub(crate) sky: SkyTurn,
     pub(crate) phase: BattlePhase,
 }
 
@@ -49,15 +52,6 @@ pub(crate) enum BattleOutcome {
     NoContest,
     Winner(CombatantId),
     Draw,
-}
-
-impl Default for BattleState {
-    fn default() -> Self {
-        Self {
-            number: 1,
-            phase: BattlePhase::WaitingForPlayer,
-        }
-    }
 }
 
 /// Checked mode spans in authority ticks. Each span fits a wrapped signed deadline comparison.
@@ -106,6 +100,23 @@ pub(super) enum Boundary {
 }
 
 impl BattleState {
+    /// A server's first, under `sky`.
+    pub(crate) fn first(sky: SkyTurn) -> Self {
+        Self {
+            number: 1,
+            sky,
+            phase: BattlePhase::WaitingForPlayer,
+        }
+    }
+
+    /// The sky a client has to have ready next: the coming Battle's once this one is over, else its own.
+    pub(super) fn coming_sky(self) -> SkyTurn {
+        match self.phase {
+            BattlePhase::Results { .. } => self.sky.next(),
+            BattlePhase::WaitingForPlayer | BattlePhase::Combat { .. } => self.sky,
+        }
+    }
+
     pub(super) fn is_combat(self) -> bool {
         matches!(self.phase, BattlePhase::Combat { .. })
     }
@@ -156,6 +167,7 @@ impl BattleState {
                     .number
                     .checked_add(1)
                     .expect("Battle counter exhausted u32");
+                self.sky = self.sky.next();
                 self.phase = if occupied {
                     rules.combat_at(now)
                 } else {
@@ -171,12 +183,19 @@ impl BattleState {
     #[cfg(test)]
     pub(crate) fn combat_fixture() -> Self {
         Self {
-            number: 1,
             phase: BattlePhase::Combat {
                 ends_at: SimTick::new(100_000),
                 late_join: LateJoin::Closed,
             },
+            ..Self::default()
         }
+    }
+}
+
+#[cfg(test)]
+impl Default for BattleState {
+    fn default() -> Self {
+        Self::first(SkyTurn::FIRST)
     }
 }
 
@@ -326,6 +345,8 @@ mod tests {
 
     /// Combat keeps its full authored span across tick wrap even after everyone leaves.
     /// The next empty Battle waits indefinitely; a connected player starts either Battle at once.
+    /// It has another sky, the one that clients made ready while the results stood: a player relies on it to
+    /// tell two Battles apart, and not to see the light change once the next one runs.
     #[test]
     fn empty_servers_wait_and_occupied_battles_start_on_that_tick() {
         let mode = BattleMode::shipped();
@@ -372,12 +393,15 @@ mod tests {
                 battle.advance(end, false, &rules, &score),
                 Boundary::Results
             );
+            let made_ready = battle.coming_sky();
             let next = end.after(rules.results);
             assert_eq!(
                 battle.advance(next, occupied_next, &rules, &score),
                 Boundary::NextBattle
             );
             assert_eq!(battle.number, 2);
+            assert_eq!(battle.sky, made_ready);
+            assert_ne!(battle.sky, SkyTurn::FIRST);
             assert_eq!(
                 battle.phase,
                 if occupied_next {

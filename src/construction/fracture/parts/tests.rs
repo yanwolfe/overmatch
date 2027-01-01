@@ -943,19 +943,19 @@ fn member(wood: Material, side: f32, tilt: f32) -> Structure {
 /// `a tanθ` of normal `ẑ`, fails pulled at `σ = τ tanθ` (its shear `σ / tanθ` against the row's
 /// `τ`), bent about `x̂` at `σ = f_⊥ tan²θ` (its bending `σ / tan²θ` against the across bending
 /// `f_⊥`), and bent about `ẑ`, a twist on it, at `σ = τ sinθ / cos²θ` (its corner shear,
-/// `σ cos²θ / sinθ`). So on the shipped row the along values hold to 76°, 75.5° and 62° for this
+/// `σ cos²θ / sinθ`). So on the shipped row the along values hold to 83°, 75° and 70° for this
 /// square section; the twist's bound rests on the section's aspect. The grain shadow governs every
 /// load at the steepest tilt, a premise asserted, so dropping its check moves a parting whatever
-/// row the test reads. Mutants, each run once: Hankinson's form at the seam's normal parts the 24°
-/// member pulled at 13 of its 36 MPa; the grain shadow's check dropped parts the 80° member at the
-/// along values; the section shadow's dropped parts every tilted member at its grain shadow's
-/// strength. Fixture: the shipped spruce row and a 0.1 m member, its weight under 1e-4 of each
+/// row the test reads. Mutants: Hankinson's form at the seam's normal parts the 24° member pulled
+/// at 11 of its 35 MPa; the grain shadow's check dropped parts the steepest member at the along
+/// values; the section shadow's dropped parts every tilted member at its grain shadow's strength.
+/// Fixture: the shipped soft broadleaf's row and a 0.1 m member, its weight under 1e-4 of each
 /// parting load.
 #[test]
 fn a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed() {
     use crate::construction::schema::SurfaceFrame;
-    const STEEPEST: f32 = 80.0;
-    let wood = Material::shipped("GreenNorwaySpruce", SurfaceFrame::Grain([0.0, 1.0, 0.0]));
+    const STEEPEST: f32 = 85.0;
+    let wood = Material::shipped("GreenSoftBroadleaf", SurfaceFrame::Grain([0.0, 1.0, 0.0]));
     let grained = wood.grained().expect("the fixture row bears by a grain");
     let [f_t, f_m, f_across, tau] = [
         grained.along.tensile,
@@ -1597,11 +1597,9 @@ fn the_shipped_map_census_at_spawn() {
     let manifest = crate::map::tests::shipped_manifest();
     let mut placed = BTreeMap::<&str, usize>::new();
     for instance in &manifest.instances {
-        if let crate::map::Prototype::Construction { asset } =
-            &manifest.prototypes[&instance.prototype]
-        {
-            *placed.entry(asset.as_str()).or_default() += 1;
-        } // A block prototype is no construction.
+        *placed
+            .entry(manifest.kind(instance).asset.id.as_str())
+            .or_default() += 1;
     }
     for (id, count) in &placed {
         let kind = manifest

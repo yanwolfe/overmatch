@@ -1,0 +1,34 @@
+// Written by scripts/prop/wagon.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a wagon at the ground, the road's mud on it")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "back wood": (0.0, 0.555, 0.75),
+                    "front wood": (0.0, 0.561, -0.73),
+                },
+                far: [
+                    "back wood",
+                    "front wood",
+                ],
+            ),
+            (
+                visual: "farm_cloth",
+                foot_srgb: ((0.88, 0.83, 0.76), Taste("canvas and sacks low down, splashed")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "back cloth": (0.0, 0.555, 0.75),
+                    "front cloth": (0.0, 0.561, -0.73),
+                },
+                far: [
+                    "back cloth",
+                    "front cloth",
+                ],
+            ),
+        ],
+    ),
+)

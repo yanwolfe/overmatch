@@ -1,0 +1,12 @@
+// After scripts/serial-cargo build --features dev_ui --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/sky/dusk.ron target/debug/overmatch --offline
+// The map under dusk, from where every recipe in this folder looks, so that its skies compare.
+(
+    frames: (
+        out: "tmp/capture/sky/dusk.png",
+        at: [12.0],
+        size: (1920, 1080), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625,
+        camera: Pose(eye: (60.0, 120.0, 260.0), look: (-330.0, 30.0, -80.0)),
+    ),
+    scene: (sky: "dusk"),
+)

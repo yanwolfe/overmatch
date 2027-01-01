@@ -7,8 +7,10 @@ use avian3d::prelude::{
     SpatialQueryFilter,
 };
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, TaskPool};
 
 mod boundary;
+pub(crate) mod relight;
 /// Identifies the boundary data as this collider's material source; contact laws use no tag.
 #[derive(Component)]
 pub(crate) struct BoundaryWall;
@@ -41,7 +43,7 @@ impl Default for WorldGeneration {
 }
 
 /// Replace mutable environment entities with the startup construction. Terrain, its immutable
-/// height samples and field, lighting and shared asset handles survive. Map roots and released
+/// height samples and field, the sky and shared asset handles survive. Map roots and released
 /// construction bodies own disjoint entity subtrees.
 pub(crate) fn reconstruct(world: &mut World) {
     let roots: Vec<Entity> = world
@@ -82,13 +84,53 @@ pub struct TerrainMap {
     pub blocks: Vec<Transform>,
 }
 
-/// What stands on the map, as the ground spawn avoidance keeps a new tank off (`net::server`): the
-/// footprint of each terrain block and each construction (`crate::construction::footprint`) that
-/// stands on it. [`spawn_environment`] makes them as it builds the map, and nothing changes them
-/// after: a construction that comes down keeps its ground, and the next Battle stands it up there
-/// again.
+/// A rectangle of ground in world XZ, turned about its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    middle: Vec2,
+    half: Vec2,
+    /// From the world's axes onto the rectangle's own.
+    turn: Rot2,
+}
+
+impl Footprint {
+    /// The box along the world's axes that holds it.
+    pub(crate) fn bounds(&self) -> Rect {
+        let (sin, cos) = (self.turn.sin.abs(), self.turn.cos.abs());
+        let half = Vec2::new(
+            cos * self.half.x + sin * self.half.y,
+            sin * self.half.x + cos * self.half.y,
+        );
+        Rect::from_center_half_size(self.middle, half)
+    }
+
+    /// How far from `from` along `way` lies its outline grown by `margin` on every side, m; `None`
+    /// where the line misses it or has it behind.
+    pub(crate) fn met(&self, from: Vec2, way: Dir2, margin: f32) -> Option<f32> {
+        let from = self.turn * (from - self.middle);
+        bevy::shape::RayCast2d::new(from, self.turn * way, f32::INFINITY)
+            .aabb_intersection_at(&bevy::shape::Aabb2d::new(Vec2::ZERO, self.half + margin))
+    }
+}
+
+impl From<Rect> for Footprint {
+    fn from(rect: Rect) -> Self {
+        Self {
+            middle: rect.center(),
+            half: rect.half_size(),
+            turn: Rot2::IDENTITY,
+        }
+    }
+}
+
+/// What stands on the map: the footprint of each terrain block and each construction
+/// (`crate::construction::footprint`) that stands on it, and the water of its ponds
+/// (`crate::ponds::footprints`). Spawn avoidance (`net::server`) keeps a new tank off them, and a
+/// scripted hull's run-up ends at them (`net::harness`). [`spawn_environment`] makes them as it
+/// builds the map, and nothing changes them after: a construction that comes down keeps its ground,
+/// and the next Battle stands it up there again.
 #[derive(Resource, Default)]
-pub struct SpawnObstacles(pub Vec<Rect>);
+pub struct SpawnObstacles(pub Vec<Footprint>);
 
 impl SpawnObstacles {
     /// Those of `blocks`, in the [`TerrainMap`] encoding, that stand on the ground of `height`, y = 0
@@ -117,18 +159,24 @@ impl SpawnObstacles {
 ///
 /// The footprint is the [`crate::track::oracle::TerrainBlock`] encoding the analytic track field is
 /// built from (`track::terrain::build_track_field`) — the unit cube posed by the Transform — taken
-/// as its world AABB: exact for an axis-aligned block, conservative for a yawed one.
+/// as its box along its own heading: exact for an upright block, conservative for a tilted one.
 pub(crate) fn block_footprint(
     block: &Transform,
     height: Option<&crate::terrain_grid::HeightGrid>,
-) -> Option<Rect> {
+) -> Option<Footprint> {
+    let (yaw, ..) = block.rotation.to_euler(EulerRot::YXZ);
+    let tilt = Quat::from_rotation_y(-yaw) * block.rotation;
     let (min, max) =
-        crate::track::oracle::TerrainBlock::new(block.translation, block.rotation, block.scale)
-            .world_aabb();
+        crate::track::oracle::TerrainBlock::new(Vec3::ZERO, tilt, block.scale).world_aabb();
     let ground = height.map_or(0.0, |grid| {
         grid.height_at(block.translation.x, block.translation.z)
     });
-    (max.y > ground).then(|| Rect::from_corners(Vec2::new(min.x, min.z), Vec2::new(max.x, max.z)))
+    let turn = Rot2::radians(yaw);
+    (block.translation.y + max.y > ground).then(|| Footprint {
+        middle: block.translation.xz() + turn.inverse() * min.midpoint(max).xz(),
+        half: (max - min).xz() / 2.0,
+        turn,
+    })
 }
 
 /// Side length of the (square) ground plane, in metres — the flat fixture world's extent
@@ -156,13 +204,14 @@ pub fn plugin(app: &mut App) {
         Startup,
         (crate::terrain_grid::decode_height_grid, spawn_environment).chain(),
     );
-    app.add_plugins(crate::sky::plugin);
+    app.add_plugins(crate::curve::plugin);
     // The ground material `spawn_environment` builds above. Mounted here rather than in a client
     // composition because `spawn_environment` writes its asset collection on every composition:
     // the plugin's render half is behind the render app, which the dedicated server does not have.
     app.add_plugins(crate::terrain_blend::plugin);
     // The scatter constructions' material, which `spawn_environment` takes for the same reason.
     app.add_plugins(crate::construction_surface::plugin);
+    app.add_plugins(crate::construction::view::joinery::plugin);
     // The terrain LOD ladder's adaptive half: the levels are generated in `spawn_environment`
     // above, and this keeps their switch distances honest as the optic toggles and the window
     // resizes. Inert until a ladder exists, so the dedicated server pays nothing.
@@ -220,15 +269,16 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     sampler
 }
 
-/// GPU view of the one mask decode. File-row order matches the shader's existing mapping.
+/// GPU view of the one mask decode and of the hollows of `grid`'s land.
 fn ground_mask_image(
     field: &crate::ground_field::GroundField,
-    rows: crate::terrain_grid::RowOrder,
+    grid: &crate::terrain_grid::HeightGrid,
 ) -> Image {
     use bevy::asset::RenderAssetUsages;
     use bevy::image::ImageSampler;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    let (size, rgba) = field.mask_rgba(rows);
+    let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
+    let (size, rgba) = field.mask_rgba(|at| hollows.stored(at));
     let mut image = Image::new(
         Extent3d {
             width: size.x,
@@ -254,6 +304,18 @@ pub(crate) fn required_map(
     encoding: MapEncoding,
     tiling: MapTiling,
 ) -> Handle<Image> {
+    load_map(asset_server, loads, path, encoding, tiling, default())
+}
+
+/// [`required_map`], held in the worlds that `kept` names.
+pub(crate) fn load_map(
+    asset_server: &AssetServer,
+    loads: &mut PresentationLoads,
+    path: &str,
+    encoding: MapEncoding,
+    tiling: MapTiling,
+    kept: bevy::asset::RenderAssetUsages,
+) -> Handle<Image> {
     use bevy::image::{ImageLoaderSettings, ImageSampler};
     let is_srgb = matches!(encoding, MapEncoding::Srgb);
     let sampler = surface_sampler(tiling);
@@ -262,6 +324,7 @@ pub(crate) fn required_map(
         .with_settings(move |settings: &mut ImageLoaderSettings| {
             settings.is_srgb = is_srgb;
             settings.sampler = ImageSampler::Descriptor(sampler.clone());
+            settings.asset_usage = kept;
         })
         .load(path.to_owned());
     loads.0.push((path.to_owned(), map.clone().untyped()));
@@ -270,17 +333,21 @@ pub(crate) fn required_map(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawns the environment: six asset stores, terrain, map, window, view profile, loader, \
-              what the loading screen waits for and the ablation lever"
+    reason = "spawns the environment: seven asset stores, terrain, map, window, sky, view profile, \
+              loader, what the loading screen waits for and the ablation lever"
 )]
 pub(crate) fn spawn_environment(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut terrain_materials: ResMut<Assets<crate::terrain_blend::TerrainMaterial>>,
-    // The scatter constructions' one shared material (`construction_surface`).
-    mut construction_materials: ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
-    // Its hole tables' store, which the shared material binds an empty one from: the render
+    // The scatter constructions' shared materials (`construction_surface`), and their windows'. One parameter,
+    // since a system takes sixteen.
+    (mut construction_materials, mut glass): (
+        ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
+        ResMut<Assets<crate::construction::view::joinery::GlassMaterial>>,
+    ),
+    // Their hole tables' store, which the shared materials bind an empty one from: the render
     // plugin's, there without a window too; the dedicated server mounts none.
     mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
     // The track prints' two stores, which the ground's material reads (`track_prints`).
@@ -291,6 +358,8 @@ pub(crate) fn spawn_environment(
     // the scatter's placement is read out of.
     manifest: Option<Res<crate::map::MapManifest>>,
     windows: Query<&Window>,
+    // The one over a world that is drawn (`sky::plugin`).
+    sky: Option<Res<crate::sky::Sky>>,
     // The tank ladder's own profile, or NONE on the frames before the declared view has been read
     // — which at Startup is always, so the terrain ladder spawns at its finest level and
     // `terrain_lod::adapt_ranges` writes the real thresholds on the first frame with facts.
@@ -300,8 +369,10 @@ pub(crate) fn spawn_environment(
     ablate: Option<Res<crate::render_cost::Ablate>>,
 ) {
     let mut blocks: Vec<Transform> = Vec::new();
-    if !windows.is_empty() {
-        crate::sky::spawn_sun(&mut commands);
+    let sky = (!windows.is_empty())
+        .then(|| *sky.expect("every composition with a window mounts `sky::plugin`"));
+    if let Some(sky) = sky {
+        crate::sky::spawn_sun(&mut commands, sky);
     }
 
     // The heightmap world: when the grid decoded, the heightfield IS the world — no flat slab,
@@ -333,59 +404,53 @@ pub(crate) fn spawn_environment(
         // dedicated server (and the headless harness) has none and must not pay for it.
         // `view_shadow` is the baked terrain shadow, made exactly where the window is.
         let mut view_shadow = None;
-        if !windows.is_empty() {
-            // The BASE ground surface pack (`terrain_surface`; Poly Haven, CC0, see the pack
-            // folder's `cc.txt`), world-space tiled by the mesh's UVs at its authored metres.
-            let base = &crate::terrain_surface::surface().base;
-            let mut load = |path: &str, encoding| {
-                required_map(&asset_server, &mut loads, path, encoding, MapTiling::Repeat)
+        if let Some(sky) = sky {
+            // The ground's packs (`terrain_surface`; Poly Haven, CC0, see each pack folder's
+            // `cc.txt`), one 2D array per kind of map, tiled in world space by the mesh's UVs.
+            use crate::terrain_blend::PackMap;
+            crate::terrain_blend::check_cut(&crate::assets::asset_root());
+            let mut load = |map: PackMap, encoding| {
+                required_map(
+                    &asset_server,
+                    &mut loads,
+                    &map.asset(),
+                    encoding,
+                    MapTiling::Repeat,
+                )
             };
-            use crate::terrain_surface::PackMap;
-            let diffuse = load(&base.map_path(PackMap::Albedo), MapEncoding::Srgb);
-            let normal = load(&base.map_path(PackMap::Normal), MapEncoding::Linear);
-            let arm = load(&base.map_path(PackMap::Arm), MapEncoding::Linear);
-            // The three BLENDED packs, one 2D array per map type, plus the map's own weight mask
-            // (`terrain_blend` — layer order is the mask's channel order).
-            use crate::terrain_blend::{LAYER_ARM_PATH, LAYER_NORMAL_PATH, LAYER_TEXTURE_PATH};
-            let layer_albedo = load(LAYER_TEXTURE_PATH, MapEncoding::Srgb);
-            let layer_normal = load(LAYER_NORMAL_PATH, MapEncoding::Linear);
-            let layer_arm = load(LAYER_ARM_PATH, MapEncoding::Linear);
+            let pack_albedo = load(PackMap::Albedo, MapEncoding::Srgb);
+            let pack_normal = load(PackMap::Normal, MapEncoding::Linear);
+            let pack_arm = load(PackMap::Arm, MapEncoding::Linear);
+            let worked = required_map(
+                &asset_server,
+                &mut loads,
+                &crate::terrain_blend::worked_asset(),
+                MapEncoding::Linear,
+                MapTiling::Stretched,
+            );
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
-            let shadow = crate::terrain_shadow::install(
-                &mut commands,
-                &mut images,
-                &grid,
-                crate::sky::toward_sun(),
-            );
+            let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+            let shadow = crate::terrain_shadow::Baked::toward(&grid, sky.toward_sun(), pool)
+                .bound(&mut images);
+            commands.insert_resource(shadow.clone());
             let field = ground_field
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
-            let masks = images.add(ground_mask_image(field, map.rows));
+            let masks = images.add(ground_mask_image(field, &grid));
+            let straw = images.add(crate::terrain_blend::straw::load(
+                &crate::assets::asset_root(),
+            ));
             // The ground-type table every pack's print response is read from; the prints keep it
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
-            let prints = crate::track_prints::images(&mut images);
+            let prints =
+                crate::track_prints::lay(&mut images, field.is_the_maps(), map.extent.world_size_m);
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
-                    base_color_texture: Some(diffuse),
-                    // `nor_gl` is the OpenGL convention (+Y green points UP in tangent space) —
-                    // what bevy and glTF expect, so NO flip. The pack's `nor_dx` sibling would
-                    // need this `true`; picking the wrong one inverts every bump into a dent under
-                    // a low sun, which is why the file name carries the convention.
-                    normal_map_texture: Some(normal),
-                    // glTF ORM packing — R = ambient occlusion, G = roughness, B = metallic. Poly
-                    // Haven's `arm` IS that layout, so ONE image feeds both slots bevy reads it
-                    // through (occlusion takes R, metallic-roughness takes G/B).
-                    occlusion_texture: Some(arm.clone()),
-                    metallic_roughness_texture: Some(arm),
-                    // The shader MULTIPLIES these factors into the map (`perceptual_roughness *=
-                    // mr.g`, `metallic *= mr.b` — bevy_pbr's `pbr_fragment.wesl`), so 1.0 passes
-                    // the roughness map through unscaled (the old 0.95 would have darkened every
-                    // value). Metallic stays 0.0 rather than 1.0: the pack's B channel is all-zero
-                    // (checked on import), so the render is identical either way, and hard-zero
-                    // keeps a dielectric ground from turning to metal on a pack swap.
+                    // The shader multiplies this into every pack's roughness, so 1.0 passes the maps
+                    // through. No ground is metal.
                     perceptual_roughness: 1.0,
                     metallic: 0.0,
                     ..default()
@@ -393,15 +458,18 @@ pub(crate) fn spawn_environment(
                 extension: crate::terrain_blend::TerrainBlend {
                     ablate: ablate
                         .as_deref()
-                        .map(|ablate| ablate.terrain_ablate())
+                        .map(|ablate| ablate.terrain)
                         .unwrap_or_default(),
-                    params: crate::terrain_blend::params(map, &ground),
-                    layer_albedo,
-                    layer_normal,
-                    layer_arm,
+                    params: crate::terrain_blend::params(map, &ground, sky.ground_weather()),
+                    pack_albedo,
+                    pack_normal,
+                    pack_arm,
                     masks,
                     prints_near: prints.near.clone(),
                     prints_world: prints.world.clone(),
+                    worked,
+                    straw,
+                    straw_lanes: default(),
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
                     contact_table: crate::contact_shade::TABLE,
@@ -419,12 +487,10 @@ pub(crate) fn spawn_environment(
                 ground,
             );
             info!(
-                "terrain surface: base pack {} every {} m, masks {} at {:?}, blend layers {}",
-                base.pack,
-                base.authored_m,
+                "terrain surface: masks {} at {:?}, packs {}",
                 map.masks_asset(),
                 map.masks_resolution,
-                crate::terrain_blend::layer_census(),
+                crate::terrain_blend::pack_census(),
             );
             // The ONE-SURFACE invariant (terrain_grid module doc): the drawn ground is built
             // from the grid's own samples with the collider's own cell diagonal — identical
@@ -455,20 +521,28 @@ pub(crate) fn spawn_environment(
                 &grid,
                 buffers.as_deref_mut().zip(view_shadow.as_ref()).map(
                     |(buffers, terrain_shadow)| crate::scatter::ViewAssets {
+                        root: crate::assets::asset_root(),
                         server: &asset_server,
                         loads: &mut loads,
                         materials: &mut materials,
+                        glass: &mut glass,
                         construction_materials: &mut construction_materials,
+                        images: &images,
                         buffers,
                         terrain_shadow,
                     },
                 ),
             );
         }
-        commands.insert_resource(SpawnObstacles::standing(
-            blocks.iter().chain(&obstacles),
-            Some(&grid),
-        ));
+        let mut standing = SpawnObstacles::standing(blocks.iter().chain(&obstacles), Some(&grid));
+        if (ground_field.as_deref()).is_some_and(crate::ground_field::GroundField::is_the_maps) {
+            (standing.0).extend(
+                crate::ponds::footprints(&grid)
+                    .into_iter()
+                    .map(Footprint::from),
+            );
+        }
+        commands.insert_resource(standing);
         commands.insert_resource(TerrainMap {
             revision: 0,
             blocks,
@@ -665,6 +739,7 @@ pub(crate) fn ground_distance(
 #[cfg(test)]
 pub(crate) mod tests {
     use bevy::camera::CameraProjection;
+    use bevy::core_pipeline::tonemapping::TonemappingLuts;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
@@ -779,6 +854,7 @@ pub(crate) mod tests {
             app.insert_resource(crate::terrain_grid::ForceFlatWorld)
                 .add_plugins(plugin);
             if windowed {
+                app.add_plugins(crate::sky::plugin);
                 app.world_mut().spawn(Window {
                     visible: false,
                     ..default()
@@ -794,8 +870,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Spawn avoidance (`net::server`) relies on it: whatever the map stands up, a graybox block or a
-    /// construction, is an obstacle where it stands, and a test course's blocks are. A world that left
+    /// Spawn avoidance (`net::server`) relies on it: whatever the map stands up is an obstacle where it
+    /// stands, and a test course's blocks are. A world that left
     /// them out would build a tank into a house.
     #[test]
     fn whatever_the_map_stands_up_is_an_obstacle_to_a_spawn() {
@@ -819,7 +895,7 @@ pub(crate) mod tests {
         for instance in instances {
             let at = instance.pose.xz();
             assert!(
-                obstacles.iter().any(|footprint| footprint.contains(at)),
+                (obstacles.iter()).any(|footprint| footprint.bounds().contains(at)),
                 "{} stands at {at}",
                 instance.id
             );
@@ -835,25 +911,24 @@ pub(crate) mod tests {
         assert!(
             obstacles
                 .iter()
-                .all(|footprint| footprint.size().max_element() < GROUND_SIZE),
+                .all(|footprint| footprint.bounds().size().max_element() < GROUND_SIZE),
             "the slab is the ground itself"
         );
     }
 
     /// The production world installer with a component-only Window and no winit or GPU, after
-    /// `Startup`; its map's file rows, and its ground.
-    /// FIXTURE: a 2x2 asymmetric mask over a small flat grid, without map instances.
-    fn installed() -> (
-        App,
-        crate::terrain_grid::RowOrder,
-        crate::ground_field::GroundField,
-    ) {
+    /// `Startup`, and its ground.
+    /// FIXTURE: a 2x2 asymmetric mask over a small grid, flat but for a trench under the mask's first
+    /// column, without map instances.
+    fn installed() -> (App, crate::ground_field::GroundField) {
         let mut app = crate::headless_test::headless_shell();
         let mut manifest = crate::map::load(&crate::assets::asset_root());
         manifest.instances.clear();
         manifest.extent.world_size_m = 64.0;
-        let rows = manifest.rows;
-        let grid = crate::terrain_grid::HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
+        let heights: Vec<f32> = (0..81)
+            .map(|node| if node % 9 == 2 { -1.0 } else { 0.0 })
+            .collect();
+        let grid = crate::terrain_grid::HeightGrid::new(heights.into(), 9, manifest.extent);
         let field = crate::ground_field::GroundField::fixture_mask(
             UVec2::splat(2),
             64.0,
@@ -862,7 +937,7 @@ pub(crate) mod tests {
         let expected = field.clone();
         app.insert_resource(manifest)
             .insert_resource(grid)
-            .add_plugins(plugin)
+            .add_plugins((plugin, crate::sky::plugin))
             .add_systems(
                 Startup,
                 (move |mut commands: Commands| {
@@ -877,43 +952,41 @@ pub(crate) mod tests {
         });
         crate::headless_test::finish_plugins(&mut app);
         app.world_mut().run_schedule(Startup);
-        (app, rows, expected)
+        (app, expected)
     }
 
-    /// The loading screen waits for every map the ground and the constructions wear
-    /// ([`PresentationLoads`]). The player relies on it: a map left out is a match with no ground, or
-    /// with walls that cannot be seen, until it has loaded.
+    /// The loading screen waits for every map the ground and the constructions' shared material wear, and for
+    /// the table of the screen's curve ([`PresentationLoads`]). The player relies on it: a map left out is a
+    /// match with no ground, or with walls that cannot be seen, until it has loaded, and a table that nobody
+    /// lays is a match in Bevy's colours. What a kind brings itself is held by
+    /// `construction_surface`'s `a_kind_wears_its_own_bark_and_twigs`.
     #[test]
     fn the_loading_screen_waits_for_every_map_the_world_wears() {
-        let (app, ..) = installed();
+        let (app, _) = installed();
         let world = app.world();
         let grounds = world.resource::<Assets<crate::terrain_blend::TerrainMaterial>>();
         let constructions =
             world.resource::<Assets<crate::construction_surface::ConstructionMaterial>>();
         let (_, ground) = grounds.iter().next().expect("the ground's material");
-        let (_, wall) = constructions.iter().next().expect("the walls' material");
-        let standard = |base: &StandardMaterial| {
-            [
-                &base.base_color_texture,
-                &base.normal_map_texture,
-                &base.occlusion_texture,
-                &base.metallic_roughness_texture,
-            ]
-            .map(|map| map.clone().expect("a pack fills every slot"))
-        };
-        let (layers, secondary) = (&ground.extension, &wall.extension);
-        let extensions = [
-            &layers.layer_albedo,
-            &layers.layer_normal,
-            &layers.layer_arm,
-            &secondary.secondary_albedo,
-            &secondary.secondary_normal,
-            &secondary.secondary_arm,
+        let packs = &ground.extension;
+        let ground = [
+            &packs.pack_albedo,
+            &packs.pack_normal,
+            &packs.pack_arm,
+            &packs.worked,
         ];
-        let worn = standard(&ground.base)
+        assert!(!constructions.is_empty(), "the walls have a material");
+        let walls = (constructions.iter()).flat_map(|(_, wall)| {
+            let layers = &wall.extension;
+            [&layers.albedo, &layers.normal, &layers.arm]
+        });
+        let sheets = world.resource::<crate::construction_surface::Sheets>();
+        let curve = &world.resource::<TonemappingLuts>().agx;
+        let worn = ground
             .into_iter()
-            .chain(standard(&wall.base))
-            .chain(extensions.map(Handle::clone));
+            .chain(walls)
+            .chain(sheets.read())
+            .chain([curve]);
         let loads = &world.resource::<PresentationLoads>().0;
         for map in worn {
             assert!(
@@ -924,10 +997,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// The rendered material and PrintDepths must receive the exact simulation mask.
+    /// The rendered material and PrintDepths must receive the exact simulation mask, and the material the
+    /// hollows of the land it is laid on with it.
     #[test]
     fn world_installation_shares_the_simulation_mask_with_material_and_prints() {
-        let (app, rows, expected) = installed();
+        let (app, expected) = installed();
         let materials = app
             .world()
             .resource::<Assets<crate::terrain_blend::TerrainMaterial>>();
@@ -939,7 +1013,11 @@ pub(crate) mod tests {
         let image = images
             .get(&material.extension.masks)
             .expect("the material's mask image is installed");
-        let (size, bytes) = expected.mask_rgba(rows);
+        let grid = app.world().resource::<crate::terrain_grid::HeightGrid>();
+        let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
+        let trench = hollows.stored(Vec2::splat(-16.0));
+        assert_ne!(trench, crate::terrain_blend::hollows::LEVEL);
+        let (size, bytes) = expected.mask_rgba(|at| hollows.stored(at));
         assert_eq!(image.texture_descriptor.size.width, size.x);
         assert_eq!(image.texture_descriptor.size.height, size.y);
         assert_eq!(image.data.as_ref().unwrap(), &bytes);

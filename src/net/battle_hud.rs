@@ -1269,11 +1269,11 @@ mod tests {
             .world_mut()
             .spawn((
                 BattleState {
-                    number: 1,
                     phase: BattlePhase::Results {
                         ends_at: crate::sim_tick::SimTick::new(100),
                         outcome: BattleOutcome::Draw,
                     },
+                    ..default()
                 },
                 Scoreboard::default(),
             ))

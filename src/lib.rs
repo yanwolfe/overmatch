@@ -66,6 +66,7 @@ mod cost;
 /// The controlled tank's crew bar + swap input — a shared piece of the fixed player UI, mounted by
 /// both `GamePlugin` and the sandbox (each scoped to the `Controlled` tank).
 mod crew_ui;
+mod curve;
 pub(crate) mod damage;
 /// The damage cam: the `PenetrationReport` record, the wire that carries it, and the pen cam — the
 /// shipped view of a hit, mounted by both client roots. Its recorder runs in [`SimPlugin`] on the
@@ -98,6 +99,9 @@ mod garage;
 /// one `VisibilityRange` sibling per certified primitive rung. Belts swap one mesh handle instead
 /// (`track::link_view`). Render selection consumes build measurements without Rust transcription.
 mod geometry_lod;
+/// Last year's straw on the map's grass, view only: the tufts near by, and what the ground paints for them
+/// farther off and in the sight.
+mod grass;
 /// Which ground type is under each point of the map, sim side: the map's painted blend weights,
 /// decoded once at startup, and each pack's ground. See the module doc.
 pub(crate) mod ground_field;
@@ -132,6 +136,8 @@ mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
 /// `terrain_grid` reads at Startup; `scatter` uses the same struct.
 mod map;
+/// The coarser levels of a picture that no file brings them for.
+mod mips;
 /// What stands near a gunner's lens, as soft as an eye that looks far off sees it. `camera` mounts it;
 /// `camera::Eye` says how wide the pupil is and how far the eye looks past.
 mod near_blur;
@@ -140,8 +146,6 @@ mod near_blur;
 mod net;
 /// The controlled tank's guns, as its own player may see and hear them.
 mod own_guns;
-// Shared authored coordinate bound; admission and player picks must use the same square.
-pub(crate) use net::spawn_map::spawn_limit;
 pub(crate) use net::{env_flag, env_parse, env_text, env_value, refuse_start};
 pub use net::{run_client, run_server};
 /// Documentation frames to disk, from the capture plan `OVERMATCH_CAPTURE` names; inert without it.
@@ -156,6 +160,8 @@ mod overlay;
 mod painting;
 mod photographs;
 mod physical_laws;
+/// The map's ponds, as the player sees them and as new tanks keep out of them. See the module doc.
+mod ponds;
 #[cfg(test)]
 mod presentation_authored;
 /// Provenance of authored data values: each authored value names its fact, unit, taste,
@@ -196,8 +202,8 @@ mod run_window;
 #[cfg(feature = "dev_ui")]
 pub mod sandbox;
 /// The map's object scatter (`level.json` resolved through `prototypes.ron`): shared placement
-/// data, with stable map identities on both peers. Graybox blocks enter `world::TerrainMap`;
-/// `construction::spawn` builds complete bodies for the game's environment destruction model.
+/// data, with stable map identities on both peers. `construction::sited` works out each construction of the game's environment destruction model while the
+/// map loads, and `construction::stand` puts it up, whole, at every Battle.
 mod scatter;
 /// Copy the player's main-pass depth into Bevy's prepass texture after opaque rendering for
 /// soft sprites, avoiding a second scene draw. `camera` mounts it and spawns its marker.
@@ -249,11 +255,11 @@ pub(crate) mod terrain_grid;
 /// decoded grid and selected by `VisibilityRange`. Collider, oracle and `height_at` stay unchanged.
 /// See the module doc.
 mod terrain_lod;
-/// The terrain's sun shadow, baked once from the canonical grid toward the fixed sun and sampled by
+/// The terrain's sun shadow, baked once a sky from the canonical grid toward its sun and sampled by
 /// every lit fragment in place of terrain casters in the cascades. View-only. See the module doc.
 mod terrain_shadow;
-/// The ground's surface packs, their authored sizes and grounds, and the blend's look, as admitted
-/// data (`assets/terrain/surface.ron`). Read by the blend, the mesh UVs and the ground field.
+/// The ground's surface packs, their authored sizes, grounds and tints, and how they blend, as the map's
+/// admitted data (`surface.ron`). Read by the blend, the mesh UVs and the ground field.
 mod terrain_surface;
 /// The repository-wide gates and the upstream tripwires on the engine.
 #[cfg(test)]
@@ -832,12 +838,15 @@ impl Plugin for ClientPlugin {
         // a windowed root that mounts a ladder without it has a terrain layer that never reselects.
         app.add_plugins((
             view::plugin,
+            sky::plugin,
             geometry_lod::plugin,
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            ponds::plugin,
+            grass::plugin,
         ));
         app.add_plugins((drive_hud::plugin, warm_up::plugin));
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
@@ -906,7 +915,12 @@ impl Plugin for NetClientPlugin {
             track::view_plugin,
         ));
         // Both LOD ladders require `view`; see `ClientPlugin`.
-        app.add_plugins((view::plugin, geometry_lod::plugin, warm_up::plugin));
+        app.add_plugins((
+            view::plugin,
+            sky::plugin,
+            geometry_lod::plugin,
+            warm_up::plugin,
+        ));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak
             // and hold visibility. `SimPlugin` mounts only the sim half.
@@ -915,6 +929,8 @@ impl Plugin for NetClientPlugin {
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            ponds::plugin,
+            grass::plugin,
             drive_hud::plugin,
             // Required by every scope/profile declarer; see `render_policy`.
             render_policy::plugin,

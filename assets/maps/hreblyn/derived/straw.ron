@@ -1,0 +1,8 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+// What terrain_straw.png stands for where a channel is full, and how tall its short tufts are.
+(
+    tall_per_m2: (6.0, Derived("the drawing's straw.white.tall: tall tufts a square metre, in red")),
+    tall_m: (0.6, Derived("the drawing's straw.white.height_m: the height of the tall tufts, in green")),
+    short_per_m2: (3.5, Derived("the drawing's straw.white.short: short tufts a square metre, in alpha")),
+    short_m: ((0.13, 0.22), Taste("standing straw: the least of the short tufts and the tallest")),
+)

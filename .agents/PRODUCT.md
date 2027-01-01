@@ -4,7 +4,7 @@ The single top-level authority on what this game is, where it stands, and what i
 
 ## Now
 
-Goal: **early access** (#196): one map, a 30-tank Battle played to a result, with an honest world, damage model and driving, at 120 fps on LOW, shipped as a Steam early-access build. With it: the Garage's skeleton, one small loop built in playable slices (pick a tank, stand with it in the Garage, come back to it after a Battle and inspect the hits, choose its ammunition). After it: the rest of the meta loop (Progression, crews, a longer line-up). Before it, the game learns to hold more than one kind of tank in a match, proven by a second vehicle, the T-34-85 (#267).
+Goal: **early access** (#196): one map, Hreblyn, a valley of western Ukraine in the muddy spring of 1944 (#547); a 30-tank Battle played to a result, with an honest world, damage model and driving, at 120 fps on LOW, shipped as a Steam early-access build. With it: the Garage's skeleton, one small loop built in playable slices (pick a tank, stand with it in the Garage, come back to it after a Battle and inspect the hits, choose its ammunition). After it: the rest of the meta loop (Progression, crews, a longer line-up). Before it, the game learns to hold more than one kind of tank in a match, proven by a second vehicle, the T-34-85 (#267).
 
 Tracks, each an epic under #196: the ballistic walk; the damage model (spall fields from material parameters, what knocked-out crew and modules do to a tank); destruction (ramming, structure, collapse, rubble); driving (the track model, sideways push and grind against forward roll); the Battle (teams, spawns, a victory condition, a result); netcode at 30 tanks; performance, client and server; tank surfaces (paint and camouflage); feedback and polish (impact feedback, sound, sky); maps; code quality (the review lenses, error handling); shipping (the release pipeline, the Steam build). Work that serves none of them waits.
 
@@ -47,7 +47,7 @@ The client sends intent; the server simulates and confirms consequences (one tim
 - There is no abstract spotting mechanic. If physical geometry, foliage, weather, and rendering allow a player to see a tank, distance alone does not hide it.
 - Terrain topology is simulation-static **today**: track marks, impact scars, scorch, dust, and shallow craters are **Surface evidence** with no gameplay effect. Whether ground deformation stays cosmetic scarring or becomes authoritative heightmap change is an open fork, settled by dedicated research at the world-detail milestone — not by whichever is easier when a crater is first drawn.
 - **Battlefield destruction is a core feature, not late polish.** Buildings must be destructible before early access; it changes collision, cover, line of sight, and traversal authoritatively. Fallen trees are the first piece built; the rest is the destruction epic (#106).
-- **Level design is in-house:** maps and destruction assets are authored in Blender and procedurally; external tooling is watched, not a lane.
+- **Level design is in-house:** a map is a drawing in this repository that our scripts build; what stands on it is modelled in Blender or by scripts. External tooling is watched, not a lane.
 
 Replication frequency, rendering LOD, occlusion, and interest management are optimizations. They must not silently become spotting or concealment rules.
 

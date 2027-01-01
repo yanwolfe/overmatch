@@ -1,0 +1,74 @@
+// How last year's straw stands, one look for every map (`src/grass.rs`); only a client reads it, so no server
+// has to match it. Where it grows, how thick and how tall is the map's (`derived/terrain_straw.png` and
+// `derived/straw.ron`).
+(
+    // The share of a place's tufts that stands at a distance: all of them up to `whole_m`, then as many fewer
+    // as it is farther, and from the first of `ends_m` to the second fewer still, down to none. A tuft has a
+    // rank from 0 to 1. As the share falls to it, the tuft shrinks away, over `shrinks` of its rank and `least`.
+    // What a frame may pay for straw sets the distances: 0.15 ms on LOW, in a view that has a common share of it.
+    tall: (
+        whole_m: (20.0, Resolution("tall straw, for its cost: how far off all of it still stands; thinned out from here, and not from 36 m, it pays for the short tufts")),
+        ends_m: ((140.0, 200.0), Resolution("tall straw, for its cost: where painted straw begins to take its place, and where none stands")),
+        least: (0.01, Taste("tall straw: the least share over which a tuft shrinks, so the first of a place's ranks does not vanish at once")),
+    ),
+    short: (
+        whole_m: (20.0, Resolution("short straw, for its cost: how far off all of it still stands")),
+        ends_m: ((28.0, 42.0), Resolution("short straw, for its cost: where the last tufts begin to go, and where none stands")),
+        least: (0.05, Taste("short straw: the least share over which a tuft shrinks")),
+    ),
+    shrinks: (0.3, Taste("straw: the share of its rank over which a tuft shrinks, so that none is seen to go")),
+    bunches: (
+        reach_m: (0.9, Taste("tall straw: how far from the middle of its bunch a tuft stands")),
+        height: ((0.48, 0.42, 0.42), Taste("tall straw: a tuft's height over its place's: at the rim of a bunch, what the middle adds and what chance adds")),
+    ),
+    lay: (
+        toward_deg: (52.0, Taste("straw: the way last year's snow pressed it, from east toward south")),
+        sways_deg: (115.0, Taste("straw: how far whole places lie another way")),
+        over_m: (90.0, Taste("straw: metres over which the lay turns away and back")),
+    ),
+    strips: (
+        width_m: (0.02, Taste("straw: how wide a strip of it is, a few blades")),
+        foot_m: (0.24, Taste("straw: how wide a tuft's strips stand side by side")),
+        few_foot_m: (0.42, Resolution("straw, for its cost: how wide they stand far off, where a few strips take the place of all of a tuft's")),
+        foot_depth: (0.5, Taste("straw: how deep they stand along the lay, over how wide")),
+        uneven: ((0.55, 1.3), Taste("straw: the least and the tallest strip of a tuft, over the tuft's height")),
+        fan_deg: (130.0, Taste("straw: the angle over which a tuft's strips part round the lay")),
+        against: (0.25, Taste("straw: the share of a tuft's strips that fall against the lay")),
+        lean: ((0.35, 1.35), Taste("straw: the least and the most a strip leans, over its height; most lean little")),
+        upright_m: (0.3, Taste("straw: the height from which a tuft leans less, by as much as it is taller")),
+        lies: (0.16, Taste("straw: how far a tuft as a whole leans with the lay, over its height")),
+        strays: (0.55, Taste("straw: how far a tuft as a whole may lean a way of its own, over its height")),
+        droop: (0.2, Taste("straw: how much of its height a strip that leans as far as it is tall may lose at its tip")),
+        narrows: (0.25, Taste("straw: how much of its width a bent strip loses on its way up, before it comes to its point")),
+        round: (0.4, Taste("straw: how much paler than its middle one edge of a strip is, and how much darker the other, so that it is no flat paper")),
+    ),
+    // The dead grass between the tufts, which the ground alone draws: tufts that the snow pressed flat, and the
+    // holes between them, by a picture that repeats. How clear of the holes a place stands is a half and what
+    // `clump`, `tone`, `open` and `crevice` add to it or take. Over `clears` its light goes from `dark` to `pale`.
+    mat: (
+        wide_m: (8.8, Derived("the width scripts/visuals/flattened_tufts.py draws the picture for, its WIDE_M")),
+        again_m: (7.3, Taste("matted straw: how wide the same picture lies where its second copy, turned, takes the place of the first, so that no eye finds its repeat")),
+        over_m: (0.9, Taste("matted straw: how wide the places are where it lies more open, or closer")),
+        clump: (1.75, Taste("matted straw: what a flattened tuft adds, or a hole takes, per unit of the picture")),
+        tone: (0.42, Taste("matted straw: what ground of a lighter tone adds, or a darker one takes, per unit of the tone of the map's picture; so a dark place is one with more holes")),
+        open: (0.15, Taste("matted straw: what the places add where it lies closest, and take where it lies most open")),
+        crevice: (1.5, Taste("matted straw: what a crevice of the scan takes, per unit of occlusion lost there")),
+        clears: ((0.08, 0.90), Taste("matted straw: how clear a place stands that is still as dark as a hole, and one that is as pale as a tuft")),
+        dark: (0.52, Taste("matted straw: the light of a hole, over the mean albedo of the grass's ground")),
+        pale: (1.46, Taste("matted straw: the light of a tuft, over the mean albedo of the grass's ground")),
+    ),
+    // A strip's tone runs from grey over dry to bleached, 0 to 1: `from`, more where the ground's own tone is
+    // lighter, and a part by chance.
+    tones: (
+        grey: ((0.86, 0.87, 0.93), Taste("straw: rotted over the winter, over the mean albedo of the grass's ground")),
+        dry: ((1.48, 1.54, 1.57), Taste("straw: dry, over the mean albedo of the grass's ground")),
+        bleached: ((1.75, 1.90, 2.02), Taste("straw: bleached by the sun, over the mean albedo of the grass's ground; much lighter and tall tufts look stuck on it")),
+        from: (0.3, Taste("straw: the tone of a strip on the darkest ground")),
+        ground: (0.42, Taste("straw: how much a strip's tone gains with the ground's, per unit of the picture's tone")),
+        chance: (0.55, Taste("straw: how far apart the tones of a tuft's strips lie")),
+        foot: (0.34, Taste("straw: the light left at the foot of a tuft, over that at its tip")),
+        dark_to: (0.8, Taste("straw: the share of a tuft's height over which the dark of its foot gives way")),
+    ),
+    hides_m: (0.3, Taste("straw: how wide a tuft is to whoever looks across it, so how soon it hides the ground behind")),
+    pressed: ((0.1, 0.5), Taste("straw in a track: the shares of the ground under soles at which the first tufts lie flat, and the last")),
+)

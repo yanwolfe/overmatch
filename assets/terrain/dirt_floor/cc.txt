@@ -1,0 +1,14 @@
+"dirt_floor" (https://polyhaven.com/a/dirt_floor) by Poly Haven (eye-candy.xyz) is licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+AUTHORED SCALE: 2.07 x 2.07 m (Poly Haven `dimensions`: 2069.9997 x 2069.9997 mm). This is part of
+the pack's contract, not a preference: at any other repeat every feature in the scan is rendered at
+the wrong physical size. Declared in the `surface.ron` of the map that wears it. At 2048² that is
+989 px/m.
+
+ON THE MAP hreblyn: bare trodden earth, the green layer. No file of its own ships from this folder:
+the pack is one slice of the map's `derived/ground_*.ktx2`, cut from the 4k masters by
+`scripts/encode-terrain-ktx2.sh ground`.
+
+CHANGED, not as downloaded: the scan's dark and light spots and its swells wider than two hands are taken
+off all three pictures (`scripts/visuals/even_scan.py`), as they would lie in ripples over a bare bank. Its
+mean and its grain are the scan's.

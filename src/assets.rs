@@ -179,8 +179,8 @@ pub(crate) fn asset_root() -> PathBuf {
 
 /// What the loading screen waits for, each with its path: every tank kind the lineup fields
 /// (`kind::look`) and the maps of their surfaces (`tank_surface`), the ground's and the
-/// constructions' maps (`world::spawn_environment`), and each view plugin's own. All are added
-/// before the first `Update`. Empty where nothing is drawn.
+/// constructions' maps (`world::spawn_environment`), the table of the screen's curve (`curve`), and each
+/// view plugin's own. All are added before the first `Update`. Empty where nothing is drawn.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
 
@@ -224,6 +224,13 @@ pub(crate) fn required_loaded(
              game has no default to fall back to"
         ),
     }
+}
+
+/// The text of a shipped file that play cannot do without: one that cannot be read panics, naming the file,
+/// the error and the `repair`.
+pub(crate) fn require_text(path: &Path, repair: &str) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("{}: {error}; {repair}", path.display()))
 }
 
 /// Refuse an authored presentation dependency before play. These paths use the same root as

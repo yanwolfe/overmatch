@@ -1,0 +1,33 @@
+// Written by scripts/prop/well.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "constructions/wood_planks_grey/wood_planks_grey",
+        bark_foot_srgb: ((0.7, 0.66, 0.6), Taste("a well's wood at the ground: damp, with mud splashed on it")),
+        bark_top_srgb: ((1.0, 1.0, 1.0), Taste("a well's wood: weathered grey, as its pack is")),
+        near: {
+            "log 0 board across -1": Hung((3.1143, 0.3, 0.0)),
+            "log 0 board across +1": Hung((4.2543, 0.3, 0.0)),
+            "log 0 board along -1": Hung((3.6843, 0.3, -0.57)),
+            "log 0 board along +1": Hung((3.6843, 0.3, 0.57)),
+            "log 1 board across -1": Hung((3.1143, 0.3, 0.0)),
+            "log 1 board across +1": Hung((4.2543, 0.3, 0.0)),
+            "log 1 board along -1": Hung((3.6843, 0.3, -0.57)),
+            "log 1 board along +1": Hung((3.6843, 0.3, 0.57)),
+            "log 2 board across -1": Hung((3.1143, 0.3, 0.0)),
+            "log 2 board across +1": Hung((4.2543, 0.3, 0.0)),
+            "log 2 board along -1": Hung((3.6843, 0.3, -0.57)),
+            "log 2 board along +1": Hung((3.6843, 0.3, 0.57)),
+            "log 3 board across -1": Hung((3.1143, 0.3, 0.0)),
+            "log 3 board across +1": Hung((4.2543, 0.3, 0.0)),
+            "log 3 board along -1": Hung((3.6843, 0.3, -0.57)),
+            "log 3 board along +1": Hung((3.6843, 0.3, 0.57)),
+            "lid 0": Hung((3.6843, 0.6, -0.57)),
+            "lid 1": Hung((3.6843, 0.6, -0.57)),
+            "lid 2": Hung((3.6843, 0.6, -0.57)),
+            "lid 3": Hung((3.6843, 0.6, -0.57)),
+            "lid 4": Hung((3.6843, 0.6, -0.57)),
+        },
+        twigs: None,
+    ),
+)

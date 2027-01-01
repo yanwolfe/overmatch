@@ -51,17 +51,20 @@
 //! * **`SPIKE_ABLATE=<feature>[,<feature>…]`**: render features removed, to measure what each costs
 //!   by difference. `bloom` and `depth_prepass` remove those components from every `Camera3d`;
 //!   `env_light` stops `sky` from filtering the sky's environment light and giving it to views;
-//!   `sky` stops `sky` from drawing the sky behind them;
-//!   `ui` hides every UI root, which removes the UI's extraction and drawing but not its layout. An
-//!   unknown name refuses startup, so a typo cannot read as a free feature. Never part of a shipped
-//!   measurement: the picture changes.
+//!   `ui` hides every UI node, which removes the UI's extraction and drawing but not its layout
+//!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
+//!   free feature. Never part of a shipped measurement: the picture changes.
 //!   `inset_half`, `inset_bloom` price the pen cam corner's parts while it shows
 //!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size, no bloom on its camera.
-//!   `terrain_macro` skips the terrain shader's per-pixel macro tint and `terrain_layers` draws the
-//!   base pack only (skips the painted-layer loop), both through shader defs on the terrain
-//!   material (`terrain_blend::TerrainAblate`); the picture changes (flatter ground).
+//!   `terrain_patches`, `terrain_furrows`, `terrain_churned`, `terrain_wet` and `terrain_snow` each take one
+//!   of the laws of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
+//!   everywhere, whatever the mask paints, all through shader defs on the terrain material
+//!   (`terrain_blend::TerrainAblate`; `scripts/perf/run-terrain-pricing.sh`); the picture changes.
+//!   `terrain_grass` stands no straw and has the ground paint none, and `grass_fourfold` stands four times
+//!   as many tufts (`grass`; `scripts/perf/run-grass-pricing.sh`).
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
-//!   through render policy; receivers and main-view geometry retain their roles.
+//!   through render policy; receivers and main-view geometry retain their roles
+//!   (`scripts/perf/run-shadow-pricing.sh`).
 //! * `SPIKE_SHADOW_FILTER=gaussian|hardware|temporal`, `SPIKE_SHADOW_SPLITS=<metres,...>` and
 //!   `SPIKE_SHADOW_OVERLAP=<proportion>` independently override stock shadow controls at boot.
 //!   Explicit splits select count and envelope; overlap and filter leave both untouched.
@@ -69,7 +72,6 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap};
 
-use bevy::camera::visibility::VisibilitySystems;
 use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d};
 use bevy::core_pipeline::prepass::{AlphaMask3dPrepass, DepthPrepass, Opaque3dPrepass};
 use bevy::diagnostic::DiagnosticsStore;
@@ -93,19 +95,18 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use serde_json::json;
 
 use crate::render_policy::CameraProfile;
+use crate::terrain_blend::TerrainAblate;
 use crate::trace::{JsonlSink, role_path};
 
 /// Resolution: census sampling interval, bounding diagnostic log volume for a stepwise scene.
 const PHASE_COUNT_PERIOD_S: f64 = 5.0;
 
-/// Render features removed by `SPIKE_ABLATE` (module doc). Read by `sky::light_battlefield_views`
-/// for `env_light` and by `sky::draw_sky` for `sky`; the other fields act here or on the terrain
-/// material.
+/// Render features removed by `SPIKE_ABLATE` (module doc). A field that another module acts on is visible
+/// to it.
 #[derive(Resource, Clone, Copy, Default, Debug)]
 pub(crate) struct Ablate {
     bloom: bool,
     pub(crate) env_light: bool,
-    pub(crate) sky: bool,
     depth_prepass: bool,
     ui: bool,
     terrain_casters: bool,
@@ -114,22 +115,37 @@ pub(crate) struct Ablate {
     /// The pen cam inset's target at half size.
     pub(crate) inset_half: bool,
     inset_bloom: bool,
-    /// The terrain shader's macro tint skipped (`TERRAIN_NO_MACRO`).
-    terrain_macro: bool,
-    /// The terrain shader's painted-layer loop skipped (`TERRAIN_BASE_ONLY`).
-    terrain_layers: bool,
+    /// The terrain material's shader-def levers; read when `world` builds the material.
+    pub(crate) terrain: TerrainAblate,
+    /// Four tufts for each of the map's.
+    pub(crate) grass_fourfold: bool,
 }
 
-impl Ablate {
-    /// The terrain material's shader-def levers; read when `world` builds the material.
-    pub(crate) fn terrain_ablate(self) -> crate::terrain_blend::TerrainAblate {
-        crate::terrain_blend::TerrainAblate {
-            macro_tint: self.terrain_macro,
-            base_only: self.terrain_layers,
-        }
-    }
+/// The names `SPIKE_ABLATE` takes, each with what it changes.
+static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+    ("bloom", |ablate| ablate.bloom = true),
+    ("env_light", |ablate| ablate.env_light = true),
+    ("depth_prepass", |ablate| ablate.depth_prepass = true),
+    ("ui", |ablate| ablate.ui = true),
+    ("terrain-casters", |ablate| ablate.terrain_casters = true),
+    ("construction-casters", |ablate| {
+        ablate.construction_casters = true
+    }),
+    ("tank-casters", |ablate| ablate.tank_casters = true),
+    ("inset_half", |ablate| ablate.inset_half = true),
+    ("inset_bloom", |ablate| ablate.inset_bloom = true),
+    ("terrain_patches", |ablate| ablate.terrain.patches = true),
+    ("terrain_furrows", |ablate| ablate.terrain.furrows = true),
+    ("terrain_churned", |ablate| ablate.terrain.churned = true),
+    ("terrain_wet", |ablate| ablate.terrain.wet = true),
+    ("terrain_snow", |ablate| ablate.terrain.snow = true),
+    ("terrain_layers", |ablate| ablate.terrain.base_only = true),
+    ("terrain_grass", |ablate| ablate.terrain.grass = true),
+    ("grass_fourfold", |ablate| ablate.grass_fourfold = true),
+];
 
-    /// A comma-separated feature list; an error names the unknown feature and valid choices.
+impl Ablate {
+    /// A comma-separated list of [`LEVERS`]; an error names the unknown one and the valid choices.
     fn parse(list: &str) -> Result<Self, RenderControlError> {
         let mut ablate = Self::default();
         for name in list
@@ -137,21 +153,11 @@ impl Ablate {
             .map(str::trim)
             .filter(|name| !name.is_empty())
         {
-            match name {
-                "bloom" => ablate.bloom = true,
-                "env_light" => ablate.env_light = true,
-                "sky" => ablate.sky = true,
-                "depth_prepass" => ablate.depth_prepass = true,
-                "ui" => ablate.ui = true,
-                "terrain-casters" => ablate.terrain_casters = true,
-                "construction-casters" => ablate.construction_casters = true,
-                "tank-casters" => ablate.tank_casters = true,
-                "inset_half" => ablate.inset_half = true,
-                "inset_bloom" => ablate.inset_bloom = true,
-                "terrain_macro" => ablate.terrain_macro = true,
-                "terrain_layers" => ablate.terrain_layers = true,
-                unknown => return Err(RenderControlError::Ablation(unknown.to_owned())),
-            }
+            let (_, remove) = LEVERS
+                .iter()
+                .find(|(lever, _)| *lever == name)
+                .ok_or_else(|| RenderControlError::Ablation(name.to_owned()))?;
+            remove(&mut ablate);
         }
         Ok(ablate)
     }
@@ -187,6 +193,7 @@ enum RenderControlError {
 
 impl std::fmt::Display for RenderControlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let levers = LEVERS.map(|(name, _)| name).join(", ");
         let (name, value, expected) = match self {
             Self::Filter(value) => (
                 "SPIKE_SHADOW_FILTER",
@@ -203,11 +210,7 @@ impl std::fmt::Display for RenderControlError {
                 value,
                 "a finite proportion in [0,1)",
             ),
-            Self::Ablation(value) => (
-                "SPIKE_ABLATE",
-                value,
-                "bloom, env_light, sky, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_bloom, terrain_macro or terrain_layers",
-            ),
+            Self::Ablation(value) => ("SPIKE_ABLATE", value, levers.as_str()),
         };
         write!(f, "{name}={value:?}: expected {expected}")
     }
@@ -326,12 +329,11 @@ fn ablation_instruments(app: &mut App) {
     if let Some(list) = crate::env_value("SPIKE_ABLATE").unwrap_or_else(crate::refuse_start) {
         let ablate = Ablate::parse(&list).unwrap_or_else(crate::refuse_start);
         info!("render_cost: ablating {ablate:?}");
+        if ablate.ui {
+            crate::dev_capture::hide_ui(app);
+        }
         app.insert_resource(ablate)
-            .add_systems(Update, ablate_camera_features)
-            .add_systems(
-                PostUpdate,
-                ablate_ui.before(VisibilitySystems::VisibilityPropagate),
-            );
+            .add_systems(Update, ablate_camera_features);
     }
     if crate::env_flag("SPIKE_PHASE_COUNTS", false).unwrap_or_else(crate::refuse_start)
         && let Some(render_app) = app.get_sub_app_mut(RenderApp)
@@ -368,19 +370,6 @@ fn ablate_camera_features(
         if ablate.depth_prepass && depth_prepass {
             commands.entity(camera).remove::<DepthPrepass>();
         }
-    }
-}
-
-/// After every `Update` writer of a UI root's `Visibility` and before it propagates.
-fn ablate_ui(
-    ablate: Res<Ablate>,
-    mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>,
-) {
-    if !ablate.ui {
-        return;
-    }
-    for mut visibility in &mut roots {
-        visibility.set_if_neq(Visibility::Hidden);
     }
 }
 
@@ -860,20 +849,9 @@ mod tests {
     /// battery reads every `SPIKE_ABLATE` condition as the cost of the named feature.
     #[test]
     fn ablation_list_parses_known_features_and_rejects_unknown_ones() {
-        let ablate = Ablate::parse("bloom, env_light,,ui,sky").expect("known features");
-        assert!(
-            ablate.bloom && ablate.env_light && ablate.ui && ablate.sky && !ablate.depth_prepass
-        );
-        let ablate = Ablate::parse("inset_half,inset_bloom").expect("inset levers");
-        assert!(ablate.inset_half && ablate.inset_bloom && !ablate.bloom);
-        let terrain = Ablate::parse("terrain_macro")
-            .expect("terrain lever")
-            .terrain_ablate();
-        assert!(terrain.macro_tint && !terrain.base_only);
-        let terrain = Ablate::parse("terrain_layers")
-            .expect("terrain lever")
-            .terrain_ablate();
-        assert!(terrain.base_only && !terrain.macro_tint);
+        let ablate = Ablate::parse("bloom, ui,,terrain_wet").expect("known features");
+        assert!(ablate.bloom && ablate.ui && ablate.terrain.wet);
+        assert!(!ablate.env_light && !ablate.depth_prepass && !ablate.terrain.snow);
         assert_eq!(
             Ablate::parse("bloom,envlight").unwrap_err(),
             RenderControlError::Ablation("envlight".into()),

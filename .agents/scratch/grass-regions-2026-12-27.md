@@ -21,20 +21,19 @@ It does not copy the whole field: the open ground is calmer beyond 40 m, and a b
 - **Painted straw.** In the same shader, only past 140 m or in the sight. From a point of ground it walks back towards the eye through 2 m squares, at most eight and 10 m, and draws the straws whose height would cover the point. All of it hangs on the world, so nothing slides. One read first asks whether anything grows within 8 m, and where nothing does it stops there.
 - **An edge of bare earth is never a row.** One rule for road, plough, old border and wet hollow: the strip is 1 to 4 m wide, its width wandering every few metres; whole stretches are missing; it is thickest a little way in and thins out into the flat grass, height falling with density.
 - **Tufts.** Strewn by lot, not evenly spaced, and gathered in clumps a metre or two wide with the tallest in the middle. Each leans its own way as a whole, so they overlap.
-- **Thinning, one form, two sets of numbers.** Tall: share = min(1, 20/distance), ramped to zero from 140 to 200 m. Short: min(1, 20/distance), ramped to zero from 28 to 42 m. Same ranks, same shrinking, so neither ends in a ring.
-- **Strips.** Tall: six bent strips to 16 m (not eight), six straight to 24 m, falling to three by 36 m, a fifth wider. Short: four bent to 16 m, then three straight.
-- **Tiles.** 105 to 185 tiles of 8 m with tall straw in view and 21 to 32 with short (MEASURED), each with up to 250 tufts. One shared mesh a tile would push mostly empty corners, so a shared mesh holds 32 tufts and a tile draws as many as it needs (not tried). Four strip counts, so four batches.
+- **Thinning, one form, two sets of numbers** (`assets/terrain/tufts.ron`). Same ranks, same shrinking, so neither ends in a ring.
+- **Tiles.** 105 to 185 tiles of 8 m with tall straw in view and 21 to 32 with short (MEASURED on the page). One mesh for every tile would push mostly empty corners, so a tile wears the smallest of a few that holds the tufts that stand (`src/grass.rs`).
 - **View.** The kill camera and the outside camera draw tufts; the optic never does.
 
 ## The data
 
 | What | When |
 |---|---|
-| Regions in `ground_types.ron`: for each kind its width, density, height, tone (`Taste`) | Authored |
+| Regions, under `[straw]` in the map's drawing (`scripts/map/hreblyn.toml`): for each kind its width, density, height, tone (`Taste`) | Authored |
 | Old patches and old borders: drawn on the map by hand | Authored |
 | Where: a few plain rules over the map's roads, ploughed fields, slopes, water, poles and trees | Map build step |
 | Straw picture: tall tufts, their tone and height, short tufts, plus a half-size one holding the most and the tallest within 8 m; about 5 MB at the mask's 1.46 m (DERIVED; the page uses 1 m) | Map build step |
-| Tuft table: about 1.5 M tufts, 24 MB, no longer smaller than the design's 1.7 M and 25 MiB (DERIVED from the page's 0.7 tall and 1.1 short a square metre of grass) | Map build step |
+| Tuft table: 1.9 M tufts, 30 MB (DERIVED) | At load; the design note says why |
 
 Most a square metre on the page: 4 on the bank, 4.5 to 5.5 along edges, 6 round poles, 3.5 short tufts. Heights: 0.31 to 0.50 m in the middle of a region, short tufts 0.13 to 0.22.
 
@@ -61,7 +60,7 @@ Counted on the page (`#count=1`; `work/grass-count.sh`, `work/grass-cost.py`). A
 
 Step 3 is timed in a typical view and at the foot of the steep bank, with tall straw close to the eye: that was the page's worst view, and it is over 0.15.
 
-**Kill number: 0.15 ms in the typical view.** One retry: thin tall straw from 14 m instead of 20 (0.08 to 0.12 typical, 0.19 to 0.28 worst, DERIVED from counts on the page). The worst view is dear because of tall straw close to the eye, so what helps there is fewer tufts along edges and on banks, not earlier thinning.
+**Kill number: 0.15 ms on LOW in the typical view.** One retry: thin tall straw from 14 m instead of 20 (0.08 to 0.12 typical, 0.19 to 0.28 worst, DERIVED from counts on the page). The worst view is dear because of tall straw close to the eye, so what helps there is fewer tufts along edges and on banks, not earlier thinning.
 
 ## Rejected, added
 

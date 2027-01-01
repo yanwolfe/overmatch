@@ -4,10 +4,7 @@
 // ASSUMED construction, every timber section Unknown (settled by a period fence or shed-wall
 // detail): a brick plinth, the village house's wall from its foundation to two courses above the
 // ground point; a 100 x 125 mm sill bedded on it; five 100 x 100 mm posts at about 2 m standing on
-// the sill; 25 mm boards on the posts' north face, the lowest standing on the sill. The plinth and
-// sill are here because the attachment list holds no kind for a post set in soil
-// (`assets/materials/attachments.ron`): a mortar bed is the one kind that holds timber to the
-// ground side.
+// the sill; 25 mm boards on the posts' north face, the lowest standing on the sill.
 Building(
     id: "wall_boards",
     foundation_y_m: -0.45,

@@ -7,7 +7,7 @@ use crate::construction::breakage::{
     Breakage, ChunkCollider, Entry, Event, Piece, Record, RecordJoint,
 };
 use crate::construction::fracture::Fate;
-use crate::net::battle::BattlePhase;
+use crate::net::battle::{BattleOutcome, BattlePhase};
 use crate::net::construction::Ledger;
 use crate::net::debris_stress::DebrisPose;
 use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
@@ -208,7 +208,7 @@ fn record_arrival_order_cannot_mix_worlds_or_consume_a_snapshot_before_construct
         }
         *app.world_mut().get_mut::<BattleState>(battle).unwrap() = BattleState {
             number: 2,
-            phase: BattlePhase::WaitingForPlayer,
+            ..default()
         };
         let fixed_visits = app.world().resource::<FixedVisits>().0;
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -280,7 +280,7 @@ fn record_arrival_order_cannot_mix_worlds_or_consume_a_snapshot_before_construct
         assert!(app.world().resource::<CurrentWorld>().0.is_none());
         app.world_mut().spawn(BattleState {
             number: 2,
-            phase: BattlePhase::WaitingForPlayer,
+            ..default()
         });
         snapshots(app.world_mut(), 2, Vec::new());
         app.update();
@@ -308,6 +308,77 @@ fn the_first_battle_takes_the_world_startup_built() {
     app.update();
     assert!(app.world().resource::<CurrentWorld>().0.is_some());
     assert_eq!(roots(app.world_mut()), startup);
+}
+
+/// A BATTLE UNDER ANOTHER SKY KEEPS NOTHING OF THE LAST ONE'S, in a world that is drawn: no material holds the
+/// old shadow field, the ground, its straw, what lifts soil and the effects have the new weather and light, and
+/// the straw that the last one's tracks pressed stands again. The player relies on it: a kind of receiver left
+/// out stands in the shadows of a sun that is gone, dust in the light of one, and grass lies flat where no
+/// track is. Mutants: any line of `relight::lay` taken out; the straw left out of the prints' new world; a new
+/// material that binds the field and is not in it; a client that joins during the results and waits for the next Battle's sky, behind its
+/// loading screen.
+#[test]
+fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
+    use crate::headless_test::warm_up::{drawn_battle, load};
+    use crate::terrain_blend::TerrainMaterial;
+    use crate::terrain_shadow::TerrainShadow;
+
+    let mut app = drawn_battle();
+    install_client(&mut app);
+    let first = BattleState::combat_fixture();
+    let battle = app.world_mut().spawn(first).id();
+    load(&mut app);
+    crate::ponds::tests::stand_one(app.world_mut());
+    crate::grass::tests::stand_one(app.world_mut());
+    let field = |world: &World| {
+        let shadow = world.resource::<TerrainShadow>();
+        shadow.field.as_ref().expect("the ground is shaded").id()
+    };
+    let old = field(app.world());
+
+    // Its results stand: the sky after it is on its way too, and is not the one to lay.
+    let second = BattleState {
+        number: 2,
+        sky: first.sky.next(),
+        phase: BattlePhase::Results {
+            ends_at: crate::sim_tick::SimTick::new(100),
+            outcome: BattleOutcome::Draw,
+        },
+    };
+    app.world_mut().entity_mut(battle).insert(second);
+    let sky = Sky::of(second.sky);
+    let started = std::time::Instant::now();
+    while *app.world().resource::<Sky>() != sky {
+        assert!(started.elapsed().as_secs() < 60, "its sky never came");
+        // Every frame's own check holds the sun to the field that is bound.
+        app.update();
+    }
+    // A pond goes in one frame, and lets go of what it held in the next.
+    for _ in 0..2 {
+        app.update();
+    }
+
+    let world = app.world();
+    assert_ne!(field(world), old);
+    assert!(
+        !world.resource::<Assets<Image>>().contains(old),
+        "something that is drawn still holds the last sky's shadows"
+    );
+    let grounds = world.resource::<Assets<TerrainMaterial>>();
+    let (_, ground) = grounds.iter().next().expect("the ground is drawn");
+    let drawn = &ground.extension.params;
+    let mut weathered = drawn.clone();
+    let surface = crate::terrain_surface::surface();
+    crate::terrain_blend::set_weather(&mut weathered, surface, sky.ground_weather());
+    for lanes in [drawn, crate::track_prints::lanes(world)] {
+        assert_eq!(lanes.wetness, weathered.wetness);
+        assert_eq!(lanes.snow_left, weathered.snow_left);
+    }
+    crate::grass::tests::assert_follows(world, sky.ground_weather());
+    assert_eq!(crate::vfx::lit_at(world), [sky.level_ground_light().lux; 2]);
+    let sun = sky.sun_light();
+    let sun = sun.color.to_linear().to_vec3().max_element() * sun.illuminance;
+    assert!((crate::vfx::sunned_at(world) / sun - 1.0).abs() < 1e-5);
 }
 
 /// Startup and reset install the same common stream, and a composition without it stays without it.
@@ -537,7 +608,8 @@ fn sample_replica_reconstruction(world: &mut World) {
 /// FRESH BATTLE EQUALS STARTUP BY COUNT AND IDENTITY, on authority, connected client and late
 /// joiners. The game's environment destruction model: each construction releases a chunk during
 /// combat; the next Battle replaces them and every chunk pool. Keeping a ledger, a loose body, or
-/// a damaged root would fail this comparison for the next Battle's players.
+/// a damaged root would fail this comparison for the next Battle's players. And each Battle is fought under
+/// one sky: every client, a late joiner and one that comes back included, holds the server's.
 #[test]
 fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
     let _udp = lock_real_udp_test();
@@ -576,6 +648,10 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
         std::thread::sleep(std::time::Duration::from_micros(300));
         let state = battle(server.world_mut()).unwrap();
         assert_authority_generation(&mut server, state.number);
+        for client in &mut clients {
+            let held = battle(client.world_mut()).filter(|held| held.number == state.number);
+            assert!(held.is_none_or(|held| held.sky == state.sky));
+        }
         if fresh.is_none() {
             fresh = Some(census(server.world_mut()));
         }

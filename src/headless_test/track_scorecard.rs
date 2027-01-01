@@ -15,8 +15,7 @@
 //!
 //! The world every scenario stands on:
 //! - terrain is a height grid at the shipped cell spacing, with its heightfield collider;
-//! - steps, walls, curbs, bars and trenches finer than a cell are static Avian bodies, made as
-//!   the map makes a graybox block;
+//! - steps, walls, curbs, bars and trenches finer than a cell are static Avian bodies;
 //! - rubble is dynamic pieces.
 //!
 //! Fixture: every dimension and placement below is fixture data, chosen to pose its question.
@@ -430,7 +429,7 @@ impl Bed {
         self.kind().running_gear().geometry()
     }
 
-    /// A static block as the map makes a graybox: centre and full size (m).
+    /// A static block: centre and full size (m).
     fn spawn_static(&mut self, center: Vec3, size: Vec3) -> Entity {
         let block = fixed_block(center, size);
         self.app.world_mut().spawn((block, RigidBody::Static)).id()

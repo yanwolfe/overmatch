@@ -1,0 +1,36 @@
+// Written by scripts/prop/furniture.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a house's furniture at the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "bench wood": (-0.05, 0.17, -0.68),
+                    "chair 2 wood": (1.2, 0.169, 0.35),
+                    "chair wood": (-0.35, 0.169, 0.78),
+                    "table wood": (0.0, 0.325, 0.0),
+                },
+                far: [
+                    "bench wood",
+                    "chair 2 wood",
+                    "chair wood",
+                    "table wood",
+                ],
+            ),
+            (
+                visual: "farm_cloth",
+                foot_srgb: ((0.88, 0.83, 0.76), Taste("bedding and a coat near the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chair 2 cloth": (1.2, 0.169, 0.35),
+                },
+                far: [
+                    "chair 2 cloth",
+                ],
+            ),
+        ],
+    ),
+)

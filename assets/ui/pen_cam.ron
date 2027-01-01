@@ -1,0 +1,18 @@
+// What lights the tank on the stage of the game's damage-model view, in its corner. The stage has no sun and
+// no sky, and nothing on it casts a shadow, so the picture is the same under every match's light.
+// `elevation_deg` is over the ground, `azimuth_deg` from the stage's +X toward its +Z.
+(
+    fill_cd_m2: (80.0, Taste("damage view: an even light from all round in place of a sky, so no side is black")),
+    lamps: [
+        (
+            lux: (3500.0, Taste("damage view: the lamp that shapes the tank")),
+            elevation_deg: (63.4, Taste("damage view: high, so that decks are lighter than sides")),
+            azimuth_deg: (36.9, Taste("damage view: off the diagonal, so that two sides that meet are not lit alike")),
+        ),
+        (
+            lux: (1200.0, Taste("damage view: a third of the first lamp, which keeps the sides turned from it readable")),
+            elevation_deg: (21.0, Taste("damage view: low, onto the sides")),
+            azimuth_deg: (219.8, Taste("damage view: opposite the first lamp")),
+        ),
+    ],
+)

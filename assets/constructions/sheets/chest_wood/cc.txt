@@ -1,0 +1,7 @@
+The dowry chest's wood, iron and painted flowers. The painting is our own, by a script; the boards under it are
+
+"dark_planks" (https://polyhaven.com/a/dark_planks) by Poly Haven, licensed under CC0
+(https://creativecommons.org/publicdomain/zero/1.0/).
+
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
+`scripts/encode-terrain-ktx2.sh chest_wood_sheet`.

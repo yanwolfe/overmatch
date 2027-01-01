@@ -30,7 +30,7 @@
 //! ([`animate`]), the x-ray's in the game.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bevy::camera::ScalingMode;
 use bevy::camera::{CameraOutputMode, Hdr, RenderTarget};
@@ -39,6 +39,7 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
+use serde::Deserialize;
 
 use super::fields::{self, FieldPrint, FieldsMaterial};
 use super::material::GlowMaterial;
@@ -47,9 +48,11 @@ use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
 use super::timeline::{self, CornerKind};
 use super::view::StageView;
 use super::{Corner, CornerRig, Exhibits, Knobs};
+use crate::checked::{Finite, Positive};
 use crate::damage_cam::Stance;
 use crate::damage_cam::shapes::TankShapes;
 use crate::kind::Kind;
+use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::rounds::BodyModel;
 use crate::scene_depth::MainPassDepth;
@@ -242,6 +245,27 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Stage>();
 }
 
+/// What lights the stage: `assets/ui/pen_cam.ron`, whose text says how.
+static STAGE_LIGHT: LazyLock<StageLight> = LazyLock::new(|| {
+    let text = include_str!("../../../assets/ui/pen_cam.ron");
+    from_shipped_str("assets/ui/pen_cam.ron", text).unwrap_or_else(|error| panic!("{error}"))
+});
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StageLight {
+    fill_cd_m2: Sourced<Positive>,
+    lamps: Vec<Lamp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lamp {
+    lux: Sourced<Positive>,
+    elevation_deg: Sourced<Finite>,
+    azimuth_deg: Sourced<Finite>,
+}
+
 /// Leave the corner's image as opaque as it was cleared: the interface lays it by its alpha, in which
 /// the damage model's glass keeps a tally of its own (`tank_viewer::Glass`).
 const OPAQUE: BlendState = BlendState {
@@ -279,12 +303,17 @@ pub(super) fn inset_camera(
         Bloom::NATURAL,
         lens,
         CameraProfile::PenCamInset,
+        AmbientLight {
+            brightness: STAGE_LIGHT.fill_cd_m2.0.0,
+            ..default()
+        },
         crate::render_scale::NativeResolution,
     )
 }
 
 /// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
-/// stage's two key lights; the shell, hidden.
+/// stage's lamps, for that camera alone (in the kill cam's lesson the round stands in the
+/// battlefield's light); the shell, hidden.
 pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>) {
     let lens = Projection::Perspective(PerspectiveProjection {
         fov: CORNER_FOV_DEG.to_radians(),
@@ -296,13 +325,11 @@ pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>) {
         StageCamera,
         CornerRig,
     ));
-    for (illuminance, toward) in [
-        (3500.0, Vec3::new(0.4, 1.0, 0.3)),
-        (1200.0, Vec3::new(-0.6, 0.3, -0.5)),
-    ] {
+    for lamp in &STAGE_LIGHT.lamps {
+        let toward = crate::sky::toward_light(lamp.elevation_deg.0.0, lamp.azimuth_deg.0.0);
         commands.spawn((
             DirectionalLight {
-                illuminance,
+                illuminance: lamp.lux.0.0,
                 shadow_maps_enabled: false,
                 ..default()
             },

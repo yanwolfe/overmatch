@@ -1,0 +1,5 @@
+brick brick_wall_006
+dark_planks dark_planks
+painted_planks painted_planks
+plaster plaster
+shingle shingle

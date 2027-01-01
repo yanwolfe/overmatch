@@ -6,7 +6,7 @@
 //!
 //! Metres, `+Y` up, the origin on the instance's ground point: the scatter places a construction at the
 //! terrain height under its origin, so the foundation plane ([`ConstructionAsset::foundation_y_m`])
-//! sits below zero as a skirt into a slope, as the graybox box's `min.y` did.
+//! sits below zero as a skirt into a slope.
 //!
 //! # Elements, chunks, joints, anchors
 //!
@@ -27,6 +27,9 @@
 //!   Its component owns one anchored footprint.
 //!
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
+//!
+//! What the game draws of it lies in other files, read view only: its dressing (`super::view`) and the
+//! shapes it is drawn in ([`super::drawn`]).
 //!
 //! [`ConstructionAsset::check`] is the format's contract: every coordinate finite, every index in
 //! range, every element's hull of four corners or more and its run unit, every element's chunk
@@ -135,7 +138,7 @@ pub struct Element {
     /// The level way it is laid, in plan `(x, z)`, unit: a wall's length, a board's, beam's or
     /// rafter's seen from above. Its generator states it; its hull's shape never decides it (a pier
     /// narrower than its wall is thick still runs along the wall). A standing element laid no level
-    /// way states `+X` (fir_1's trunk).
+    /// way states `+X` (a limb straight up).
     pub run: [f32; 2],
     /// This element's chunks: `chunks[first..end]` of [`ConstructionAsset::chunks`].
     pub chunks: [u32; 2],

@@ -4,7 +4,7 @@ The arithmetic and the shipped rungs live in `src/settings.rs` (`ShadowDistance`
 `SHADOW_FIRST_CASCADE_FAR_BOUND_M`) and are not repeated here. This note holds the two facts that
 decided the ladder and have no home in the code.
 
-- **The floor is physics.** DERIVED: at this world's 17° sun a shadow runs 3.27× its caster's
+- **The floor is physics.** DERIVED: under a 17° sun a shadow runs 3.27× its caster's
   height, so 100 m of terrain relief self-shadows out to ~327 m. 350 m is the first rung above that
   and the last one worth paying for — beyond it the envelope reaches into sky nothing casts into,
   buying reach nobody sees at the price of texel density everybody sees.

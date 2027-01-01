@@ -6,6 +6,8 @@
 #   deliver <file> <sha256>
 #                         verify that archive in `ubuntu`'s home against the checksum and unpack
 #                         it into an emptied /opt/overmatch, as machine.sh's boot does a release's.
+#   bring-map <file>      unpack that archive in `ubuntu`'s home over the delivered game: the
+#                         workload's own copy of the played map.
 #   start-server <base64 levers> <base64 script>
 #                         the server as unit `overmatch-server` under the workload's levers (shell
 #                         assignments the operator quoted) and harness script, after lifting
@@ -53,6 +55,8 @@ cmd_deliver() {
   find "$INSTALL" -mindepth 1 -delete
   tar -xzf "$HOME_DIR/$1" --strip-components=1 -C "$INSTALL"
 }
+
+cmd_bring_map() { tar -xzf "$HOME_DIR/$1" -C "$INSTALL"; }
 
 # The journal option that starts <unit>'s lines at its latest start.
 since() { printf -- '--since=@%s' "$(<"$STATE/$1.since")"; }
@@ -167,6 +171,7 @@ cmd_perf_symbols() {
 
 case "${1:-}" in
   deliver) cmd_deliver "$2" "$3" ;;
+  bring-map) cmd_bring_map "$2" ;;
   start-server) cmd_start_server "$2" "$3" ;;
   serve) cmd_serve ;;
   server-state) cmd_server_state ;;

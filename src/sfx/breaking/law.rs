@@ -31,7 +31,7 @@ pub(in crate::sfx) enum Stuff {
 #[serde(deny_unknown_fields)]
 pub(in crate::sfx) struct BreakingMix {
     /// By the name of the substance.
-    pub stuff: KeyedMap<Stuff>,
+    pub stuff: KeyedMap<Sourced<Stuff>>,
     /// The energy of a sound of size 1; the size is the cube root of it.
     pub joules: Sourced<Positive>,
     pub near_m: Sourced<Positive>,

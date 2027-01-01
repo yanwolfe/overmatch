@@ -1,0 +1,6 @@
+// The wood of poles and fences, a pack a dressing names as its `bark`
+// (`src/construction_surface.rs`, `Bark`): the grain runs up the picture, so along a limb.
+(
+    metres_per_repeat: ((1.5, 1.5), Measured("Poly Haven, wood_planks_grey, dimensions 1500 by 1500 mm: https://polyhaven.com/a/wood_planks_grey")),
+    wood_linear: ((0.5, 0.34, 0.18), Taste("the wood of a weathered pole, sawn: yellow pine under a grey skin")),
+)

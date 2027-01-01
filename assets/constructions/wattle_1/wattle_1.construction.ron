@@ -1,0 +1,26 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/wattle_1.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "wattle_1",
+    format: 10,
+    foundation_y_m: -0.45,
+    materials: [
+        "Wood",
+    ],
+    attachments: [
+        "staked_in_mud",
+    ],
+    components: [
+        "web",
+    ],
+    elements: [
+        Element(name: "web", part: "web", component: 0, material: 0, surface_frame: Grain((0.0, 0.0, 1.0)), hull: [(-0.015, -0.45, -1.245), (-0.015, -0.45, 1.245), (0.015, -0.45, 1.245), (0.015, -0.45, -1.245), (-0.015, 1.2, -1.245), (-0.015, 1.2, 1.245), (0.015, 1.2, 1.245), (0.015, 1.2, -1.245)], run: (0.0, 1.0), chunks: (0, 1)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(-0.015, -0.45, -1.245), (-0.015, -0.45, 1.245), (0.015, -0.45, 1.245), (0.015, -0.45, -1.245), (-0.015, 1.2, -1.245), (-0.015, 1.2, 1.245), (0.015, 1.2, 1.245), (0.015, 1.2, -1.245)], volume_m3: 0.123255, centroid: (0.0, 0.375, 0.0), mass_kg: 55.21824),
+    ],
+    joints: [],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 0.0747, centroid: (0.0, -0.45, 0.0)),
+    ],
+)

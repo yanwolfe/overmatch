@@ -16,8 +16,6 @@
 //! Lumps are as large as makes all of them together what the blast digs out: a crater's volume goes with
 //! the energy, so a lump's width goes with the size like every other length.
 
-use std::sync::LazyLock;
-
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -26,6 +24,7 @@ use bevy::render::render_resource::ShaderType;
 use crate::ballistics::{BurstFace, ShellBurst};
 use crate::fill::{ShownFill, ShownGround};
 use crate::render_policy::LightProfile;
+use crate::sky::Sky;
 use crate::terrain_grid::HeightGrid;
 use crate::warm_up;
 
@@ -40,7 +39,7 @@ mod limit;
 mod look;
 
 /// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
-/// stand 900 m over the blast at the sun's 17°.
+/// stand 260 m over the blast to hide a sun 5° up.
 const HILLS_M: f32 = 3000.0;
 /// Resolution: two films stand for every slope. A face within this of level, degrees, takes the one poured
 /// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
@@ -52,11 +51,18 @@ const JET_PIECES: u32 = 9;
 /// Resolution: how long a clod's flight is followed for its landing, s.
 const LONGEST_FLIGHT_S: f32 = 9.0;
 
-/// Every blast that still shows, the oldest first.
-#[derive(Resource, Default)]
+/// Every blast that still shows, the oldest first, and the light they stand in.
+#[derive(Resource)]
 pub(super) struct Blasts {
     live: Vec<Blast>,
     thrown: u64,
+    light: Light,
+}
+
+impl FromWorld for Blasts {
+    fn from_world(world: &mut World) -> Self {
+        Self::under(*world.get_resource_or_init::<Sky>())
+    }
 }
 
 struct Blast {
@@ -216,7 +222,7 @@ impl Flash {
 }
 
 /// One clod or chip, one piece of a jet, or one glowing thing, as `blast_bits.wesl` reads it.
-#[derive(Clone, Copy, Debug, ShaderType)]
+#[derive(Clone, Copy, Debug, Reflect, ShaderType)]
 struct Bit {
     start: Vec3,
     /// Half its width, m.
@@ -294,9 +300,9 @@ pub(super) struct Contact {
     pub(super) arriving_j: f32,
     /// The blast of the burst it sets off on the spot, J; 0 for none.
     pub(super) blast_j: f32,
-    /// The ground's own colour and the share of a blast's earth that it gives up, 0..1.
-    pub(super) soil_srgb: [f32; 3],
-    pub(super) damp_albedo: f32,
+    /// The mean albedo of the soil below the surface, linear.
+    pub(super) soil: Vec3,
+    /// The share of a blast's earth that the ground gives up, 0..1.
     pub(super) lifted: f32,
 }
 
@@ -327,8 +333,7 @@ impl Blaster<'_> {
     /// What a strike throws off the ground.
     pub(super) fn throw(&mut self, contact: &Contact, dice: &mut ViewRng) {
         let (burns, size, way) = contact.push();
-        let soil = Color::srgb_from_array(contact.soil_srgb).to_linear();
-        let soil = soil.to_vec3() * contact.damp_albedo * look().burst.lumps_shade;
+        let soil = contact.soil * look().burst.lumps_shade;
         let torn = Torn {
             at: contact.at,
             normal: contact.normal,
@@ -431,7 +436,7 @@ impl Blaster<'_> {
     /// How much of the sun reaches a cloud of `size` past the hills. Resolution: at three heights of it.
     fn sunlit(&self, at: Vec3, size: f32) -> f32 {
         let lit = |height: f32| {
-            let (from, toward) = (at + Vec3::Y * height * size, light().toward_sun);
+            let (from, toward) = (at + Vec3::Y * height * size, self.blasts.light.toward_sun);
             (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, HILLS_M).is_none())
         };
         let heights = [0.5, 2.0, 4.0];
@@ -473,6 +478,15 @@ fn mirrored(dice: &mut ViewRng) -> f32 {
 }
 
 impl Blasts {
+    /// None yet, under `sky`.
+    pub(super) fn under(sky: Sky) -> Self {
+        Self {
+            live: Vec::new(),
+            thrown: 0,
+            light: Light::of(sky),
+        }
+    }
+
     fn add(
         &mut self,
         time: &Time<Virtual>,
@@ -498,10 +512,27 @@ impl Blasts {
         self.live.len()
     }
 
+    /// How much of its film each cloud shows, and the colour of its earth.
+    #[cfg(test)]
+    pub(super) fn thrown_earth(&self) -> Vec<(f32, Vec3)> {
+        (self.live.iter())
+            .filter_map(|blast| match &blast.kind {
+                Kind::Cloud(cloud) => Some((cloud.thick, cloud.soil)),
+                Kind::Jets { .. } | Kind::Flash(_) => None,
+            })
+            .collect()
+    }
+
+    /// What the sun gives a face turned to it, lux.
+    #[cfg(test)]
+    pub(super) fn sun_lux(&self) -> f32 {
+        self.light.sun.max_element() * std::f32::consts::PI
+    }
+
     /// FIXTURE DATA: a flash that throws nothing.
     #[cfg(test)]
     pub(super) fn with_one() -> Self {
-        let mut one = Self::default();
+        let mut one = Self::under(Sky::default());
         let flash = Flash::of_burst(Vec3::ZERO, 1.0, 1.0);
         one.add(&default(), Vec3::ZERO, 1.0, Vec::new(), Kind::Flash(flash));
         one
@@ -795,20 +826,16 @@ struct Light {
     toward_sun: Vec3,
 }
 
-/// The map's sky does not change, so this is worked out once, while the pictures load.
-fn light() -> &'static Light {
-    static LIGHT: LazyLock<Light> = LazyLock::new(|| {
-        let sun = crate::sky::sun_light();
-        Light {
-            sky: crate::sky::sky_on_faces(),
-            sun: sun.color.to_linear().to_vec3() * sun.illuminance / std::f32::consts::PI,
-            toward_sun: crate::sky::toward_sun(),
-        }
-    });
-    &LIGHT
-}
-
 impl Light {
+    fn of(sky: Sky) -> Self {
+        let sun = sky.sun_light();
+        Self {
+            sky: sky.on_faces(),
+            sun: sun.color.to_linear().to_vec3() * sun.illuminance / std::f32::consts::PI,
+            toward_sun: sky.toward_sun(),
+        }
+    }
+
     /// The sky's on a face that looks along unit `way`: the three nearest of the six, by its squares.
     fn sky_on(&self, way: Vec3) -> Vec3 {
         (0..3)
@@ -832,8 +859,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(gun::fired)
         .add_observer(show_specimen)
         // Before the frame's own events throw anew: what is thrown now is first drawn at its brightest.
-        .add_systems(First, grow_old.after(bevy::time::TimeSystems))
-        .add_systems(Startup, || _ = light());
+        .add_systems(First, grow_old.after(bevy::time::TimeSystems));
 }
 
 #[cfg(test)]
@@ -852,8 +878,7 @@ mod tests {
             arriving,
             arriving_j,
             blast_j,
-            soil_srgb: [0.4, 0.3, 0.2],
-            damp_albedo: 0.5,
+            soil: Vec3::new(0.2, 0.15, 0.1),
             lifted: 1.0,
         }
     }
@@ -1158,26 +1183,6 @@ mod tests {
             let gone = piece.at(ends_s).length();
             assert!(gone <= went + falls, "{gone} of {went}");
         }
-    }
-
-    /// What flies out of a ground is as dark as that ground is damp. Mutant: soil as pale as its dust.
-    #[test]
-    fn a_damp_ground_throws_darker_soil() {
-        let soil = |damp_albedo: f32| {
-            let mut app = battlefield();
-            let struck = contact(Vec3::NEG_Y, 0.0, 1.5e6);
-            let damp = Contact {
-                damp_albedo,
-                ..struck
-            };
-            throw(&mut app, damp);
-            clouds(&app)[0].0.soil
-        };
-        let (damp, dry) = (soil(0.5), soil(1.0));
-        assert!(
-            (damp / dry - 0.5).abs().max_element() < 1.0e-5,
-            "{damp} of {dry}"
-        );
     }
 
     /// A burst flashes by its own energy, lights once, and leaves nothing: neither the light nor the

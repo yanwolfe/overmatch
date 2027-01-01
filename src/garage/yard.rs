@@ -33,7 +33,7 @@ pub(crate) struct YardMaterial {
 }
 
 /// What each lane means is said in the shader, whose block has the same lanes in the same order.
-#[derive(ShaderType, Clone, Debug)]
+#[derive(ShaderType, Reflect, Clone, Debug)]
 struct YardParams {
     card: Vec4,
     doorway: Vec3,
@@ -122,7 +122,7 @@ pub(crate) struct RainMaterial {
 }
 
 /// What each lane means is said in the shader, whose block has the same lanes in the same order.
-#[derive(ShaderType, Clone, Debug)]
+#[derive(ShaderType, Reflect, Clone, Debug)]
 struct RainParams {
     planes: Vec4,
     widened: Vec4,
@@ -195,7 +195,7 @@ impl Material for RainMaterial {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+    use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
     /// The two shaders read the lanes the game writes. Nothing else holds the two declarations
     /// together: a lane added, dropped or moved on one side alone turns every later number into
@@ -204,19 +204,17 @@ mod tests {
     fn the_shaders_read_the_lanes_the_game_writes() {
         for (written, file, block) in [
             (
-                rust_lanes(&YardParams::shipped()),
+                typed_lanes::<YardParams>(),
                 "garage_yard.wesl",
                 "YardParams",
             ),
             (
-                rust_lanes(&RainParams::shipped()),
+                typed_lanes::<RainParams>(),
                 "garage_rain.wesl",
                 "RainParams",
             ),
         ] {
-            let read: Vec<String> = (wgsl_lanes(&shader(file), block).into_iter())
-                .map(|(lane, _)| lane)
-                .collect();
+            let read = wgsl_lanes(&shader(file), block);
             assert_eq!(written, read, "{file}");
         }
     }

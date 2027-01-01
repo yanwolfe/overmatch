@@ -101,6 +101,13 @@ pub(super) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
         Err("ordered from low to high")
     }
 }
+fn count(value: &u32) -> Result<(), &'static str> {
+    if *value > 0 {
+        Ok(())
+    } else {
+        Err("a positive count")
+    }
+}
 fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
     if value.0 > 0 && value.0 <= value.1 {
         Ok(())
@@ -212,7 +219,7 @@ look_table! { pub(super) TrailLook {
     warmth: f32 => finite,
     heat: (f32, f32) => finite,
     shape: Vec4 => finite,
-    glow: Vec4 => finite,
+    glow: (f32, f32) => finite,
     lateral_variation: (f32, f32) => finite,
     noise_blend: f32 => fraction,
     noise_cells: (u32, u32) => count_pair,
@@ -240,6 +247,116 @@ pub(crate) fn construction_cracks() -> &'static ConstructionCracks {
     &load().construction_cracks
 }
 
+look_table! { pub(crate) ConstructionTwigs {
+    sky_lean: f32 => nonnegative,
+    roughness: f32 => fraction,
+}}
+pub(crate) fn construction_twigs() -> &'static ConstructionTwigs {
+    &load().construction_twigs
+}
+
+look_table! { pub(crate) ConstructionWood {
+    split_light: f32 => fraction,
+    wood_roughness: f32 => fraction,
+    fibre_m: f32 => positive,
+    fibre_run_m: f32 => positive,
+    fibre_shade: f32 => nonnegative,
+    fibre_relief: f32 => nonnegative,
+    finer_run: f32 => positive,
+    finer_wide: f32 => positive,
+    finer_counts: f32 => nonnegative,
+    stave_size: f32 => positive,
+    stave_relief: f32 => nonnegative,
+    groove_shade: f32 => nonnegative,
+    darkest: f32 => fraction,
+}}
+pub(crate) fn construction_wood() -> &'static ConstructionWood {
+    &load().construction_wood
+}
+
+look_table! { pub(crate) ConstructionPressed {
+    thin_m: f32 => positive,
+    whole_to_m: f32 => positive,
+    reach_m: f32 => positive,
+    flattened: f32 => fraction,
+    lies_m: f32 => finite,
+    uneven_m: f32 => nonnegative,
+    aside_m: f32 => nonnegative,
+    crumple_m: f32 => positive,
+    snap_m: f32 => positive,
+    gap_m: f32 => nonnegative,
+    rods_gone: f32 => fraction,
+    limbs_gone: f32 => fraction,
+    twigs_gone: f32 => fraction,
+    twig_snap_m: f32 => positive,
+    mud: f32 => fraction,
+    mud_uneven: f32 => fraction,
+    mud_patch_m: f32 => positive,
+    mud_linear: Vec3 => fraction_vec3,
+}}
+pub(crate) fn construction_pressed() -> &'static ConstructionPressed {
+    &load().construction_pressed
+}
+
+look_table! { pub(crate) ConstructionCoat {
+    patch_m: f32 => positive,
+    ragged_m: f32 => positive,
+    ragged: f32 => nonnegative,
+    corner_m: f32 => positive,
+    corner: f32 => nonnegative,
+    foot_m: f32 => positive,
+    foot: f32 => nonnegative,
+    soiled: f32 => positive,
+    run_m: f32 => positive,
+    run_long_m: f32 => positive,
+    runs: f32 => nonnegative,
+    rim: f32 => positive,
+    rim_shade: f32 => fraction,
+    damp_m: f32 => positive,
+    damp_apart: f32 => fraction,
+    damp_roughness: f32 => fraction,
+    age: f32 => nonnegative,
+    plinth_m: f32 => positive,
+    plinth_apart: f32 => fraction,
+    plinth_waver_m: f32 => nonnegative,
+    splash_m: f32 => positive,
+    drop_m: f32 => positive,
+    drops: f32 => nonnegative,
+    clumps: f32 => nonnegative,
+    soil_linear: Vec3 => fraction_vec3,
+    damp_linear: Vec3 => fraction_vec3,
+    plinth_linear: Vec3 => fraction_vec3,
+    splash_linear: Vec3 => fraction_vec3,
+}}
+pub(crate) fn construction_coat() -> &'static ConstructionCoat {
+    &load().construction_coat
+}
+
+look_table! { pub(crate) ConstructionJoinery {
+    frame_wide_m: f32 => positive,
+    frame_deep_m: f32 => positive,
+    frame_proud_m: f32 => nonnegative,
+    sill_high_m: f32 => positive,
+    sill_out_m: f32 => positive,
+    sill_past_m: f32 => positive,
+    post_m: f32 => positive,
+    bar_m: f32 => positive,
+    rows: u32 => count,
+    panes_gone: f32 => fraction,
+    pane_lean_deg: f32 => nonnegative,
+    glass_srgb: Vec3 => fraction_vec3,
+    glass_hides: f32 => fraction,
+    glass_roughness: f32 => fraction,
+    jamb_wide_m: f32 => positive,
+    jamb_deep_m: f32 => positive,
+    leaf_m: f32 => positive,
+    ajar: f32 => fraction,
+    ajar_deg: (f32, f32) => sampled_pair,
+}}
+pub(crate) fn construction_joinery() -> &'static ConstructionJoinery {
+    &load().construction_joinery
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -259,6 +376,11 @@ pub(super) struct VfxLook {
     trail: TrailLook,
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
+    construction_twigs: ConstructionTwigs,
+    construction_wood: ConstructionWood,
+    construction_pressed: ConstructionPressed,
+    construction_coat: ConstructionCoat,
+    construction_joinery: ConstructionJoinery,
     rubble_dust: RubbleDustLook,
 }
 
@@ -268,7 +390,14 @@ pub(super) fn load() -> &'static VfxLook {
 }
 
 fn parse(text: &str) -> Result<VfxLook, String> {
-    from_shipped_str(FILE, text)
+    let look: VfxLook = from_shipped_str(FILE, text)?;
+    let pressed = &look.construction_pressed;
+    if pressed.whole_to_m >= pressed.reach_m {
+        return Err(format!(
+            "{FILE}: construction_pressed.reach_m must be over whole_to_m: between them pressing fades out"
+        ));
+    }
+    Ok(look)
 }
 
 #[cfg(test)]
@@ -303,6 +432,14 @@ mod tests {
             "half_width_m",
             "standoff_m",
             "color_srgb",
+            "sky_lean",
+            "roughness",
+            "split_light",
+            "wood_roughness",
+            "fibre_m",
+            "fibre_run_m",
+            "fibre_shade",
+            "fibre_relief",
             "dust_size",
         ] {
             let missing = DATA
@@ -318,6 +455,14 @@ mod tests {
             ("dust_alpha", "NaN"),
             ("half_width_m", "0.0"),
             ("standoff_m", "0.0"),
+            ("sky_lean", "-0.1"),
+            ("roughness", "1.1"),
+            ("fibre_m", "0.0"),
+            ("fibre_run_m", "0.0"),
+            ("split_light", "1.1"),
+            ("fibre_shade", "-0.1"),
+            ("fibre_relief", "-0.1"),
+            ("reach_m", "0.1"),
         ] {
             let error = parse(&with_value(field, value)).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");

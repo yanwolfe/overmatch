@@ -1,0 +1,119 @@
+// This map's ground: which Poly Haven pack the base and each blended layer is, what each says of its
+// ground, and how the four blend. A bare soil's colour is its ground type's, in
+// `assets/terrain/ground_types.ron`. `src/terrain_surface.rs` says what each field is and which file holds
+// what else of the ground.
+//
+// Both sides of a match read it, since the ground type is what a track stands on, and the map's
+// digest covers every byte: change anything here and only a server with the same file lets you in.
+(
+    // Wherever the map's masks are silent: dead grass.
+    base: (
+        pack: "withered_grass",
+        authored_m: (2.0, Measured("Poly Haven withered_grass `dimensions: [1999.9996, 1999.9996]` mm, api.polyhaven.com/info/withered_grass")),
+        scan: (
+            Evened(
+                over_m: (0.015, Taste("ground scan evened: metres, the tangle of the blades is finer and stays, a clod is wider")),
+                within: (0.1, Taste("ground scan evened: about two thirds of the scan lies nearer to its mean than that anyway; at half of it the mat is a carpet")),
+            ),
+            Taste("ground scan: evened, for how light a place lies is the map's picture of its straw, and nothing else covers the scan's own marks"),
+        ),
+        occlusion: (0.802, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
+        ground: "turf",
+        mean: ((0.4300, 0.3086, 0.2054), Measured("the mean of the scan's `diff` picture, linear")),
+        holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
+        lies_wet: (0.82, Derived("late March: silt loam holds 31 % of its volume in water once it has drained and 48 % when full (Saxton and Rawls 2006), and the thaw leaves it half way between the two")),
+        pattern: (
+            Tufts(
+                albedo: ((0.161, 0.1225, 0.071), Taste("ground colour: dead grass, R/G 1.31 and R/B 2.27: half way from the olive of seven photographs of three places in March, MEASURED at R/G 1.07 to 1.34 and R/B 1.8 to 2.7, to the golden straw of the approved grass page, whose mean ground has 1.43 and 2.68 (DERIVED from its shader); its luminance, 0.127, is within the photographs' 0.10 to 0.15")),
+                damp_albedo: (0.59, Taste("wet ground: what is left of dead grass's albedo when it is soaked")),
+            ),
+            Taste("ground pattern: last year's grass stands in tufts"),
+        ),
+        keeps_snow: (0.7, Taste("last snow: what lies between the tufts, less than on open soil")),
+    ),
+    // In the mask's channel order: layer i is mask channel i. The base and then these are the slices of
+    // the map's `derived/ground_*.ktx2`, which `scripts/encode-terrain-ktx2.sh ground` reads from here
+    // and cuts in this order.
+    layers: [
+        // R: ploughed black earth.
+        (
+            pack: "farm_soil",
+            authored_m: (2.0, Measured("Poly Haven farm_soil `dimensions: [2000, 2000]` mm, api.polyhaven.com/info/farm_soil")),
+            scan: (AsTaken, Measured("a wave as long as the repeat is 0.8 % of the mean of its albedo: no rows to see")),
+            occlusion: (0.766, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
+            ground: "black earth",
+            mean: ((0.0988, 0.0516, 0.0217), Measured("the mean of the scan's `diff` picture, linear")),
+            holds_water: (0.6, Taste("wet ground: the share of the match's wetness this ground takes up; with this water stands in some of a field's furrows after rain and in hardly any at noon")),
+            lies_wet: (0.82, Derived("late March: silt loam holds 31 % of its volume in water once it has drained and 48 % when full (Saxton and Rawls 2006), and the thaw leaves it half way between the two")),
+            pattern: (
+                Furrows(
+                    crevices: (0.147, Measured("the spread about its mean of the red of the scan's `arm` picture, its crevices")),
+                    crevices_m: (0.0052, Measured("the same picture drawn ever coarser: at a pixel this wide, metres, half of that spread's square is left")),
+                    // A place stands 0 on the mean, -0.28 at the bottom of the lowest gap and 0.62 on the highest clod.
+                    clods: (
+                        wide_m: (0.24, Taste("clods: metres a large one")),
+                        small_m: (0.08, Taste("clods: metres a small one, that lies on the large ones and in their gaps")),
+                        small_share: (0.45, Taste("clods: the small ones' share of how high a place stands, less than half, so the large ones give the field its shape")),
+                        rounding: (0.1, Taste("clods: how round the bottom of a gap is, on the noise's scale of 0 to 1; a sharp fold draws hard black edges in low sun and creases through the snow")),
+                        height_m: (0.05, Taste("clods: metres that 1 of that scale is high, so the highest stand some 4 cm over the gaps")),
+                        gaps: ((-0.35, -0.02), Taste("clods: how low a place stands that lies wholly in the dark of a gap, and one that lies clear of it; the first is lower than any gap, so none is black")),
+                        gaps_dark: (0.85, Taste("clods: the share of the sky's light that the dark of a gap takes; the lowest gap is nine tenths in it and keeps a quarter of that light")),
+                        light: (
+                            swing: (0.6, Taste("ploughed field: the most by which a place is lighter or darker than the field, as a share of its albedo")),
+                            clods: (2.4, Taste("ploughed field: how far toward that a place is by how high it stands")),
+                            crevices: (2.0, Taste("ploughed field: how far by the picture's own crevices, per unit of occlusion lost there")),
+                            furrows: (0.55, Taste("ploughed field: how far a furrow's crest is, and its trough the other way; under a grey sky, where no sun draws their slopes, this alone lets the rows be read through the clods")),
+                        ),
+                    ),
+                ),
+                Taste("ground pattern: the plough left it in furrows"),
+            ),
+            keeps_snow: (1.0, Taste("last snow: open soil, the ground that keeps it longest")),
+        ),
+        // G: bare loess, in road beds, yards and cut banks.
+        (
+            pack: "dirt_floor",
+            authored_m: (2.07, Measured("Poly Haven dirt_floor `dimensions: [2069.9997, 2069.9997]` mm, api.polyhaven.com/info/dirt_floor")),
+            scan: (
+                Evened(
+                    over_m: (0.08, Taste("ground scan evened: metres, the stones and prints of the earth are finer and stay")),
+                    within: (0.0, Taste("ground scan evened: wholly, for its strongest wave is 1 % of its albedo anyway")),
+                ),
+                Taste("ground scan: evened for its relief, whose widest waves lie in ripples over a bare bank in low sun"),
+            ),
+            occlusion: (0.902, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
+            ground: "loess",
+            mean: ((0.4754, 0.2652, 0.1304), Measured("the mean of the scan's `diff` picture, linear")),
+            holds_water: (0.62, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            lies_wet: (0.82, Derived("late March: silt loam holds 31 % of its volume in water once it has drained and 48 % when full (Saxton and Rawls 2006), and the thaw leaves it half way between the two")),
+            pattern: (Toned, Taste("ground pattern: trodden or cut bare; a cut bank dries and soaks as the grass beside it does")),
+            keeps_snow: (0.2, Taste("last snow: a road is driven and a cut bank is steep")),
+        ),
+        // B: mud.
+        (
+            pack: "brown_mud_03",
+            authored_m: (1.3, Measured("Poly Haven brown_mud_03 `dimensions: [1299.996, 1299.996]` mm; its `scale: \"1,2\"` disagrees and is not read")),
+            scan: (
+                Evened(
+                    over_m: (0.08, Taste("ground scan evened: metres, the lumps and hollows of the mud are finer and stay")),
+                    within: (0.0, Taste("ground scan evened: wholly, for a sheet of mud has nothing else on it that would hide a row")),
+                ),
+                Measured("a wave as long as the repeat is 13 % of the mean of its albedo, which draws a grid of dots over a valley floor"),
+            ),
+            occlusion: (0.788, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
+            ground: "mud",
+            mean: ((0.0945, 0.0742, 0.0488), Measured("the mean of the scan's `diff` picture, linear")),
+            holds_water: (0.7, Taste("wet ground: the share of the match's wetness this ground takes up; with 1 a valley floor of mud is one sheet of water after rain, with this it holds puddles")),
+            lies_wet: (1.0, Derived("mud is soil that is full of water")),
+            pattern: (Plain, Taste("ground pattern: nothing holds a shape in it")),
+            keeps_snow: (0.0, Taste("last snow: it lies in water, where snow is gone first")),
+        ),
+    ],
+    blend: (
+        ao_bias: (0.5, Taste("terrain blend edge: how far a layer's own ambient occlusion raises its weight, as a fraction of it, so a pack boundary follows the material's detail rather than the mask's texels")),
+        window: (0.1, Taste("terrain blend edge: the biased-weight gap behind the leading layer at which a layer stops contributing; the transition width")),
+        tufts_hold: (2.2, Taste("terrain blend edge: how much more a pack that grows straw weighs on one of the tufts that lie flat in it, per unit of their picture, and how much less in a hole between them, so it ends where its last tufts lie")),
+        frays: (0.35, Taste("terrain blend edge: how much more, or less, such a pack weighs by a noise, so that no edge of it runs even")),
+        fray_m: (0.77, Taste("terrain blend edge: metres a patch of that noise")),
+    ),
+)

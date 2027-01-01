@@ -218,7 +218,7 @@ impl ShadowCascades {
 ///
 /// # Legacy distance aliases
 ///
-/// DERIVED: at the world's 17° sun, shadows run 3.27× caster height; 100 m relief needs ~327 m.
+/// DERIVED: under a 17° sun, shadows run 3.27× caster height; 100 m relief needs ~327 m.
 /// The 350 m floor avoids cutting ridge shadows off partway through a valley. Legacy 100/150/300 m
 /// values all fall below it; Bevy's stock 150 m envelope is for character-scale scenes.
 ///
@@ -1181,7 +1181,8 @@ fn read_displays(
 /// silhouette deviation a simplified mesh may project to before the next-finer level has to be
 /// used. Lower is crisper and costs more triangles.
 ///
-/// [`LodPixelBudget`] carries the applied value; `geometry_lod` reads it.
+/// [`LodPixelBudget`] carries the applied value; `geometry_lod` reads it, and by it the pictures made for props
+/// go to the card with or without their finest levels (`construction_surface::sheets`).
 ///
 /// # Consumer contract
 ///
@@ -2512,6 +2513,31 @@ mod tests {
                 Bloom::NATURAL.max_mip_dimension,
                 "{level:?}: the pen cam's inset must keep its own bloom",
             );
+        }
+    }
+
+    /// Haze decides how well a tank stands out from the land behind it, so it is the map's alone: no
+    /// player buys a clearer view with a setting. Mutant: a preset that thins it, or takes it away.
+    #[test]
+    fn no_preset_touches_the_haze() {
+        let mut app = window_app(Settings::default(), 1);
+        app.init_resource::<Assets<Image>>()
+            .add_plugins(crate::sky::plugin);
+        let view = (
+            Camera3d::default(),
+            Msaa::default(),
+            CameraProfile::Battlefield,
+        );
+        let view = app.world_mut().spawn(view).id();
+        let haze = |app: &mut App| {
+            app.update();
+            let haze = app.world().get::<DistanceFog>(view);
+            format!("{:?}", haze.expect("a battlefield view has the map's haze"))
+        };
+        let of_the_map = haze(&mut app);
+        for tier in preset::Preset::ORDER {
+            tier.apply(&mut app.world_mut().resource_mut::<Settings>());
+            assert_eq!(haze(&mut app), of_the_map, "{tier:?}");
         }
     }
 

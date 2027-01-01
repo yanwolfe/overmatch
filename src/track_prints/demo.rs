@@ -2,7 +2,7 @@
 //! track prints (cosmetic terrain marks) on the offline route. From the plan's anchored second
 //! `at`, the player's tank is set down at world XZ `(x, z)`, its travel heading
 //! `heading_deg` from `+Z` toward `+X`; every later phase runs from that set-down. Once settled it
-//! drives straight, stops, pivots on the spot at `steer`, stops, and drives out of the pivot. The
+//! drives straight, stops, pivots on the spot to the right, stops, and drives out of the pivot. The
 //! camera is then held low, about 10 m off, first on the straight drive's track and then
 //! on the pivot, each at the three relief levels in turn ([`crate::settings::TrackPrintRelief`],
 //! forced through [`super::ReliefOverride`]) for `OVERMATCH_CAPTURE` stills. Every phase boundary is
@@ -13,9 +13,9 @@
 //! (`scripts/perf/run-track-prints-cost.sh`, a plan with no `frames`). The hold's start is logged
 //! on the `Time<Real>` clock the frame stream (`crate::frame_cost`) stamps its rows on.
 //!
-//! The three spots on the shipped map (fixture data: stretches where one pack dominates the mask,
-//! the same spots `OVERMATCH_START` names), with `OVERMATCH_CAPTURE=<plan>.ron target/debug/overmatch
-//! --offline`:
+//! A plan, run with `OVERMATCH_CAPTURE=<plan>.ron target/debug/overmatch --offline`, on the mud of
+//! `START_SPOTS` (`tank/scenario.rs`), the stretches of the shipped map where one ground dominates the
+//! mask:
 //!
 //! ```text
 //! (
@@ -25,10 +25,8 @@
 //!         ui: false,
 //!         gizmos: false,
 //!     ),
-//!     scene: (demo: Some(TrackPrints(x: 599.9, z: -599.9, heading_deg: 195.0, at: 10.0))),
+//!     scene: (demo: Some(TrackPrints(x: -439.0, z: 89.0, heading_deg: 0.0, at: 10.0))),
 //! )
-//! TrackPrints(x: 302.5, z: 542.7, heading_deg: 315.0, at: 10.0, steer: -1.0)   (sand)
-//! TrackPrints(x: 70.0, z: -20.0, heading_deg: 90.0, at: 10.0)                  (the base pack)
 //! ```
 //!
 //! Mounted only by the offline composition (`run_offline`): nothing it writes leaves the process.
@@ -112,11 +110,11 @@ impl Phase {
         }
     }
 
-    /// The driver's `(throttle, steer)`, pivoting at `pivot`.
-    fn command(self, pivot: f32) -> (f32, f32) {
+    /// The driver's `(throttle, steer)`.
+    fn command(self) -> (f32, f32) {
         match self {
             Phase::Drive | Phase::Exit => (1.0, 0.0),
-            Phase::Pivot => (0.0, pivot),
+            Phase::Pivot => (0.0, 1.0),
             _ => (0.0, 0.0),
         }
     }
@@ -156,7 +154,6 @@ struct Demo {
     set_down_at: Option<f32>,
     /// Travel heading, rad from `+Z` toward `+X`.
     heading: f32,
-    pivot_steer: f32,
     /// The view held for good in place of the level cycle, at the player's own relief setting.
     hold: Option<Phase>,
     phase: Phase,
@@ -179,7 +176,6 @@ fn install(app: &mut App, demo: Option<plan::Demo>) {
         z,
         heading_deg: heading,
         at: set_down_from,
-        steer: pivot_steer,
         hold,
     }) = demo
     else {
@@ -198,7 +194,6 @@ fn install(app: &mut App, demo: Option<plan::Demo>) {
         set_down_from,
         set_down_at: None,
         heading: heading.to_radians(),
-        pivot_steer,
         hold,
         phase: Phase::Wait,
         drive_from: None,
@@ -371,7 +366,7 @@ fn drive(
     demo: Res<Demo>,
     mut tanks: Query<(&mut TankCommand, &LinearVelocity, &Rotation), With<Controlled>>,
 ) {
-    let (throttle, steer) = demo.phase.command(demo.pivot_steer);
+    let (throttle, steer) = demo.phase.command();
     for (mut command, velocity, rotation) in &mut tanks {
         // The hull faces its own −Z.
         let ahead = velocity.0.dot(rotation.0 * Vec3::NEG_Z);
