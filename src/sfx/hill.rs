@@ -32,11 +32,14 @@ impl Hill {
         detour_m(ground, from, to).map_or(Self::NONE, Self::of)
     }
 
-    /// Maekawa's law of a screen: it takes 10 lg(3 + 20 N) dB, where N is twice the detour over it,
-    /// in wavelengths. A real screen's shadow ends at 20 to 25 dB; this one's does not.
+    /// Maekawa's law of a screen, 10 lg(3 + 20 N) dB, where N is twice the detour over it in
+    /// wavelengths, with 1 for his 3. His takes 5 dB at no detour at all, which a screen takes by
+    /// degrees from a line that still passes over it; asked only once the line is cut, it would come
+    /// and go whole with every bump the line grazes. From a detour of 1 m on the two are within
+    /// 0.7 dB (DERIVED). A real screen's shadow ends at 20 to 25 dB; this one's does not.
     fn of(detour_m: f32) -> Self {
         let sound_speed_mps = mix().gun.sound_speed_mps.0.0;
-        let [low, high] = MEETS_AT_HZ.map(|hz| 3.0 + 20.0 * 2.0 * detour_m * hz / sound_speed_mps);
+        let [low, high] = MEETS_AT_HZ.map(|hz| 1.0 + 20.0 * 2.0 * detour_m * hz / sound_speed_mps);
         // A filter of one pole divides the power at a note by 1 + (note / cutoff)².
         let highest_hz = MEETS_AT_HZ[1] / (high / low - 1.0).sqrt();
         Self {
@@ -146,8 +149,9 @@ pub(super) mod tests {
     }
 
     /// What is heard from behind a hill is what the law leaves of it, at a low note and at a high
-    /// one: a player tells the hidden gun by its missing highs. Mutants: a hill that takes as much
-    /// from every note, one that takes the low ones.
+    /// one: a player tells the hidden gun by its missing highs. One that a line only grazes takes
+    /// nothing, so no sound jumps as it goes out of sight. Mutants: a hill that takes as much from
+    /// every note, one that takes the low ones, one that takes 5 dB from a detour of nothing.
     #[test]
     fn a_hill_takes_the_high_notes_first() {
         let heard_db = |hill: Hill, hz| {
@@ -165,7 +169,7 @@ pub(super) mod tests {
         };
         // Worked out by hand: a detour in metres, and what the law takes at 100 and at 1000 Hz at
         // 340 m/s.
-        for (detour_m, takes_db) in [(0.03, [5.3, 8.1]), (1.0, [11.7, 20.8])] {
+        for (detour_m, takes_db) in [(0.0, [0.0, 0.0]), (0.03, [1.3, 6.6]), (1.0, [11.1, 20.7])] {
             for (hz, due) in [100.0, 1000.0].into_iter().zip(takes_db) {
                 let took = heard_db(Hill::NONE, hz) - heard_db(Hill::of(detour_m), hz);
                 assert!((took - due).abs() < 0.6, "{took} dB at {hz} Hz, not {due}");

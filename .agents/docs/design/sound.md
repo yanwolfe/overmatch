@@ -123,8 +123,8 @@ Nothing simulates the air. These are the known tricks, and what fits this game:
 Built:
 
 - **Distance** makes a gun quieter, duller and later.
-- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/): 5 dB where the gun just goes out of sight. The land's answer keeps its strength, so more of a hidden gun is echo.
-- On Hreblyn's ground, trees and houses left out, 46 % of the ways of 150 to 300 m are hidden and 66 % of those of 300 to 500 m; half of the latter lose more than 8 dB at 125 Hz and 14 at 1 kHz (MEASURED on the height map, 4,000 ways each, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
+- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/), but from nothing where the gun just goes out of sight. His 5 dB there come by degrees while the line still passes over the crest; taken all at once they would jump with every bump it grazes. The land's answer keeps its strength, so more of a hidden gun is echo.
+- On Hreblyn's ground, trees and houses left out, 46 % of the ways of 150 to 300 m are hidden and 66 % of those of 300 to 500 m; half of the latter lose more than 6 dB at 125 Hz and 14 at 1 kHz (MEASURED on the height map, 4,000 ways each, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
 - Each shot of another's costs one ray through the ground's cells, and only where that hits, one walk over the heights of the whole way, one every 1.5 m and 1,450 at the most (DERIVED); not timed.
 - Not done: houses and woods in the way; engines behind a hill, which are heard over short ways, and of those of 50 to 150 m 17 % are hidden; the strike at the ear, where a hill would change what an 85 mm at 150 m does by about 1 dB (DERIVED).
 
