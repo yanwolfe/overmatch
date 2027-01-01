@@ -116,7 +116,8 @@ pub(crate) const ATTRIBUTE_RECORD: MeshVertexAttribute =
 pub(crate) const RECORD_LOCATION: u32 = 15;
 
 /// The belt's vertex shader, for the main pass and the prepass alike (`PREPASS_PIPELINE` selects).
-const MESH_SHADER: &str = "shaders/track_belt_mesh.wesl";
+/// A material that wears it binds a table page at 100 and [`bind_record_attribute`].
+pub(crate) const MESH_SHADER: &str = "shaders/track_belt_mesh.wesl";
 
 /// Bytes in one table record: one `vec4<f32>`.
 const RECORD_BYTES: usize = 16;

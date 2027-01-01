@@ -653,7 +653,8 @@ impl ContactOracle for Covered<'_> {
 /// Convex hulls in world space, each by its planes (a point `x` is inside when `n · x ≤ o` for
 /// every outward unit normal `n` and offset `o`) and a sphere bounding it: the drawn loose pieces
 /// the view's belt rests on. A ray meeting no hull reads full clearance, as a [`BlockField`] miss
-/// does. Two fields are equal when they hold the same hulls in the same order.
+/// does. The outside camera looks for its tank past the same pieces (`crate::camera`). Two fields are
+/// equal when they hold the same hulls in the same order.
 #[derive(Default, PartialEq)]
 pub(crate) struct HullField {
     planes: Vec<(Vec3, f32)>,
@@ -701,36 +702,48 @@ impl HullField {
             start..self.planes.len(),
         ));
     }
+
+    /// Where the ray from `origin` along the unit `out`, `span` long, runs within `grown` (m) of a
+    /// hull's faces: from and to how far along it, on past either end of the ray. A ball of that
+    /// radius touches the hull nowhere else on the ray; past an edge it may not touch it yet.
+    pub(crate) fn stretches(
+        &self,
+        origin: Vec3,
+        out: Vec3,
+        span: f32,
+        grown: f32,
+    ) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.hulls
+            .iter()
+            .filter_map(move |(centre, radius, planes)| {
+                let closest = origin + out * (*centre - origin).dot(out).clamp(0.0, span);
+                let radius = radius + grown;
+                if closest.distance_squared(*centre) > radius * radius {
+                    return None; // The ray passes outside the hull's bounding sphere.
+                }
+                // The ray lies inside every half-space, so inside the hull, over [enter, exit].
+                let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
+                for &(normal, offset) in &self.planes[planes.clone()] {
+                    let rate = normal.dot(out);
+                    let room = offset + grown - normal.dot(origin);
+                    if rate > 0.0 {
+                        exit = exit.min(room / rate);
+                    } else if rate < 0.0 {
+                        enter = enter.max(room / rate);
+                    } else if room < 0.0 {
+                        exit = f32::NEG_INFINITY; // Parallel to this plane, and outside it.
+                    }
+                }
+                (enter <= exit && exit >= 0.0 && enter <= span).then_some([enter, exit])
+            })
+    }
 }
 
 impl DepthOracle for HullField {
     fn depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
-        let origin = station - out * reach;
-        let span = 2.0 * reach;
-        let mut deepest = -reach;
-        for (centre, radius, planes) in &self.hulls {
-            let closest = origin + out * (*centre - origin).dot(out).clamp(0.0, span);
-            if closest.distance_squared(*centre) > radius * radius {
-                continue; // The ray passes outside the hull's bounding sphere.
-            }
-            // The ray lies inside every half-space, so inside the hull, over [enter, exit].
-            let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
-            for &(normal, offset) in &self.planes[planes.clone()] {
-                let rate = normal.dot(out);
-                let room = offset - normal.dot(origin);
-                if rate > 0.0 {
-                    exit = exit.min(room / rate);
-                } else if rate < 0.0 {
-                    enter = enter.max(room / rate);
-                } else if room < 0.0 {
-                    exit = f32::NEG_INFINITY; // Parallel to this plane, and outside it.
-                }
-            }
-            if enter <= exit && exit >= 0.0 && enter <= span {
-                deepest = deepest.max(reach - enter.max(0.0));
-            }
-        }
-        deepest
+        (self.stretches(station - out * reach, out, 2.0 * reach, 0.0))
+            .map(|[enter, _]| reach - enter.max(0.0))
+            .fold(-reach, f32::max)
     }
 }
 

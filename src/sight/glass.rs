@@ -17,6 +17,7 @@ use super::glyphs::Glyphs;
 use super::instrument::{Divisions, Place, Reading, RingLook, Scale, ScaleTicks};
 use super::plate::{self, Ink, Marks, PlateMaterial, PlateNode};
 use super::{SightMode, look};
+use crate::camera::OrbitCamera;
 use crate::firecontrol::Ranging;
 use crate::flow::{Flow, FlowScoped};
 use crate::overlay::Overlay;
@@ -460,6 +461,7 @@ pub(crate) struct OnScreen<'w, 's> {
     ranging: Res<'w, Ranging>,
     sight: DrawnSight<'w, 's>,
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<PlayerView>>,
+    orbit: Query<'w, 's, &'static OrbitCamera, With<PlayerView>>,
 }
 
 /// One frame's picture, in physical pixels.
@@ -519,10 +521,11 @@ impl OnScreen<'_, '_> {
             .map(|picture| (picture.centre, radius(picture.viewport)))
     }
 
-    /// The line of sight through the view's middle.
+    /// The line in third person on which the aim is picked, through the view's middle.
     pub(super) fn middle(&self) -> Ray3d {
         let (_, pose) = self.camera();
-        Ray3d::new(pose.translation(), pose.forward())
+        let orbit = (self.orbit.single()).expect("the third-person view is the one orbit camera's");
+        orbit.past_pivot(Ray3d::new(pose.translation(), pose.forward()))
     }
 
     /// Where the view draws `point`, or `None` for one behind it.

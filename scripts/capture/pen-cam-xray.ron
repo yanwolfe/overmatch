@@ -1,14 +1,13 @@
 // A capture plan (`dev_capture::plan::CapturePlan`), the game's damage-model view (game state
-// only): `surroundings/hull-closeup.ron`'s frame with the x-ray held on, so the player's own live
+// only): `surroundings/hull-closeup.ron`'s frame with the x-ray key held, so the player's own live
 // tank is drawn as its damage model (`tank_viewer::DrawnAsMet`), each part as it stands. With no
-// shot recorded on the tank it shows no more than that (`pen_cam::game::xray`). The x-ray window is the scripted preference `OVERMATCH_XRAY`, an
-// offline-only lever, never the plan. From the checkout root, hidden and silent under the
-// machine's build lock:
+// shot recorded on the tank it shows no more than that (`pen_cam::game::xray`). From the checkout
+// root, hidden and silent under the machine's build lock:
 //
 //   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=599.9,-599.9,195 \
-//     OVERMATCH_XRAY=8-20 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
+//     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/pen-cam-xray.ron target/debug/overmatch --offline
 //
-// writes tmp/capture/pen-cam-xray.png. Pose, x-ray window, time, size and step are capture
+// writes tmp/capture/pen-cam-xray.png. Pose, the key's window, time, size and step are capture
 // configuration (ASSUMED), not game data.
-(frames: (out: "tmp/capture/pen-cam-xray.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))))
+(frames: (out: "tmp/capture/pen-cam-xray.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))), keys: [(key: KeyX, from: 8.0, to: 20.0)])

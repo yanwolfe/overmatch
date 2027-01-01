@@ -1425,22 +1425,29 @@ fn push_drawn(
     }
 }
 
-/// A shown, dressed piece of chunk `chunk` of the construction `root` (its `Breakage`), drawn at
-/// `pose` about `origin` (asset frame): what `dress_pieces` and `show_pieces` leave for a view to
-/// rest on, without a mesh.
+/// A shown, dressed piece of one box chunk spanning `min..max` (asset frame, m), drawn at `pose` about
+/// `origin` (asset frame): what `dress_pieces` and `show_pieces` leave for a view to rest on or to be
+/// hidden by, without a mesh. Fixture geometry: the inline column construction
+/// (`construction::tests::column_construction`) with its first chunk's hull made the box, which is all a
+/// drawn piece reads of its construction.
 #[cfg(test)]
-pub(crate) fn spawn_drawn_piece(
+pub(crate) fn drawn_box(
     world: &mut World,
-    root: Entity,
-    chunk: u16,
+    (min, max): (Vec3, Vec3),
     (origin, pose): (Vec3, Transform),
 ) -> Entity {
-    let breakage = world
-        .get::<Breakage>(root)
-        .expect("a piece's construction carries its breakage");
+    let pick = |bit: bool, axis: usize| if bit { max[axis] } else { min[axis] };
+    let corners = (0..8)
+        .map(|k| Vec3::new(pick(k & 1 > 0, 0), pick(k & 2 > 0, 1), pick(k & 4 > 0, 2)))
+        .collect();
+    let mut kind = (*crate::construction::tests::column_construction()).clone();
+    kind.layout.blocks[0] = Block::hull(corners).expect("a box is solid");
+    let root = world
+        .spawn(Breakage::new(std::sync::Arc::new(kind), 0))
+        .id();
     let piece = Piece {
-        construction: breakage.construction,
-        chunks: vec![chunk],
+        construction: 0,
+        chunks: vec![0],
         born: 0,
         retired: None,
     };

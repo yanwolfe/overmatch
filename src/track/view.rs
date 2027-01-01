@@ -945,6 +945,7 @@ mod tests {
     use super::super::rig_geom::RigGeom;
     use super::super::wheels::WheelParams;
     use super::*;
+    use crate::construction::view::drawn_box;
 
     /// Tank-part presentation consumes fresh view facts, then writes running gear before globals
     /// and belt upload consume it, and gives the ribbon its mesh before scope resolution reads it.
@@ -1436,31 +1437,6 @@ mod tests {
         );
         world.despawn(piece);
         returned(&sample(world, &mut schedule, tank), "despawned");
-    }
-
-    /// A shown piece of one box chunk spanning `min..max` (asset frame, m), drawn at `pose` about
-    /// `origin` (asset frame). Fixture geometry: the inline column construction
-    /// (`construction::tests::column_construction`) with its first chunk's hull made the box,
-    /// which is all a drawn piece reads of its construction.
-    fn drawn_box(
-        world: &mut World,
-        (min, max): (Vec3, Vec3),
-        (origin, pose): (Vec3, Transform),
-    ) -> Entity {
-        let pick = |bit: bool, axis: usize| if bit { max[axis] } else { min[axis] };
-        let corners = (0..8)
-            .map(|k| Vec3::new(pick(k & 1 > 0, 0), pick(k & 2 > 0, 1), pick(k & 4 > 0, 2)))
-            .collect();
-        let mut kind = (*crate::construction::tests::column_construction()).clone();
-        kind.layout.blocks[0] =
-            crate::construction::fracture::Block::hull(corners).expect("a box is solid");
-        let root = world
-            .spawn(crate::construction::breakage::Breakage::new(
-                std::sync::Arc::new(kind),
-                0,
-            ))
-            .id();
-        crate::construction::view::spawn_drawn_piece(world, root, 0, (origin, pose))
     }
 
     /// Invariant: no empty mesh reaches a render entity. On every frame of a bound rig's life,

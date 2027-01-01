@@ -23,6 +23,22 @@ fn chunk(at: Vec3, turn: Quat) -> Crush {
     Crush::of(&corners, LAID.element_product(), RUBBLE)
 }
 
+impl Surface {
+    /// A ridge on level ground, 16 m long along x, as a pour lays it: `top` high over `across` (z, m),
+    /// its sides `slope` steep.
+    pub(crate) fn ridge(across: [f32; 2], top: f32, slope: f32) -> Self {
+        let corners: Vec<Vec3> = [-8.0, 8.0]
+            .into_iter()
+            .flat_map(|x| [0.0, top].map(|y| across.map(|z| Vec3::new(x, y, z))))
+            .flatten()
+            .collect();
+        let crush = Crush::of(&corners, 1.0, Rubble { slope, ..RUBBLE });
+        let mut surface = Self::default();
+        surface.keep(&crush, Level::of(top), level);
+        surface
+    }
+}
+
 fn bare() -> Fill {
     Fill::from_world(&mut World::new())
 }
