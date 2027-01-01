@@ -124,11 +124,13 @@ class Builder:
         )
 
     def build_street(self, settlement, street):
-        """As many buildings as fit along the stretch; returns how many."""
+        """As many buildings as fit along the stretch; returns how many. Two neighbours never turn the same wall to the
+        road."""
         rules, before = self.drawing.streets, len(self.placed)
         walk = self.drawing.walk(street.road)
         for side in (1, -1):
             rng = accidents(self.drawing, settlement, street.road, side)
+            turns, neighbour = accidents(self.drawing, settlement, street.road, side, "turns"), None
             houses = self.sides.setdefault((settlement, street.road, side), [])
             metres, end = walk.stretch(street.start, street.end)
             metres += rng.uniform(0, rules.first_m)
@@ -138,11 +140,15 @@ class Builder:
                 gable = rng.random() < rules.gable_share
                 back = rng.uniform(*row.back_m) + (rules.gable_back_m if gable else 0)
                 askew = rng.normal(0, math.radians(rules.askew_deg))
-                yaw = np.arctan2(*ahead) + (np.pi / 2 if gable else 0) + askew
+                wall = gable, bool(turns.integers(2))
+                if wall == neighbour:
+                    wall = gable, not wall[1]
+                yaw = np.arctan2(*ahead) + np.pi * (wall[0] / 2 + wall[1]) + askew
                 for step in rules.step_back_m:
                     x, z = place + right * side * (back + step)
                     if self.build(street.kind, x, z, yaw):
                         houses.append((metres, self.placed[-1]))
+                        neighbour = wall
                         break
                 metres += rng.uniform(*row.every_m)
         return len(self.placed) - before

@@ -549,15 +549,16 @@ construction = "stakes_2"
 beside = []
 relief_m = [-0.1, 0.1]
 
+# A falling bank bares no more than a quarter of its posts' 0.84 m in the ground.
 [prop_kinds.stakes_gate]
 construction = "stakes_gate_1"
 beside = ["stakes_gate_post"]
-relief_m = [-0.35, 0.35]
+relief_m = [-0.2, 0.35]
 
 [prop_kinds.stakes_gate_post]
 construction = "stakes_gate_post_1"
 beside = []
-relief_m = [-0.35, 0.35]
+relief_m = [-0.2, 0.35]
 
 [prop_kinds.sweep_well]
 construction = "sweep_well_1"
@@ -703,7 +704,7 @@ yard_moves_m = 39
 # The first building stands within this of the stretch's start.
 first_m = 8
 # This share turn their gable to the road, and stand this much farther back.
-gable_share = 0.3
+gable_share = 0.4
 gable_back_m = 1.4
 # A building with no room steps back by these before its place stays empty.
 step_back_m = [0, 3, 6, 10]
