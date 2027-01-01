@@ -88,8 +88,8 @@ commit base
 BASE=$(at HEAD)
 
 # NOT ASSETS — one of each way to be two thirds of a trio.
-write assets/shell/shell.blend "a workbench blend"
-write assets/shell/shell.glb   "a workbench model"
+write assets/bench/bench.blend "a workbench blend"
+write assets/bench/bench.glb   "a workbench model"
 write assets/proto/proto.blend "a source with no model yet"
 write assets/proto/proto.tank.ron "TankSheet(mass: 3.0)"
 write assets/derived/derived.tank.ron "TankSheet(mass: 4.0)"
@@ -518,7 +518,7 @@ is "a scheduled run would be too" \
 
 group "tracking — the canonical shape, in the lane"
 
-# The revisions built above: canonical trios, plus `assets/shell/shell.blend` and
+# The revisions built above: canonical trios, plus `assets/bench/bench.blend` and
 # `assets/proto/proto.blend`, which are canonical in shape and merely not trios.
 assets_blend_shape "$BASE" 2>/dev/null
 says "a revision of canonical sources passes" yes $?

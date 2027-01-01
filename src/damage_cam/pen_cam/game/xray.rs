@@ -56,6 +56,7 @@ use super::super::timeline::CornerKind;
 use super::NewMatch;
 use super::killcam::Victim;
 use super::{Recency, RecordPictures};
+use crate::assets::lone_material;
 use crate::ballistics::ComponentHealth;
 use crate::command::Bindings;
 use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankVolumes};
@@ -355,7 +356,7 @@ pub(super) fn drive(
         .is_some_and(|burst| burst.cone.is_some())
     {
         match plan.body {
-            Some(model) => stage::shell_material(&asset_server, model),
+            Some(model) => lone_material(&asset_server, model.near),
             None => Handle::default(), // No authored body means no pieces to wear its material.
         }
     } else {
@@ -378,8 +379,8 @@ pub(super) fn drive(
     {
         let shell = state
             .shells
-            .entry(model.scene)
-            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene)))
+            .entry(model.near)
+            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.near)))
             .clone();
         commands.spawn((
             WorldAssetRoot(shell),

@@ -1,0 +1,19 @@
+{
+ "id": "case-88", "length": 570, "seed": 88,
+ "note": "Outline from the mouth down to the base, mm: [distance below the mouth, radius, material, options]. arc: radius of the bow to this point, minus = hollow.",
+ "outline": [[0.4, 44.2], [0, 44.5, "lacquer"], [0, 45.1, "lacquer"], [0.4, 45.5, "lacquer"], [11.5, 45.5, "lacquer"], [17.5, 45.5, "lacquer", {"arc": -6}], [23, 45.5, "lacquer"], [29, 45.5, "lacquer", {"arc": -6}],
+  [62, 45.7, "lacquer"], [80, 46.6, "lacquer", {"arc": -180}], [98, 47.5, "lacquer", {"arc": 180}], [556, 51.5, "lacquer"], [557.5, 51.0, "lacquer"], [564.2, 50.9, "lacquer"], [564.8, 51.4, "lacquer"], [565, 55.2, "lacquerturned"], [565.5, 55.75, "lacquerturned"], [569.3, 55.75, "lacquerturned"], [570, 55.0, "lacquerturned"]],
+ "disc": [[570, 55.0], [570, 19.3, "lacquerturned"], [569.2, 19.0, "lacquerturned"], [569.2, 18.4, "brassturned"], [569.8, 18.0, "brassturned"], [569.8, 3.4, "brassturned"], [569.3, 3.1, "brassturned"], [569.3, 0, "brassturned"]],
+ "cut": 430,
+ "anneal": [16, 100, 0.35],
+ "smoky": [505, 575],
+ "age": {"of": "lacquer", "much": 0.75, "shine": 0.35, "tint": [0.03, 0.0, -0.03], "foot": [430, 640], "hold": [[180, 45], [330, 40]], "rings": [], "rubbed": [[120, 160, 16, 40], [260, 230, 14, 50]], "rust": [370, 545, 0.9]},
+ "pits": [{"x": 0, "y": 15.2, "w": 14, "h": 5.0, "deep": 1.0}, {"x": 0, "y": -15.2, "w": 14, "h": 5.0, "deep": 1.0}],
+ "stamps": [{"text": "C/22", "x": -9.5, "y": 0, "turn": 90, "cap": 3.6}, {"text": "dbk", "x": 9.8, "y": 0, "turn": -90, "cap": 3.4}, {"text": "6347 St", "x": -30, "y": -17, "turn": 60, "cap": 4.2}, {"text": "ck", "x": 33, "y": 17, "turn": -118, "cap": 4.2}, {"text": "43", "x": 34, "y": -16, "turn": -65, "cap": 4.2}],
+ "facts": [
+  ["Case", "6347 St., lacquered steel, 570 mm long", "H.Dv. 481/60 (1943), plates; colour: photographs of a round of 1943, IMA-USA", "sourced"],
+  ["Rim", "111.5 mm across, about 5 mm thick", "H.Dv. 481/60, plates (width printed, thickness read off)", "sourced"],
+  ["Shoulder", "62 to 98 mm below the mouth", "read off two plates of H.Dv. 481/60", "read off"],
+  ["Crimp", "two rolled grooves, 11 to 29 mm below the mouth", "read off the photographs, IMA-USA", "read off"],
+  ["Primer", "C/22 screw, brass, two chord flats", "photograph of a case base, IMA-USA", "sourced"]]
+}

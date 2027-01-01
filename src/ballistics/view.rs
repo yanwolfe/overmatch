@@ -21,7 +21,8 @@ use super::{Projectile, ShellPath, TracerRound};
 use crate::rounds::{FlightEffects, RoundRegistry, StreakEmission};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup_assets)
+    app.init_resource::<ProjectileAssets>()
+        .init_resource::<TracerAssets>()
         // An `Add` observer, NOT an `Added<>` system: shells are born from TWO schedules
         // (`FixedUpdate` for local fire, `Update` for the net client's re-raise), and an ordinary
         // system in either one would leave a net-spawned round undressed for a frame — at 755 m/s
@@ -56,9 +57,9 @@ impl TracerStreak {
     }
 }
 
-/// Every round model's scene ([`crate::rounds::BodyModel`]), preloaded by scene path and cloned
-/// per shot rather than loaded each time.
-#[derive(Resource)]
+/// The scene of each body fired so far ([`crate::rounds::BodyModel`]), by its glb: kept, so that only a
+/// body's first shot asks the asset server.
+#[derive(Resource, Default)]
 struct ProjectileAssets {
     scenes: HashMap<&'static str, Handle<WorldAsset>>,
 }
@@ -69,19 +70,6 @@ struct ProjectileAssets {
 struct TracerAssets {
     meshes: HashMap<u32, Handle<Mesh>>,
     materials: HashMap<[u32; 3], Handle<StandardMaterial>>,
-}
-
-fn setup_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    // Preload once; firing clones the handle rather than hitting the asset server per shot.
-    let scenes = crate::rounds::BodyModel::shipped()
-        .iter()
-        .map(|model| {
-            let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene));
-            (model.scene, scene)
-        })
-        .collect();
-    commands.insert_resource(ProjectileAssets { scenes });
-    commands.init_resource::<TracerAssets>();
 }
 
 impl TracerAssets {
@@ -165,8 +153,8 @@ fn dress_projectile(
         &ShellPath,
         Has<TracerRound>,
     )>,
-    assets: Res<ProjectileAssets>,
-    mut tracer_assets: ResMut<TracerAssets>,
+    asset_server: Res<AssetServer>,
+    (mut assets, mut tracer_assets): (ResMut<ProjectileAssets>, ResMut<TracerAssets>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
@@ -177,8 +165,8 @@ fn dress_projectile(
     if let Some(body) = effects.body {
         let scene = assets
             .scenes
-            .get(body.scene)
-            .expect("setup_assets preloads every embedded round model a round can name")
+            .entry(body.flight)
+            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(body.flight)))
             .clone();
         commands.entity(add.entity).insert(shell_dressing(scene));
     }
@@ -201,8 +189,8 @@ fn dress_projectile(
     }
 }
 
-/// The rounds' specimens for the warm-up: every body model, casting as a live round does, and one
-/// streak, since streaks differ only in numbers.
+/// The rounds' specimens for the warm-up: every body the lineup's tanks fire, casting as a live round
+/// does, and one streak, since streaks differ only in numbers.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
@@ -212,7 +200,7 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let bodies = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    for round in glbs.rounds(&meshes) {
+    for round in glbs.flying_rounds(&meshes) {
         warm_up::show(&mut commands, bodies, &round.mesh, &round.material);
     }
     let rounds = RoundRegistry::shipped();

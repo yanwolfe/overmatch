@@ -51,7 +51,6 @@
         impact: (Layered, Taste("round impact effects: ASSUMED: the main-gun contact-read recipe")),
         ember: (Some((
             radius_m: (0.09, Taste("round flight effects: ASSUMED: the main-gun tracer bead's radius")),
-            base_offset_m: (0.35, Taste("round flight effects: ASSUMED: no body is drawn to take it from")),
             burn_s: (2.0, Taste("round flight effects: ASSUMED: no measured duration read")),
             fade_s: (0.4, Taste("round flight effects: ASSUMED: burn-out tail")),
             emissive: ((10.0, 2.5, 0.5), Taste("round flight effects: ASSUMED: red-orange linear HDR
@@ -68,8 +67,8 @@
                 travelled arc")),
             fade_m: (20.0, Taste("round flight effects: ASSUMED: birth taper beyond the muzzle cloud")),
         )), Taste("round flight effects: ASSUMED: the other main-gun tracers' smoke")),
-        body: (None, Taste("round flight effects: undrawn: a drawn body has its round's own diameter,
-            and the one shell model is 88 mm")),
+        body: (Some((model: ("shells/br365", Measured("the drawings and photographs scripts/rounds/data/br365.json names")))),
+            Taste("round flight effects: a main-gun round is drawn as its body in flight")),
         streak: (None, Taste("round flight effects: a main-gun round's tracer is its ember; no belt
             streak")),
     ),

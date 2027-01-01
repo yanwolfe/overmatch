@@ -2,7 +2,7 @@
 //! engine at a button, and one shot.
 //!
 //! Where the turret, the gun and its barrel turn and slide is the sheet's. All else rides on the joints that
-//! `<tank>.inside.ron` writes ([`Moving`]).
+//! `<tank>.inside.ron` writes ([`Moving`]), but for the shell in the gun ([`InGun`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -127,6 +127,25 @@ impl Curve {
 
     fn ends(&self) -> f32 {
         self.0[self.0.len() - 1].0
+    }
+
+    /// When it first and last stands at its highest.
+    fn tops(&self) -> (f32, f32) {
+        let top = self.0.iter().map(|point| point.1).fold(f32::MIN, f32::max);
+        let mut at = (self.0.iter().filter(|point| point.1 == top)).map(|point| point.0);
+        let first = at.next().expect("the highest is one of its points");
+        (first, at.next_back().unwrap_or(first))
+    }
+}
+
+impl Shot {
+    /// How much of its way into the gun the next shell still has before it, `since` seconds after the shot: it is
+    /// seated as the breech starts to shut, having gone in during the last `share` of the time that stood open.
+    /// `None` before it sets out.
+    fn shell(&self, since: f32, share: f32) -> Option<f32> {
+        let (opens, shuts) = self.breech.tops();
+        let left = (shuts - since) / ((shuts - opens) * share);
+        (left <= 1.0).then_some(left.max(0.0))
     }
 }
 
@@ -282,7 +301,23 @@ impl Joint {
     }
 }
 
-/// How everything stands that a joint can follow.
+/// On the shell in the gun: how it stands on the muzzle's node once it is seated, from its base along X.
+#[derive(Component)]
+#[require(Transform)]
+pub(super) struct InGun(pub(super) Transform);
+
+impl InGun {
+    /// How it stands with the share `left` of its way in before it: straight behind its seat and turned about
+    /// that, its base up.
+    fn at(&self, left: f32) -> Transform {
+        let look = &look::get().moving;
+        let tipped = Quat::from_rotation_z(-(look.shell_tipped_degrees.0 * left).to_radians());
+        let behind = Transform::from_xyz(-look.shell_from_m.0.0 * left, 0.0, 0.0);
+        self.0 * Transform::from_rotation(tipped) * behind
+    }
+}
+
+/// How everything stands that moves.
 #[derive(Default)]
 struct Stance {
     traverse: f32,
@@ -293,6 +328,8 @@ struct Stance {
     crank: f32,
     revs: f32,
     lids: HashMap<String, f32>,
+    /// How much of its way into the gun the next shell has before it; `None` from a shot until it sets out.
+    shell: Option<f32>,
 }
 
 impl Stance {
@@ -378,6 +415,10 @@ impl Motion {
         stance.recoil = recoil.map_or(0.0, |recoil| by_shot(&shot.recoil) * recoil.max_length);
         stance.breech = breech.max(by_shot(&shot.breech));
         stance.trigger = shot.trigger.as_ref().map_or(0.0, by_shot);
+        stance.shell = match self.shot {
+            None => Some(0.0),
+            Some(since) => shot.shell(since, look.shell_in_share.0.0),
+        };
     }
 }
 
@@ -386,7 +427,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(bind)
         .add_systems(
             SpawnScene,
-            (pass, stand)
+            (pass, (stand, load))
                 .chain()
                 .after(Stowed)
                 .in_set(Moved)
@@ -492,6 +533,18 @@ fn stand(motion: Res<Motion>, mut joints: Query<(&Joint, &mut Transform, &mut Vi
     }
 }
 
+fn load(motion: Res<Motion>, mut shells: Query<(&InGun, &mut Transform, &mut Visibility)>) {
+    let left = motion.stance.shell;
+    for (shell, mut stands, mut visibility) in &mut shells {
+        visibility.set_if_neq(if left.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        stands.set_if_neq(shell.at(left.unwrap_or(0.0)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +578,37 @@ mod tests {
             assert_eq!(free(traverse, elevation), share, "{traverse}, {elevation}");
         }
         assert_eq!(lids.free("another", -5.0, 0.0), 1.0, "nothing holds it");
+    }
+
+    /// The next shell goes in through an open breech: one on its way before it is open or after it starts to shut
+    /// goes through the block. Fixture: a breech open from 1 to 3 s. Mutants: seated as the breech is shut, a start
+    /// counted from the shot, a shell that stays in the gun as it fires.
+    #[test]
+    fn the_next_shell_goes_in_while_the_breech_is_open() {
+        let curve = |points: &[(f32, f32)]| Curve(points.to_vec());
+        let shot = Shot {
+            recoil: curve(&[(0.0, 0.0), (1.0, 0.0)]),
+            breech: curve(&[(0.5, 0.0), (1.0, 1.0), (3.0, 1.0), (4.0, 0.0)]),
+            trigger: None,
+        };
+        let left = |since| shot.shell(since, 0.5);
+        assert_eq!([left(0.0), left(1.0), left(1.9)], [None; 3]);
+        assert_eq!(left(2.5), Some(0.5), "half the way in half its time");
+        assert_eq!([left(3.0), left(3.5)], [Some(0.0); 2], "seated");
+    }
+
+    /// The next shell comes in over the guard behind the breech: one whose base hangs, or that sets out ahead of its
+    /// seat, goes through steel. Mutants: either sign turned.
+    #[test]
+    fn the_next_shell_comes_in_from_behind_and_above() {
+        let nose_ahead = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let shell = InGun(Transform::from_rotation(nose_ahead));
+        let base = shell.at(1.0).translation;
+        assert!(
+            base.z > 0.0 && base.y > 0.0,
+            "a muzzle looks along -Z: {base}"
+        );
+        assert_eq!(shell.at(0.0), shell.0, "seated");
     }
 
     /// A joint of the drawing that neither the tank's own model has nor the file tells of stops the start: one

@@ -172,7 +172,7 @@ mod tests {
                 "a/a.livery.ron",
                 "a/a.words.ron",
                 "a/a.history.ron",
-                "shell/shell.glb",
+                "shells/shell.near.glb",
                 "trees/oak/oak.lod.json",
                 "readme.lod.json",
             ],

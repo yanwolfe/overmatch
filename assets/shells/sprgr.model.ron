@@ -1,0 +1,6 @@
+// The drawn body of the Sprgr. L/4.5, whose models lie beside this file; written by scripts/rounds/make.py.
+// A round names it in its `effects.body` block (`rounds::effects::BodyModel`).
+(
+    diameter_m: (0.088, Measured("the gun's bore; the driving bands stand past it")),
+    length_m: (0.3940, Measured("tip to tail of the outline in scripts/rounds/data/sprgr.json, which names its sources")),
+)

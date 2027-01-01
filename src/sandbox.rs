@@ -277,6 +277,8 @@ pub fn plugin(app: &mut App) {
         // half is a ballistics-owned view plugin rather than a vfx concern: without this line the
         // sandbox's shells would fly invisibly.
         ballistics::view_plugin,
+        // The models of the rounds the target's gun fires, asked for before the first shot.
+        crate::warm_up::glbs::plugin,
         // The shipped font (`UiFonts`) the round label draws a round's name in; the sandbox's other
         // labels keep the default font.
         crate::ui_font::plugin,

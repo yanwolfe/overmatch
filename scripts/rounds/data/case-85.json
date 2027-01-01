@@ -1,0 +1,18 @@
+{
+ "id": "case-85", "length": 629.9, "seed": 85, "draw": 660.95,
+ "note": "As case-88.json.",
+ "outline": [[0.4, 41.7], [0, 42.0, "brass"], [0, 42.6, "brass"], [0.4, 43.0, "brass"], [14, 43.0, "brass"], [19, 43.0, "brass", {"arc": -5}], [28, 43.0, "brass"], [30.6, 43.05, "brass", {"arc": -6}],
+  [42, 43.2, "brass"], [73, 45.1, "brass", {"arc": -260}], [106, 47.0, "brass", {"arc": 260}], [622, 50.8, "brass"], [625.4, 50.9, "brass"], [625.8, 55.3, "brassturned"], [626.3, 55.9, "brassturned"], [629.3, 55.9, "brassturned"], [629.9, 55.2, "brassturned"]],
+ "disc": [[629.9, 55.2], [629.9, 17.0, "brassturned"], [629.2, 16.7, "brassturned"], [629.2, 16.2, "steel"], [629.7, 15.8, "steel"], [629.7, 2.4, "steel"], [629.3, 2.2, "steel"], [629.3, 0, "steel"]],
+ "cut": 388,
+ "anneal": [30, 125, 0.55],
+ "age": {"of": "brass", "much": 1.0, "shine": 1.0, "tint": [0.05, 0.0, -0.09], "foot": [410, 600], "hold": [[225, 42], [500, 45]], "rings": [[531, 541], [549, 555]], "rubbed": [[140, 165, 22, 40], [318, 190, 20, 48], [470, 235, 13, 30], [270, 20, 24, 55], [420, 60, 16, 40]]},
+ "pits": [{"x": -10.4, "y": 0, "w": 4.6, "h": 3.2, "deep": 1.0}, {"x": 10.4, "y": 0, "w": 4.6, "h": 3.2, "deep": 1.0}],
+ "stamps": [{"text": "95", "x": -33, "y": 14, "turn": 14, "cap": 4.4}, {"text": "45 Г", "x": -33, "y": 6, "turn": 14, "cap": 4.4}, {"text": "7-1", "x": -32, "y": -2, "turn": 14, "cap": 4.4}, {"text": "КВ-4", "x": 0, "y": 5.5, "turn": 0, "cap": 2.6}, {"text": "155", "x": 28, "y": 24, "turn": -35, "cap": 4.2}, {"text": "ст", "x": 34, "y": -14, "turn": 20, "cap": 4.0}],
+ "facts": [
+  ["Case", "85 × 629 mm R, brass, 629.9 mm long", "FMAM-2284, Picatinny Arsenal 1953", "sourced"],
+  ["Rim", "111.8 mm across, 4.1 mm thick", "FMAM-2284", "sourced"],
+  ["Shoulder", "about 42 to 106 mm below the mouth", "read off photographs of cases of 1944 and 1945, guns.allzip.org", "read off"],
+  ["Crimp", "one rolled groove all round, a faint line below it", "FMAM-2284; photographs, guns.allzip.org", "sourced"],
+  ["Primer", "steel screw, head about 32 mm, stamp КВ-4", "FMAM-2284 (size); the stamp is a guess", "guess"]]
+}

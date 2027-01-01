@@ -48,13 +48,13 @@ use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
 use super::timeline::{self, CornerKind};
 use super::view::StageView;
 use super::{Corner, CornerRig, Exhibits, Knobs};
+use crate::assets::lone_material;
 use crate::checked::{Finite, Positive};
 use crate::damage_cam::Stance;
 use crate::damage_cam::shapes::TankShapes;
 use crate::kind::Kind;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
-use crate::rounds::BodyModel;
 use crate::scene_depth::MainPassDepth;
 use crate::spec::VolumeSpec;
 use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Standing, fields_keep};
@@ -190,7 +190,7 @@ pub struct Stage {
     stale: bool,
     /// The hull the built stage is drawn under: its frame is the record's, its up the tank's.
     hull: Option<Entity>,
-    /// The round's own material, which a burst's pieces wear ([`shell_material`]).
+    /// The round's own material, which a burst's pieces wear ([`lone_material`]).
     round_material: Handle<StandardMaterial>,
     /// The game's damage-model view: preloaded scenes/materials by authored model identity, and
     /// the model currently instanced on the stage. A record without a body keeps it hidden.
@@ -368,7 +368,7 @@ pub(super) fn prepare_round(
     let Some(model) = exhibit.plan.body else {
         return;
     }; // This round authors no drawn body.
-    if stage.round_model == Some(model.scene) {
+    if stage.round_model == Some(model.near) {
         return;
     }
     if roots.is_empty() {
@@ -379,32 +379,18 @@ pub(super) fn prepare_round(
         .expect("the game's damage-model inset has exactly one round root");
     let (scene, material) = stage
         .round_models
-        .entry(model.scene)
+        .entry(model.near)
         .or_insert_with(|| {
             (
-                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene)),
-                shell_material(&asset_server, model),
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.near)),
+                lone_material(&asset_server, model.near),
             )
         })
         .clone();
     commands.entity(root).insert(WorldAssetRoot(scene));
     stage.round_material = material;
-    stage.round_model = Some(model.scene);
+    stage.round_model = Some(model.near);
     stage.invalidate();
-}
-
-/// The material the shell model wears: bevy_pbr's glTF handler adds each glTF material's
-/// `StandardMaterial` under `<label>/std` and gives a mesh of that material that handle
-/// (`bevy_pbr-0.20.1/src/gltf.rs`, `on_material`); the model has one material, unscaled (MEASURED).
-pub(super) fn shell_material(
-    asset_server: &AssetServer,
-    model: &BodyModel,
-) -> Handle<StandardMaterial> {
-    let label = GltfAssetLabel::Material {
-        index: 0,
-        is_scale_inverted: false,
-    };
-    asset_server.load(format!("{}#{label}/std", model.scene))
 }
 
 /// The round on the stage as [`animate`] places it: the shell model and a burst's pieces.
@@ -559,7 +545,7 @@ pub(super) fn field_box(plan: &Plan, kind: CornerKind) -> Option<(Vec3, Vec3)> {
 /// Draw `plan`'s record in frame `kind`: the trail, the rings, the fields and a burst's pieces,
 /// under `hull`, an entity whose frame is the record's (the struck hull's). `cut` is the slice's
 /// plane, which takes the fields and the pieces with the tank. The pieces
-/// wear `round_material`, the round's own ([`shell_material`]). Everything spawned carries `tag`,
+/// wear `round_material`, the round's own ([`lone_material`]). Everything spawned carries `tag`,
 /// its owner's marker and the channel it draws on, and is hidden until [`Playing`] places it; the
 /// volume reads the record's depth pictures as the view draws them, set each frame
 /// ([`Playing::drawing`]).
@@ -1804,6 +1790,7 @@ mod tests {
     use super::*;
     use crate::damage_cam::shapes::TankShapes;
     use crate::damage_cam::{PenetrationReport, RoundEnd};
+    use crate::rounds::BodyModel;
 
     /// Tolerance on a drawn position (m): DERIVED, f32 rounding of a transform over a few metres
     /// is under 1e-5 m.
@@ -1844,12 +1831,14 @@ mod tests {
         bounds
     }
 
-    /// Whether the scene's bounds are `model`'s diameter across, its tip at the origin and its body
-    /// along +Z for its length: what the scale law and the nose placement assume.
+    /// Whether the scene's bounds are `model`'s diameter across, and its bands', its tip at the origin and its
+    /// body along +Z for its length: what the scale law and the nose placement assume.
     fn model_fits(model: &BodyModel, (lo, hi): (Vec3, Vec3)) -> bool {
         let size = hi - lo;
-        (size.x - model.diameter_m).abs() < 1e-3
-            && (size.y - model.diameter_m).abs() < 1e-3
+        // A driving band stands past the bore by the depth of a groove.
+        let is_as_wide = |across: f32| (1.0..1.05).contains(&(across / model.diameter_m));
+        is_as_wide(size.x)
+            && is_as_wide(size.y)
             && lo.z.abs() < 1e-4
             && (hi.z - model.length_m).abs() < 1e-3
             && (lo.x + hi.x).abs() < 1e-4
@@ -1863,17 +1852,15 @@ mod tests {
     #[test]
     fn every_round_model_has_its_tip_at_the_origin() {
         for model in BodyModel::shipped() {
-            let path = crate::assets::asset_root().join(model.scene);
-            let document = gltf::Gltf::open(&path).unwrap().document;
-            let bounds = scene_bounds(&document);
-            assert!(model_fits(model, bounds), "{}: {bounds:?}", model.scene);
+            for glb in [model.flight, model.near] {
+                let path = crate::assets::asset_root().join(glb);
+                let document = gltf::Gltf::open(&path).unwrap().document;
+                let bounds = scene_bounds(&document);
+                assert!(model_fits(model, bounds), "{glb}: {bounds:?}");
+            }
         }
         // FIXTURE DATA: a synthetic body; parent scale must participate in the bounds.
-        let model = BodyModel {
-            scene: "fixture.glb",
-            diameter_m: 0.06,
-            length_m: 0.4,
-        };
+        let model = BodyModel::fixture("fixture.glb", 0.06, 0.4);
         for scale in [1.0, 2.0] {
             let half = model.diameter_m * 0.5;
             let text = serde_json::json!({
@@ -1896,16 +1883,8 @@ mod tests {
     /// two body models and in-memory scene/material handles, with the same recorded path.
     #[test]
     fn the_stage_switches_scene_and_material_by_authored_body_identity() {
-        static FIRST: BodyModel = BodyModel {
-            scene: "first.glb",
-            diameter_m: 0.04,
-            length_m: 0.2,
-        };
-        static SECOND: BodyModel = BodyModel {
-            scene: "second.glb",
-            diameter_m: 0.08,
-            length_m: 0.5,
-        };
+        static FIRST: BodyModel = BodyModel::fixture("first.glb", 0.04, 0.2);
+        static SECOND: BodyModel = BodyModel::fixture("second.glb", 0.08, 0.5);
         let library = Library::load();
         let record = &library.records[0];
         let shapes = super::super::plan::tests::shapes(&record.report);
@@ -1957,7 +1936,7 @@ mod tests {
             app.world_mut()
                 .resource_mut::<Stage>()
                 .round_models
-                .insert(model.scene, (scene, material));
+                .insert(model.near, (scene, material));
         }
         for (index, (scene, material)) in expected.into_iter().enumerate() {
             app.world_mut()
@@ -1983,16 +1962,8 @@ mod tests {
     /// FIXTURE DATA: two distinct body dimensions, each under different diagram calibres.
     #[test]
     fn body_dimensions_are_independent_of_diagram_calibre() {
-        static FIRST: BodyModel = BodyModel {
-            scene: "first.glb",
-            diameter_m: 0.04,
-            length_m: 0.2,
-        };
-        static SECOND: BodyModel = BodyModel {
-            scene: "second.glb",
-            diameter_m: 0.08,
-            length_m: 0.5,
-        };
+        static FIRST: BodyModel = BodyModel::fixture("first.glb", 0.04, 0.2);
+        static SECOND: BodyModel = BodyModel::fixture("second.glb", 0.08, 0.5);
         let library = Library::load();
         let record = &library.records[0];
         let mut plan = Plan::new(
@@ -2273,11 +2244,8 @@ mod tests {
     #[test]
     fn a_folded_body_keeps_both_faces_at_the_next_apex() {
         use super::super::plan::{Bounce, Polyline};
-        const BODY: crate::rounds::BodyModel = crate::rounds::BodyModel {
-            scene: "fixture",
-            diameter_m: 0.02,
-            length_m: 0.25,
-        };
+        const BODY: crate::rounds::BodyModel =
+            crate::rounds::BodyModel::fixture("fixture", 0.02, 0.25);
         let mut plan = Plan::bare(&TankShapes::default(), Vec::new());
         plan.body = Some(&BODY);
         let points = vec![
@@ -2731,7 +2699,7 @@ mod tests {
 
     /// The real [`rebuild`] throws a burst's pieces as an even subset of its field's directions, at
     /// most [`PIECES_MAX`], each hidden until played, all on one mesh and the stage's round
-    /// material ([`shell_material`]): never a mesh or a material per piece. A field whose every
+    /// material ([`lone_material`]): never a mesh or a material per piece. A field whose every
     /// direction ended where it was thrown (a round that burst at rest inside a plate) throws none.
     #[test]
     fn a_bursts_pieces_share_one_mesh_and_the_rounds_material() {
