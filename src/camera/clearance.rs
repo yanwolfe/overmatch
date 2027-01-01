@@ -35,19 +35,19 @@ use crate::tank::Tank;
 use crate::track::oracle::HullField;
 use crate::world::{NoFarSide, terrain_met};
 
-/// Resolution: how finely the picture of the tank is sampled, across and up. A thing thinner than a
-/// column's share of it hides one column at most, which [`HIDDEN_SHARE`] lets pass; whatever hides one
-/// whole row is over it.
+/// Resolution: how finely the picture of the tank is sampled, across and up, each sample standing for as
+/// much of it. A post hides one column at most and a beam one row, which [`HIDDEN_SHARE`] lets pass; two
+/// of either are over it. What stands low behind the tank reaches the second row at 3/10 of the picture.
 const COLUMNS: usize = 4;
-const ROWS: usize = 3;
+const ROWS: usize = 5;
 const SAMPLES: usize = COLUMNS * ROWS;
 
 /// How many samples may be hidden.
 const HIDDEN: usize = (HIDDEN_SHARE * SAMPLES as f32) as usize;
 const _: () = assert!(
-    ROWS <= HIDDEN && HIDDEN < COLUMNS,
-    "assets/ui/camera.ron: hidden_share: author a share that lets one column of the samples pass, \
-     and not one row"
+    ROWS <= HIDDEN && COLUMNS <= HIDDEN && HIDDEN < 2 * ROWS && HIDDEN < 2 * COLUMNS,
+    "assets/ui/camera.ron: hidden_share: author a share that lets one column or one row of the \
+     samples pass, and not two"
 );
 
 /// The line the camera stands on.
@@ -291,26 +291,24 @@ impl Room {
         }
     }
 
-    /// Where the camera stands that stood `from`, has come as far as `want` and is on its way to `goal`.
-    /// In a thing it does not stand: on its way out to where it may, it steps past the thing, to its far
-    /// side; else it comes in to the near side, and goes back out of there slowly too. Where nothing is
-    /// free down to [`PIVOT_AHEAD`] of the pivot, it stands there.
-    pub(super) fn stand(&mut self, solids: &[[f32; 2]], from: f32, want: f32, goal: f32) -> f32 {
-        let near = |at: f32| beside(solids, at, NEAR).max(-PIVOT_AHEAD);
-        let goal = near(goal);
+    /// Where the camera stands that stood `from`, with the dolly at `radius` on its way to where the
+    /// `wheel` has it. In a thing it does not stand: on its way out to where it may, it steps past the
+    /// thing, to its far side; else it comes in to the near side. Where nothing is free down to
+    /// [`PIVOT_AHEAD`] of the pivot, it stands there.
+    pub(super) fn stand(&mut self, met: &Met, from: f32, radius: f32, wheel: f32) -> f32 {
+        let near = |at: f32| beside(&met.solids, at, NEAR).max(-PIVOT_AHEAD);
+        let want = radius.min(self.back).min(met.ground);
         // `want` is never ahead of the pivot, where only a thing it stepped out of puts it.
-        if want > from.max(0.0) && goal > want {
-            let at = beside(solids, want, FAR);
+        if want > from.max(0.0) && near(wheel.min(met.seen).min(met.ground)) > want {
+            let at = beside(&met.solids, want, FAR);
             self.back = self.back.max(at);
             return at;
         }
         let at = near(want);
-        if at < want {
+        // Or each wall of a house that passes over the camera would knock it in and out. Where the wheel
+        // alone has put it, the wheel takes it on.
+        if at < want && self.back < wheel {
             self.back = at.max(0.0);
-            // Nowhere farther out is free yet.
-            if at == goal {
-                self.seen_s = 0.0;
-            }
         }
         at
     }
@@ -362,6 +360,11 @@ mod tests {
     impl Bed {
         /// The camera looks `yaw` to the left of the tank's front and `pitch` up (degrees).
         fn new(yaw: f32, pitch: f32) -> Self {
+            Self::of(crate::kind::fixture(), yaw, pitch)
+        }
+
+        /// Behind a tank of `kind`.
+        fn of(kind: &Kind, yaw: f32, pitch: f32) -> Self {
             let mut app = App::new();
             app.init_resource::<ColliderTrees>()
                 .init_resource::<AccumulatedMouseScroll>()
@@ -377,8 +380,7 @@ mod tests {
                     Projection::default(),
                 ))
                 .id();
-            let tank = crate::kind::fixture()
-                .spawn(&mut world.commands(), (Controlled, Transform::IDENTITY));
+            let tank = kind.spawn(&mut world.commands(), (Controlled, Transform::IDENTITY));
             world.flush();
             let ground = stand_box(world, Vec3::NEG_Y, Vec3::new(200.0, 2.0, 200.0));
             world.entity_mut(ground).insert(FieldSurface);
@@ -589,6 +591,39 @@ mod tests {
         );
     }
 
+    /// Low rubble close behind a tank hides its tracks, less than the picture may lose, and the camera
+    /// stays out; a wall as high as the tank brings it in before the wall. Mutants: one row of the samples
+    /// over what may be hidden; nothing ever hiding the tank.
+    #[test]
+    fn low_rubble_behind_any_tank_leaves_the_camera_out() {
+        for (n, kind) in crate::kind::shipped_kinds().enumerate() {
+            let [_, high] = kind.body().bounds();
+            // Fixture: how high it stands, and how far behind the tank (m).
+            for (height, gap, hides) in [(0.9, 0.0, false), (1.2, 1.0, false), (high.y, 1.0, true)]
+            {
+                for yaw in [0.0, 30.0] {
+                    let mut bed = Bed::of(kind, yaw, -8.0);
+                    let face = high.z + gap;
+                    bed.stand(
+                        Vec3::new(0.0, height / 2.0, face + 0.15),
+                        Vec3::new(16.0, height, 0.3),
+                    );
+                    let stood = bed.wait(SEEN_HOLD_S);
+                    let (behind, eye) = bed.frame(Vec3::ZERO);
+                    let holds = if hides {
+                        eye.z < face
+                    } else {
+                        stood.iter().all(|at| (at - ORBIT_FAR).abs() < SAME)
+                    };
+                    assert!(
+                        holds,
+                        "shipped tank {n}, {height} m high {gap} m behind it, yaw {yaw}: {behind} m"
+                    );
+                }
+            }
+        }
+    }
+
     /// The player never looks out of a wall, the ground or their own tank: driving under what is left of
     /// a wall, whichever way they look across it, and looking up from behind, the near plane's ball touches
     /// none of them. The ground stops the camera, and lets it go, on the frame the look tips.
@@ -663,8 +698,8 @@ mod tests {
     /// What the camera passes on its way out does not keep it from where it may stand: a post it starts in,
     /// one it comes to, at a low frame rate and a high one, with the wheel too, and one that the tank backs
     /// past. It is never in the post, and never goes back in.
-    /// Mutants: a step that ends in a thing taken back; the hold begun anew by what it only passes; the
-    /// wheel's dolly left behind a thing the camera has stepped past.
+    /// Mutants: a step that ends in a thing taken back; a thing that the wheel stops it in taken for one
+    /// that sight holds it before; the wheel's dolly left behind a thing the camera has stepped past.
     #[test]
     fn nothing_thin_keeps_the_camera_from_going_back_out() {
         let post = |bed: &mut Bed, at: Vec3, thick: f32| {
@@ -708,6 +743,22 @@ mod tests {
                 // Sooner than the hold: nothing has hidden the tank.
                 goes_out(&mut bed, SEEN_HOLD_S / 2.0, &case);
             }
+
+            let case = format!("the wheel stopped in it, {thick} m thick, {fps} fps");
+            let mut bed = Bed::new(0.0, -8.0);
+            bed.frame_s = 1.0 / fps;
+            let to_post = (ORBIT_FAR - 9.0) / (ORBIT_FAR - super::super::ORBIT_NEAR);
+            bed.turn_wheel(to_post);
+            bed.wait(SETTLED);
+            let (behind, eye) = bed.frame(Vec3::ZERO);
+            post(&mut bed, eye, thick);
+            let stood = bed.wait(SETTLED);
+            assert!(
+                stood.last().unwrap() < &(behind - thick / 2.0),
+                "{case}: {stood:?}"
+            );
+            bed.turn_wheel(0.0);
+            goes_out(&mut bed, SEEN_HOLD_S / 2.0, &case);
         }
 
         // Backing past a post that stands just behind the camera, at 2 m/s.
@@ -829,7 +880,8 @@ mod tests {
     }
 
     /// From room to room of a house the camera only comes closer, and it goes back once, behind the
-    /// house. Mutants: no hold; the camera going back from the far side of a wall it was in.
+    /// house. Mutants: no hold; the camera going back from the far side of a wall it was in, or back to
+    /// where it stood once a wall has passed over it.
     #[test]
     fn a_house_does_not_pump_the_camera() {
         // Fixture: three walls 5 m apart, each with a hole a tank wide, at 4 m/s.
@@ -851,7 +903,8 @@ mod tests {
         }
         let mut z = 8.0;
         let mut nearest = f32::INFINITY;
-        while z > WALLS[2] - 1.0 {
+        // Until the last wall has passed the camera too.
+        while z > WALLS[2] - 5.0 {
             let (behind, _) = bed.frame(Vec3::Z * z);
             // Ahead of the pivot it steps out of a wall and back.
             let behind = behind.max(0.0);

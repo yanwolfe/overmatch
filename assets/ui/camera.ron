@@ -7,7 +7,7 @@
     orbit_far_m: (18.0, Taste("third-person wide framing")),
     orbit_near_m: (5.0, Taste("third-person close framing")),
     pivot_ahead_m: (1.5, Taste("how far ahead of its pivot the outside camera may step out of a wall it meets there, still over its own tank")),
-    hidden_share: (0.3, Taste("share of the tank, and of the view over it, that may be hidden before the outside camera comes closer: a post passes, a wall's lower half does not")),
+    hidden_share: (0.3, Taste("share of the tank, and of the view over it, that may be hidden before the outside camera comes closer: a post passes, and a wall close behind it as high as its tracks; one as high as its deck does not")),
     hidden_wait_s: (0.2, Taste("how long the tank must be hidden before the outside camera comes closer: a brick flies past in less")),
     come_in_per_s: (12.0, Taste("outside camera's easing on its way in, when something hides the tank")),
     seen_hold_s: (1.5, Taste("how long the tank must be in sight before the outside camera goes back: longer than a tank takes from wall to wall of a room")),

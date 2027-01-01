@@ -446,9 +446,8 @@ fn orbit_eye(
         .filter(|room| room.tank == tank && !mode.is_changed())
         .unwrap_or_else(|| Room::new(tank, met.seen));
     room.follow(met.seen, dt);
-    let want = orbit.radius().min(room.back).min(met.ground);
-    let goal = (radius_at(orbit.target_zoom).min(met.seen)).min(met.ground);
-    let behind = room.stand(&met.solids, orbit.behind, want, goal);
+    let wheel = radius_at(orbit.target_zoom);
+    let behind = room.stand(&met, orbit.behind, orbit.radius(), wheel);
     // Where it has stepped past a thing, the dolly goes on from the thing's far side.
     orbit.zoom = (orbit.zoom).min((ORBIT_FAR - behind) / (ORBIT_FAR - ORBIT_NEAR));
     (orbit.room, orbit.behind) = (Some(room), behind);
