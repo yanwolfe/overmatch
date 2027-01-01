@@ -83,6 +83,7 @@ use self::crumbs::Gave;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
+mod halves;
 mod relief;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
 
@@ -94,6 +95,10 @@ struct DressingFile {
     #[serde(deserialize_with = "Option::deserialize")]
     skin: Option<SkinFile>,
     crown: CrownFile,
+    /// None in the file of a construction without a chunk laid of units; [`halves::Halves::resolve`]
+    /// refuses its omission in any other.
+    #[serde(default)]
+    halves: Vec<halves::HalvesFile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +139,8 @@ struct Card {
 pub(crate) struct Dressing {
     skin: Option<Exterior>,
     crown: Crown,
+    #[allow(dead_code, reason = "the small rubble that draws them lands next")]
+    halves: halves::Halves,
     /// Per law chunk, per face, its cut ([`relief::across`]).
     across: Vec<Vec<Option<relief::Cut>>>,
 }
@@ -168,19 +175,20 @@ const CARD_PLANE_TOLERANCE_M: f32 = 1e-4;
 const ON_PLANE_MIN_COS: f32 = 0.99;
 
 impl Dressing {
-    /// A construction drawn bare: no skin and no card. The bake's admission and the inline fixtures,
+    /// A construction drawn bare: no skin and no card, and no half-size piece in its rubble. The bake's admission and the inline fixtures,
     /// which hold no dressing file. Refuses what [`relief::across`] refuses.
     pub(crate) fn bare(layout: &Layout) -> Result<Self, String> {
         Ok(Self {
             skin: None,
             crown: Crown::Bare,
+            halves: halves::Halves::none(layout),
             across: relief::across(layout)?,
         })
     }
 
-    /// The skin and crown `text` declares for the construction `asset` laid out as `layout`.
-    /// Refuses what [`relief::across`], [`Exterior::resolve`], [`Card::resolve`] and [`tint`]
-    /// refuse.
+    /// The skin, crown and halves `text` declares for the construction `asset` laid out as `layout`.
+    /// Refuses what [`relief::across`], [`Exterior::resolve`], [`Card::resolve`], [`tint`] and
+    /// [`halves::Halves::resolve`] refuse.
     pub(crate) fn resolve(
         text: &str,
         asset: &ConstructionAsset,
@@ -200,6 +208,7 @@ impl Dressing {
                         .collect::<Result<_, String>>()?,
                 },
             },
+            halves: halves::Halves::resolve(&file.halves, layout)?,
             across: relief::across(layout)?,
         })
     }
@@ -460,6 +469,12 @@ fn tint(field: &str, srgb: Vec3) -> Result<[f32; 4], String> {
         .to_f32_array())
 }
 
+/// The triangles of a convex face of `corners` corners, which run counter-clockwise seen from outside:
+/// a fan from the first.
+fn fan(corners: usize) -> Vec<[usize; 3]> {
+    (2..corners).map(|k| [0, k - 1, k]).collect()
+}
+
 impl Faces {
     /// One face of outward normal `n`, its corners counter-clockwise seen from outside, drawn with
     /// its element's `look` ([`tangent`]) under `tint`; drawn `offset` from where it is (asset
@@ -474,9 +489,23 @@ impl Faces {
         (tag, tint): (f32, [f32; 4]),
     ) {
         let vertices: Vec<(Vec3, Vec3)> = corners.iter().map(|&p| (p, n)).collect();
-        // Corners run counter-clockwise seen from outside: a fan from the first.
-        let fan: Vec<[usize; 3]> = (2..corners.len()).map(|k| [0, k - 1, k]).collect();
+        let fan = fan(corners.len());
         self.polygon(n, &vertices, &fan, look, offset, (tag, Skin::Hull(tint)));
+    }
+
+    /// One plain face of outward normal `n` where its matter was broken open, its corners
+    /// counter-clockwise seen from outside, drawn `offset` back.
+    #[allow(dead_code, reason = "the small rubble that draws them lands next")]
+    fn cut(&mut self, n: Vec3, corners: &[Vec3], look: &ElementLook, offset: Vec3, tag: f32) {
+        let vertices: Vec<(Vec3, Vec3)> = corners.iter().map(|&p| (p, n)).collect();
+        self.polygon(
+            n,
+            &vertices,
+            &fan(corners.len()),
+            look,
+            offset,
+            (tag, Skin::Core),
+        );
     }
 
     /// A face of outward normal `n` in its element's `look`: its `vertices` (where drawn, asset
@@ -884,7 +913,7 @@ struct Specimens<'w, 's> {
 impl Specimens<'_, '_> {
     /// In the warm-up's `group`: a placed mesh in the shared material and in a [`holed`] copy, and
     /// one crack strip. [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
-    /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
+    /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a half, a plain block and
     /// every crack the vertex layouts drawn here.
     fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, group: Entity) {
         let Some(look) = &self.look else {
@@ -3068,11 +3097,20 @@ mod tests {
     /// Fixture: the sRGB of a card, which no other face of a carded fixture wears.
     const CARD_SRGB: Vec3 = Vec3::new(0.2, 0.4, 0.1);
 
-    /// Fixture: a dressing file of the `skin` given and the `cards` given, tinted [`CARD_SRGB`].
-    fn carded(skin: &str, cards: &str) -> String {
+    /// Fixture: a dressing's halves for a construction laid out as `layout`, whose chunks leave none.
+    fn unhalved(layout: &Layout) -> String {
+        let laid = (0..layout.blocks.len()).filter(|&c| layout.laid_of_units(c));
+        let rows = laid.map(|c| format!("(chunk: {}, parts: []),", layout.chunks[c]));
+        format!("halves: [{}]", rows.collect::<String>())
+    }
+
+    /// Fixture: a dressing file for `layout` of the `skin` given and the `cards` given, tinted
+    /// [`CARD_SRGB`].
+    fn carded(layout: &Layout, skin: &str, cards: &str) -> String {
         let [r, g, b] = CARD_SRGB.to_array();
+        let halves = unhalved(layout);
         format!(
-            "(skin: {skin}, crown: Cards(srgb: (({r}, {g}, {b}), Fixture(\"card\")), cards: [{cards}]))"
+            "(skin: {skin}, crown: Cards(srgb: (({r}, {g}, {b}), Fixture(\"card\")), cards: [{cards}]), {halves})"
         )
     }
 
@@ -3102,8 +3140,12 @@ mod tests {
                 corners.map(point).join(", ")
             );
         }
-        kind.dressing = Dressing::resolve(&carded("None", &cards), &kind.asset, &kind.layout)
-            .expect("fixture cards");
+        kind.dressing = Dressing::resolve(
+            &carded(&kind.layout, "None", &cards),
+            &kind.asset,
+            &kind.layout,
+        )
+        .expect("fixture cards");
         for (card, &c) in cards_of(&kind.dressing).iter().zip(owners) {
             assert_eq!(
                 card.owner, c,
@@ -3269,7 +3311,11 @@ mod tests {
             let p = |p: Vec3| format!("({}, {}, {})", p.x, p.y, p.z);
             let corners = [base, base + Vec3::X * 0.1, base + Vec3::Y * 0.1].map(p);
             let card = format!("(base: {}, corners: [{}])", p(base), corners.join(", "));
-            Dressing::resolve(&carded(skin, &card), &kind.asset, &kind.layout)
+            Dressing::resolve(
+                &carded(&kind.layout, skin, &card),
+                &kind.asset,
+                &kind.layout,
+            )
         };
         let shared = resolve(joint.centroid, "None").expect("a base on a shared face");
         assert_eq!(cards_of(&shared)[0].owner, joint.a.min(b));
@@ -3280,8 +3326,8 @@ mod tests {
         let error = resolve(joint.centroid, stray).unwrap_err();
         assert!(error.contains("no element declares"), "{error}");
         let bent = "(base: (0.0, 0.0, 0.0), corners: [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])";
-        let error =
-            Dressing::resolve(&carded("None", bent), &kind.asset, &kind.layout).unwrap_err();
+        let bent = carded(&kind.layout, "None", bent);
+        let error = Dressing::resolve(&bent, &kind.asset, &kind.layout).unwrap_err();
         assert!(error.contains("one plane"), "{error}");
     }
 
@@ -3298,7 +3344,8 @@ mod tests {
         let skin = format!("skin: Some(({parts}, {srgb}))");
         let crown = format!("crown: Cards({srgb}, cards: [])");
         let resolve = |text: &str| Dressing::resolve(text, &kind.asset, &kind.layout);
-        resolve(&format!("({skin}, {crown})")).expect("a whole dressing");
+        let halves = unhalved(&kind.layout);
+        resolve(&format!("({skin}, {crown}, {halves})")).expect("a whole dressing");
         for (text, field) in [
             (format!("({crown})"), "`skin`"),
             (format!("({skin})"), "`crown`"),
@@ -3327,11 +3374,11 @@ mod tests {
     fn a_side_covered_in_part_keeps_its_bark() {
         let size = Vec3::new(4.0, 3.0, 0.25);
         let mut kind = opening_wall(size, Vec3::new(1.0, 0.8, 0.0), Vec3::new(2.5, 2.2, size.z));
-        let text = r#"(
-            skin: Some((parts: ["pier", "lintel"], srgb: ((0.4, 0.3, 0.2), Fixture("bark")))),
-            crown: Bare,
-        )"#;
-        kind.dressing = Dressing::resolve(text, &kind.asset, &kind.layout).expect("a skinned wall");
+        let skin = r#"parts: ["pier", "lintel"], srgb: ((0.4, 0.3, 0.2), Fixture("bark"))"#;
+        let halves = unhalved(&kind.layout);
+        let text = format!("(skin: Some(({skin})), crown: Bare, {halves})");
+        kind.dressing =
+            Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a skinned wall");
         let barked = |e: usize, side: Vec3| {
             let faces = hull_faces(&kind.asset.elements[e].points());
             let (n, corners) = (faces.iter())

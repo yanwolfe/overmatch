@@ -689,6 +689,11 @@ impl Layout {
         }
     }
 
+    /// Whether law chunk `c` is laid of units, which a press breaks it into.
+    pub(crate) fn laid_of_units(&self, c: usize) -> bool {
+        self.materials[c].units.is_some()
+    }
+
     /// The law chunks of `element`, empty for one that never breaks.
     pub(crate) fn chunks_of(&self, element: usize) -> std::ops::Range<usize> {
         self.elements[element].map_or(0..0, |(a, b)| usize::from(a)..usize::from(b))

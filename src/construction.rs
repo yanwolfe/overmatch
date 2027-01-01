@@ -57,6 +57,12 @@ pub fn construction_file(root: &Path, id: &str) -> PathBuf {
         .join(format!("{id}.construction.ron"))
 }
 
+/// The view dressing of asset `id` under the asset `root`, beside its construction: the bake's where the
+/// construction holds a chunk laid of units, its author's where not.
+pub fn dressing_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.dressing.ron"))
+}
+
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
 /// constructions stand on their foundation plane.
 const UPRIGHT_EPSILON: f32 = 1e-6;
@@ -320,6 +326,18 @@ pub fn admit(id: &str, text: &str) -> Result<(), String> {
     .map(drop)
 }
 
+/// The map's load gate on asset `id`'s `dressing`, beside its construction's `text` ([`admit`]): what the
+/// bake runs on a dressing before it writes it.
+pub fn admit_dressing(id: &str, text: &str, dressing: &str) -> Result<(), String> {
+    let kind = ConstructionKind::resolve(
+        id,
+        text,
+        SubstanceRegistry::shipped_static(),
+        Attachments::shipped_static(),
+    )?;
+    view::Dressing::resolve(dressing, &kind.asset, &kind.layout).map(drop)
+}
+
 /// Every construction asset the selected map places, keyed by asset id.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct ConstructionLibrary {
@@ -348,7 +366,7 @@ impl ConstructionLibrary {
                         path.display()
                     )
                 });
-            let dressed = path.with_file_name(format!("{id}.dressing.ron"));
+            let dressed = dressing_file(root, id);
             let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
                 panic!("construction: {} cannot be read: {err}", dressed.display())
             });
