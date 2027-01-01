@@ -1,8 +1,8 @@
 //! The construction bake, the one entry point for every construction: each spec under
 //! `tools/constructions/` (a building's `<id>.building.ron`, a grown tree's `<id>.tree.ron` or an
 //! explicit `<id>.pieces.ron`) to its `assets/constructions/<id>/<id>.construction.ron`, and beside it the
-//! `<id>.view.glb` of one drawn in shapes and the `<id>.dressing.ron` of a tree
-//! (`overmatch_tools::construction`). Writes only a file whose bytes change and the game's load gate
+//! `<id>.view.glb` of one drawn in shapes, the `<id>.dressing.ron` of a tree and the `<id>.halves.ron` of one
+//! laid of units (`overmatch_tools::construction`). Writes only a file whose bytes change and the game's load gate
 //! admits (`overmatch::construction::admit`), and prints what each bake made. A refused spec keeps no other
 //! from its bake: every refusal is listed at the end, and fails the command.
 

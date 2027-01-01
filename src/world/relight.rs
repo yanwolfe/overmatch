@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};
 
-use crate::construction::view::crumbs::CrumbMaterial;
+use crate::construction::view::crumbs::{CrumbMaterial, MoundMaterial};
 use crate::construction::view::joinery::GlassMaterial;
 use crate::construction_surface::ConstructionMaterial;
 use crate::grass::TuftMaterial;
@@ -141,6 +141,10 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
     rebind::<CrumbMaterial>(world, |crumb| {
         let crumb = &mut crumb.extension;
         (&mut crumb.terrain_shadow_field, &mut crumb.terrain_shadow)
+    });
+    rebind::<MoundMaterial>(world, |rubble| {
+        let rubble = &mut rubble.extension;
+        (&mut rubble.terrain_shadow_field, &mut rubble.terrain_shadow)
     });
     rebind::<TuftMaterial>(world, |tufts| {
         let tufts = &mut tufts.extension;

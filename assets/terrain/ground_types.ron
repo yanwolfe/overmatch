@@ -9,6 +9,7 @@
 // ground's sinkage at a DERIVED 110.946 kPa, which a softness spreads evenly over every pressure.
 (
     terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law, and until then also what carries a tank's traction through a loose piece to the ground; on the ground itself the track reads each row's effective grip")),
+    rubble: ("gravel", StandIn("crushed masonry (src/fill.rs) has no row of its own: loose angular stone, the nearest this table has; a track pull and a coast-down on broken brick would give one")),
     types: {
         "black earth": (
             grip: (0.418, Unknown("stands in: DERIVED tan(20 deg) + 4830/89500, rounded to .418, the ground-stamping note's firm sandy loam, the nearest sourced soil to ploughed black earth (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),

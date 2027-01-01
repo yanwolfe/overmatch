@@ -43,13 +43,17 @@
 //!   change ([`Rest::support_changed`]; [`wake_on_collider_lost`], [`wake_on_body_lost`] and
 //!   [`wake_on_static_moved`]).
 //!
+//! Crushed rubble that rises under a sleeping body changes its support too, and wakes it in the
+//! pour ([`crate::fill`]).
+//!
 //! A moving support needs none of these: a tank's pass never finds it at rest on one, and a body
 //! it carries through a pair shares its island.
 //!
 //! A piece remains simulated until it crosses the admitted play-area floor, where the authority
-//! logs its speed, or a press crushes it ([`press`]). Either retires it the one way: construction
-//! chunks publish dust, or what they were crushed to and where, and a retirement tick for the shared
-//! presentation cursor. A tank crossing the floor is a broken containment invariant.
+//! logs its speed, or lies crushed on the ground ([`press`]). Either retires it the one way:
+//! construction chunks publish dust, or what they were crushed to and where, and a retirement tick
+//! for the shared presentation cursor. The rubble of a crushed one stands from the same step on
+//! ([`crate::fill`]). A tank crossing the floor is a broken containment invariant.
 //!
 //! HOW MANY CONSTRUCTION PIECES (DERIVED from `construction::breakage`): a chunk leaves its construction at most once
 //! and every split partitions its owned chunks, so live construction bodies never exceed the map's
@@ -64,6 +68,8 @@ pub(crate) mod press;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use crate::construction::breakage::Lay;
+use crate::fill::{Crush, Pours};
 use crate::track::contact::Rest;
 
 /// Shared environment presentation cursor. A replica waits until its interpolation timeline
@@ -224,21 +230,22 @@ fn wake_on_static_moved(
 enum Cause {
     /// It fell below the play area's floor: its height, m, and speed, m/s.
     Floor { height: f32, speed: f32 },
-    /// A press did the work that crushes its one chunk ([`press`]).
-    Crushed,
+    /// A press did the work that crushes its one chunk, which lies on the ground ([`press`]).
+    Crushed(Lay, Crush),
 }
 
 struct Retirement {
     entity: Entity,
     cause: Cause,
-    /// Stress-fixture pieces have no construction ledger state.
-    entries: Option<Vec<crate::construction::breakage::Entry>>,
+    /// The construction and the chunks it was, where it was a construction's.
+    piece: Option<(u16, Vec<u16>)>,
 }
 
 /// The game's destruction model: a piece leaves once, whatever takes it: no escaped piece falls
-/// forever, and a crushed chunk is no obstacle. Below the floor it leaves by the floor, crushed or
-/// not: nobody sees what lies there. Independent bodies prepare their departures in parallel;
-/// ledger entries, carrier retirement and body removal commit together in entity order.
+/// forever, and a crushed chunk gives way to its rubble. Below the floor it leaves by the floor,
+/// crushed or not: nobody sees what lies there. Independent bodies prepare their departures in
+/// parallel; the rubble is poured, and ledger entries, carrier retirement and body removal commit
+/// together, in entity order.
 ///
 /// Every law that reads a step's contacts sees the bodies that made them: the step's contact
 /// reading names a retiring piece's colliders, and a piece it struck is owed that side's material
@@ -254,52 +261,46 @@ fn retire(
             &LinearVelocity,
             &press::Strength,
             Option<&crate::construction::breakage::Piece>,
+            Option<&crate::construction::breakage::Breakage>,
         ),
         With<DebrisPiece>,
     >,
+    transfers: Res<crate::contact_transfer::ContactTransfers>,
+    layers: Query<&CollisionLayers>,
     clock: Option<Res<crate::ShotClock>>,
+    mut pours: Pours,
     mut commands: Commands,
 ) {
-    use crate::construction::breakage::{Entry, Event, Lay, Record, RetirePiece};
+    use crate::construction::breakage::{Entry, Event, Record, RetirePiece};
     let floor = map.play_area.floor_m();
     // Clockless analytical fixtures publish at their explicit zero cursor.
     let tick = clock.as_deref().map_or(0, |clock| clock.0.raw());
     let mut departures = bevy::utils::Parallel::<Vec<Retirement>>::default();
-    pieces
-        .par_iter()
-        .for_each(|(entity, (at, turn), velocity, strength, piece)| {
+    pieces.par_iter().for_each(
+        |(entity, (at, turn), velocity, strength, piece, breakage)| {
             let cause = if at.y < floor {
                 Cause::Floor {
                     height: at.y,
                     speed: velocity.length(),
                 }
-            } else if strength.crushed() {
-                Cause::Crushed
+            } else if strength.crushed() && press::lies_on_ground(&transfers, entity, &layers) {
+                let (piece, breakage) =
+                    (piece.zip(breakage)).expect("a press crushes a construction's chunk");
+                // A crushed piece is its one chunk, so its body's origin is the chunk's centroid.
+                let lay = Lay::of(at.0, turn.0);
+                Cause::Crushed(lay, breakage.crush(usize::from(piece.chunks[0]), lay))
             } else {
                 return;
             };
-            let entries = piece.map(|piece| {
-                (piece.chunks.iter())
-                    .map(|&chunk| Entry {
-                        construction: piece.construction,
-                        event: match cause {
-                            Cause::Floor { .. } => Event::Dust(chunk),
-                            // A crushed piece is its one chunk, so its body's origin is the
-                            // chunk's centroid.
-                            Cause::Crushed => Event::Crushed(chunk, Lay::of(at.0, turn.0)),
-                        },
-                        tick,
-                    })
-                    .collect()
-            });
             departures.scope(|departures| {
                 departures.push(Retirement {
                     entity,
                     cause,
-                    entries,
+                    piece: piece.map(|piece| (piece.construction, piece.chunks.clone())),
                 });
             });
-        });
+        },
+    );
     let mut departures: Vec<_> = departures.drain().collect();
     departures.sort_unstable_by_key(|departure| departure.entity);
     if departures.is_empty() {
@@ -311,10 +312,37 @@ fn retire(
                 floor_m = floor, "debris: retiring piece below the play-area floor");
         }
     }
+    let crushes: Vec<_> = (departures.iter())
+        .filter_map(|departure| match &departure.cause {
+            Cause::Crushed(_, crush) => Some((departure.entity, crush)),
+            Cause::Floor { .. } => None,
+        })
+        .collect();
+    let mut levels = pours.pour(&crushes, &mut commands).into_iter();
+    let mut entries = Vec::new();
+    for departure in &departures {
+        let crushed = match departure.cause {
+            Cause::Crushed(lay, _) => Some((lay, levels.next().expect("each crush has a level"))),
+            Cause::Floor { .. } => None,
+        };
+        let Some((construction, chunks)) = &departure.piece else {
+            continue; // The debris stress lever's, which no record names.
+        };
+        entries.extend(chunks.iter().map(|&chunk| Entry {
+            construction: *construction,
+            event: match crushed {
+                Some((lay, level)) => Event::Crushed(chunk, lay, level),
+                None => Event::Dust(chunk),
+            },
+            tick,
+        }));
+    }
     commands.queue(move |world: &mut World| {
+        if !entries.is_empty() {
+            world.resource_mut::<Record>().entries.extend(entries);
+        }
         for departure in departures {
-            if let Some(entries) = departure.entries {
-                world.resource_mut::<Record>().entries.extend(entries);
+            if departure.piece.is_some() {
                 world.trigger(RetirePiece {
                     entity: departure.entity,
                     tick,
@@ -343,7 +371,10 @@ fn assert_tanks_above_floor(
 pub(crate) fn sim_plugin(app: &mut App) {
     // Without the belts' pass no tank samples a support, and the index stays empty.
     crate::track::contact::mount_rest(app);
-    app.init_resource::<crate::map::MapManifest>()
+    // Without the press nothing is crushed, and its reading stays empty.
+    app.init_resource::<crate::contact_transfer::ContactTransfers>()
+        .add_plugins(crate::fill::plugin)
+        .init_resource::<crate::map::MapManifest>()
         .add_observer(wake_on_collider_lost::<Remove<ColliderMarker>>)
         .add_observer(wake_on_collider_lost::<Add<ColliderDisabled>>)
         .add_observer(wake_on_collider_lost::<Add<Sensor>>)

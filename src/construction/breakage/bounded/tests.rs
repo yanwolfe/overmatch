@@ -1,5 +1,6 @@
 //! The contact law wired into the step, on a generic wall fixture (game state only).
 
+use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::*;
 use bevy::ecs::system::RunSystemOnce;
 
@@ -7,6 +8,40 @@ use super::super::tests::{composed_kind, seamed};
 use super::*;
 use crate::construction::fracture::bound::Price;
 use crate::construction::tests::{STRONG_MORTAR, wall_construction};
+
+/// Invariant: a body lying against a wall, whose every contact has its own normal by a little, is
+/// priced along few directions, and every contact still presses along one of them. [`bound`] pays a
+/// plug and a boundary sum a push, and a contact no push leans with would be bounded by nothing.
+/// Mutants: every normal that differs is its own push; a normal near a push is dropped without one.
+/// Fixture: a hundred normals within 3 degrees of one face, a second face a right angle off, and a
+/// body that lies still under a force along neither.
+#[test]
+fn a_body_lying_against_a_wall_is_priced_along_few_directions_and_each_contact_along_one() {
+    let touch = |into: DVec3| Touch {
+        point: At {
+            contact: ContactId::PLACEHOLDER,
+            manifold: 0,
+            point: 0,
+        },
+        cell: 0,
+        at: Vec3::ZERO,
+        into: into.normalize(),
+    };
+    let off = |k: usize| (k as f64 * 0.7).sin() * 2.0_f64.to_radians().tan();
+    let mut touches: Vec<Touch> = (0..100)
+        .map(|k| touch(DVec3::new(off(k), off(k + 31), 1.0)))
+        .collect();
+    touches.push(touch(DVec3::X));
+    let pushes = pushes(DVec3::ZERO, DVec3::NEG_Y, &touches);
+    assert_eq!(pushes.len(), 3, "the force and the two faces: {pushes:?}");
+    for touch in &touches {
+        assert!(
+            (pushes.iter()).any(|push| push.along.dot(touch.into) > SAME_WAY && push.lean > 0.0),
+            "{:?} presses along none of {pushes:?}",
+            touch.into
+        );
+    }
+}
 
 /// Invariant: each owner's result comes back in the owners' order, whichever worker took it and
 /// however many there are. [`bound_contacts`], [`BeltYield`] and [`release`] hand bounds,

@@ -195,13 +195,27 @@ pub struct BulkFacts {
 }
 
 /// The unit a coursed material is laid of and the joint round it, m: what a chunk of it breaks
-/// into, and how much joint face that opens. Stated whole, beside a seam and no grain, each length
-/// finite and positive (checked at parse).
+/// into, how much joint face that opens and how it then lies. Stated whole, beside a seam and no
+/// grain, each number finite and positive (checked at parse).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UnitFormat {
     /// Along its courses, up through them, and through the wall.
     pub unit: [f64; 3],
     pub joint: f64,
+    /// What the units lie as once a press has broken a chunk into them.
+    pub rubble: Rubble,
+}
+
+/// How a crushed chunk lies (`crate::fill`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rubble {
+    /// The room it takes over the chunk's: above one where whole matter breaks up, below where loose
+    /// matter packs.
+    pub bulking: f32,
+    /// The steepest side it stands with under a load, rise over run.
+    pub slope: f32,
+    /// The pressure it bears before it gives way, Pa.
+    pub bears: f32,
 }
 
 impl UnitFormat {
@@ -551,6 +565,16 @@ struct UnitsFile {
     height: Sourced<f64>,
     width: Sourced<f64>,
     joint: Sourced<f64>,
+    rubble: RubbleFile,
+}
+
+/// [`Rubble`] as authored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RubbleFile {
+    bulking: Sourced<f64>,
+    slope: Sourced<f64>,
+    bears_pa: Sourced<f64>,
 }
 
 impl UnitsFile {
@@ -567,14 +591,21 @@ impl UnitsFile {
             ("width", self.width.0),
             ("joint", self.joint.0),
         ];
-        for (field, value) in lengths {
+        let rubble = [
+            ("rubble.bulking", self.rubble.bulking.0),
+            ("rubble.slope", self.rubble.slope.0),
+            ("rubble.bears_pa", self.rubble.bears_pa.0),
+        ];
+        for (field, value) in lengths.into_iter().chain(rubble) {
             if !value.is_finite() || value <= 0.0 {
                 return Err(format!(
                     "substance {name:?}: bulk.units.{field} must be finite and positive (got \
-                     {value}); author the unit's length in metres with its source"
+                     {value}); author the unit's length in metres, or how its rubble lies, with its \
+                     source"
                 ));
             }
         }
+        let [bulking, slope, bears] = rubble.map(|(_, value)| value as f32);
         if fracture_energy.is_none() {
             return Err(format!(
                 "substance {name:?}: bulk.units stands beside no seam: author \
@@ -592,6 +623,11 @@ impl UnitsFile {
         Ok(UnitFormat {
             unit: [length, height, width],
             joint,
+            rubble: Rubble {
+                bulking,
+                slope,
+                bears,
+            },
         })
     }
 }
@@ -1782,17 +1818,28 @@ mod tests {
     }
 
     /// Units load only whole, positive and beside the seam that joins them and no grain: what a
-    /// crushed chunk breaks into and the work that takes are read off them, so a length left out
-    /// or non-positive would make the work infinite or none. Fixture data.
+    /// crushed chunk breaks into, the work that takes and how it then lies are read off them, so a
+    /// number left out or non-positive would make the work or the heap infinite or none. Fixture
+    /// data.
     #[test]
     fn units_load_only_whole_and_positive_beside_a_seam_and_no_grain() {
         let lengths = ["length", "height", "width", "joint"];
+        let rubble = ["bulking", "slope", "bears_pa"];
         let units = |changed: usize, value: Option<&str>| -> String {
-            let stated = (lengths.iter().enumerate()).filter_map(|(k, name)| {
-                let value = if k == changed { value } else { Some("0.2") };
-                value.map(|v| format!(r#"{name}: ({v}, Fixture("fixture")),"#))
-            });
-            format!("units: Some(({})),", stated.collect::<String>())
+            let stated = |names: &[&str], from: usize, whole: &str| -> String {
+                (names.iter().enumerate())
+                    .filter_map(|(k, name)| {
+                        let value = if from + k == changed {
+                            value
+                        } else {
+                            Some(whole)
+                        };
+                        value.map(|v| format!(r#"{name}: ({v}, Fixture("fixture")),"#))
+                    })
+                    .collect()
+            };
+            let (lengths, rubble) = (stated(&lengths, 0, "0.2"), stated(&rubble, 4, "1.5"));
+            format!("units: Some(({lengths} rubble: ({rubble}))),")
         };
         let row = |seam: bool, rest: &str| {
             let seam = if seam { UNIT_SEAM } else { "" };
@@ -1812,14 +1859,17 @@ mod tests {
                 assert!(err.contains(word), "{word}: {err}");
             }
         };
-        for (k, name) in lengths.iter().enumerate() {
+        for (k, name) in lengths.iter().chain(&rubble).enumerate() {
             refusal(row(true, &units(k, None)), &[*name]);
+            let block = if k < lengths.len() { "" } else { "rubble." };
             for invalid in ["0.0", "-0.1", "NaN", "inf"] {
-                let field = format!("bulk.units.{name}");
+                let field = format!("bulk.units.{block}{name}");
                 let text = row(true, &units(k, Some(invalid)));
                 refusal(text, &["Fixture", &field, "finite and positive", "author"]);
             }
         }
+        let packs = row(true, &units(lengths.len(), Some("0.9")));
+        SubstanceRegistry::from_ron(&packs).expect("loose matter packs under a track");
         refusal(row(false, &whole), &["Fixture", "bulk.units", "no seam"]);
         let grain = r#"along_grain_youngs_modulus: Some((1e10, Fixture("fixture"))),
             along_grain_tensile_strength: Some((3e7, Fixture("fixture"))),

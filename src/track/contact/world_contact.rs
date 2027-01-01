@@ -14,12 +14,14 @@ pub(super) mod convex;
 mod terrain;
 pub(crate) use admission::{plugin, solid};
 
-/// A column holds one sampled grid plane through its integration. Analytic terrain remains
-/// directional and solids retain their upper envelope. No integration sample re-queries the
-/// grid; creases within a column are the quadrature's approximation.
+/// A column holds one sampled grid plane, and one of the crushed rubble where some lies, through
+/// its integration. Analytic terrain remains directional and solids retain their upper envelope.
+/// No integration sample re-queries the grid; creases within a column are the quadrature's
+/// approximation.
 pub(crate) struct ColumnOracle<'a, O> {
     field: &'a O,
     plane: Option<terrain::Plane>,
+    rubble: Option<terrain::Plane>,
 }
 
 impl<'a, O: TerrainOracle> ColumnOracle<'a, O> {
@@ -36,7 +38,16 @@ impl<'a, O: TerrainOracle> ColumnOracle<'a, O> {
                 terrain::Plane::sample(grid, point)
             })
         });
-        Self { field, plane }
+        let rubble = point.and_then(|point| terrain::Plane::of_fill(field.fill()?, point));
+        Self {
+            field,
+            plane,
+            rubble,
+        }
+    }
+
+    fn planes(&self) -> impl Iterator<Item = &terrain::Plane> {
+        self.plane.iter().chain(&self.rubble)
     }
 }
 
@@ -47,15 +58,18 @@ impl<O: TerrainOracle> DepthOracle for ColumnOracle<'_, O> {
 
     fn profile_depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
         let field = self.field.profile_depth_along(station, out, reach);
-        self.plane.as_ref().map_or(field, |plane| {
-            field.max(plane.contact(station, out, reach).depth(reach))
+        self.planes().fold(field, |depth, plane| {
+            depth.max(plane.contact(station, out, reach).depth(reach))
         })
     }
 }
 
 impl<O: TerrainOracle> ContactOracle for ColumnOracle<'_, O> {
     fn ground_at(&self, point: Vec3) -> Option<crate::ground_field::ContactGround> {
-        self.field.ground_at(point)
+        match (&self.rubble, self.field.fill()) {
+            (Some(plane), Some(fill)) if plane.holds(point) => Some(fill.ground()),
+            _ => self.field.ground_at(point),
+        }
     }
 
     fn refine_profile_normals(&self) -> bool {
@@ -68,8 +82,8 @@ impl<O: TerrainOracle> ContactOracle for ColumnOracle<'_, O> {
 
     fn profile_contact_along(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {
         let field = self.field.profile_contact_along(station, out, reach);
-        self.plane.as_ref().map_or(field, |plane| {
-            field.union(plane.contact(station, out, reach))
+        self.planes().fold(field, |first, plane| {
+            first.union(plane.contact(station, out, reach))
         })
     }
 }

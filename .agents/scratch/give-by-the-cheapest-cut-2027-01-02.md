@@ -1,5 +1,7 @@
 # Give by the cheapest cut: the search, the replay, the plan (2027-01-02)
 
+**Built and turned down for houses on 2027-01-01:** the whole roof left in 15 of 15 drives. Why, and what is built instead: `give-fresh-look-2027-01-01.md`. The cut is kept for a member with a free way to turn (trees).
+
 Landing 2 of #637; game state only: blocks, joints, tons. Answers section 9 of `breaking-one-design-2026-12-30.md`: how the cheapest cut is found, how a turn is priced. Program, tables, picture: `tmp/orchestrator/breaking/give/`.
 
 ## The law

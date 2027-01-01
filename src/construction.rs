@@ -76,6 +76,12 @@ pub fn view_file(root: &Path, id: &str) -> PathBuf {
     construction_file(root, id).with_file_name(format!("{id}.view.glb"))
 }
 
+/// The file the bake writes the parts to that a crushed chunk of asset `id` may leave, beside its
+/// [`construction_file`], where it holds a chunk laid of units.
+pub fn halves_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.halves.ron"))
+}
+
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
 /// constructions stand on their foundation plane.
 const UPRIGHT_EPSILON: f32 = 1e-6;
@@ -356,10 +362,10 @@ fn admitted(id: &str, text: &str) -> Result<ConstructionKind, String> {
     Ok(kind)
 }
 
-/// [`admit`] of an asset that is `drawn` in shapes, and the bytes of its [`view_file`]: those shapes, and
-/// the parts of them that `dressing`, its dressing's text, says break with their solid, cut along its
-/// chunks. `cuts` is how each of its elements was cut into those. The file has been through the gate that
-/// reads it in the game ([`ConstructionLibrary::dress`]).
+/// [`admit`] of an asset that is `drawn` in shapes, with the text of its [`halves_file`], and the bytes of its
+/// [`view_file`]: those shapes, and the parts of them that `dressing`, its dressing's text, says break with
+/// their solid, cut along its chunks. `cuts` is how each of its elements was cut into those. The files have
+/// been through the gate that reads them in the game ([`ConstructionLibrary::dress`]).
 pub fn admit_drawn(
     id: &str,
     text: &str,
@@ -367,14 +373,31 @@ pub fn admit_drawn(
     drawn: &drawn::Drawn,
     gaps_m: &[f32],
     cuts: &[drawn::ElementCut],
+    halves: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let kind = admitted(id, text)?;
     let undressed = |error: String| format!("its dressing: {error}");
     let view = view::bake(dressing, drawn, gaps_m, cuts, text, &kind).map_err(undressed)?;
     let (asset, layout, blamed) = (&kind.asset, &kind.layout, view::ShapeFile::Authored);
-    view::Dressing::resolve(dressing, Some(&view), text, asset, layout, blamed)
-        .map_err(undressed)?;
+    let files = view::Files {
+        dressing,
+        shapes: Some(&view),
+        halves,
+    };
+    view::Dressing::resolve(files, text, asset, layout, blamed).map_err(undressed)?;
     Ok(view)
+}
+
+/// The game's load gate on `halves`, the text of asset `id`'s [`halves_file`], beside its construction's
+/// `text` ([`admit`]): what the bake runs on it before it writes it.
+pub fn admit_halves(id: &str, text: &str, halves: &str) -> Result<(), String> {
+    let kind = ConstructionKind::resolve(
+        id,
+        text,
+        SubstanceRegistry::shipped_static(),
+        Attachments::shipped_static(),
+    )?;
+    view::Halves::resolve(Some(halves), id, &kind.layout).map(drop)
 }
 
 /// Every construction asset the selected map places, keyed by asset id.
@@ -406,24 +429,26 @@ impl ConstructionLibrary {
         library
     }
 
-    /// Dress every kind for its view, from its [`dressing_file`] and its [`view_file`] under `root`; one
-    /// that is dressed keeps what it wears. Both must hold (ADR-0011).
+    /// Dress every kind for its view, from its [`dressing_file`], its [`view_file`] and its [`halves_file`]
+    /// under `root`; one that is dressed keeps what it wears. Each must hold (ADR-0011).
     pub(crate) fn dress(&self, root: &Path) {
         for ((id, kind), text) in self.kinds.iter().zip(&self.texts) {
             kind.dressing.get_or_init(|| {
                 let path = dressing_file(root, id);
                 let dressing = require_text(&path, BAKE_AGAIN);
-                let shapes = view_file(root, id);
-                let view = match std::fs::read(&shapes) {
-                    Ok(bytes) => Some(bytes),
-                    // Its dressing says whether it needs one.
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(error) => panic!("construction: {}: {error}", shapes.display()),
+                // Its dressing says whether it needs the one, its matter the other.
+                let (shapes, halves) = (view_file(root, id), halves_file(root, id));
+                let shapes = found(&shapes, std::fs::read(&shapes));
+                let halves = found(&halves, std::fs::read_to_string(&halves));
+                let files = view::Files {
+                    dressing: &dressing,
+                    shapes: shapes.as_deref(),
+                    halves: halves.as_deref(),
                 };
                 crate::provenance::shipped(&path.display().to_string(), || {
                     let (asset, layout, blamed) =
                         (&kind.asset, &kind.layout, view::ShapeFile::Baked);
-                    view::Dressing::resolve(&dressing, view.as_deref(), text, asset, layout, blamed)
+                    view::Dressing::resolve(files, text, asset, layout, blamed)
                 })
                 .unwrap_or_else(|err| panic!("construction: {err}"))
             });
@@ -441,6 +466,15 @@ impl ConstructionLibrary {
     /// The bytes of every file the library was read from, in id order.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &[u8]> {
         self.texts.iter().map(String::as_bytes)
+    }
+}
+
+/// What was `read` of the file at `path`; `None` where there is none.
+fn found<T>(path: &Path, read: std::io::Result<T>) -> Option<T> {
+    match read {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("construction: {}: {error}", path.display()),
     }
 }
 

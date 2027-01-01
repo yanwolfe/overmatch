@@ -46,7 +46,8 @@
 //!
 //! A construction's [`Dressing`] adds what its law geometry does not hold: `<id>.dressing.ron` states
 //! what it wears and what each drawn part hangs on, and the shapes of the drawn parts are in its
-//! `<id>.view.glb` ([`super::drawn`]). View only: a process that draws nothing opens neither.
+//! `<id>.view.glb` ([`super::drawn`]). What its crushed bricks leave is in `<id>.halves.ron` ([`Halves`]).
+//! View only: a process that draws nothing opens none of them.
 //!
 //! A coated part's ORIGINAL EXTERIOR — a face on one of its element's planes that other
 //! elements and the ground do not cover whole ([`covered`]) — wears its coat on the sides that has
@@ -87,6 +88,7 @@ use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
 use crate::debris::{Drove, Moved, PresentationClock, StepShown};
+use crate::fill::{Raising, Runs, ShownFill, run_out};
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
@@ -99,14 +101,27 @@ use self::crumbs::Gave;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
+mod halves;
 /// A house's windows and doors.
 pub(crate) mod joinery;
 /// Thin wood that a track presses flat.
 pub(crate) mod pressed;
 mod relief;
 mod wood;
+pub(crate) use halves::Halves;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
 use wood::{Cut, Far, Limb, Sheath, Wood};
+
+/// What a construction's view files hold, each `None` where there is none.
+#[derive(Clone, Copy)]
+pub(crate) struct Files<'a> {
+    /// `<id>.dressing.ron`, which every construction has.
+    pub(crate) dressing: &'a str,
+    /// `<id>.view.glb`.
+    pub(crate) shapes: Option<&'a [u8]>,
+    /// `<id>.halves.ron`.
+    pub(crate) halves: Option<&'a str>,
+}
 
 /// `<id>.dressing.ron` as authored or baked (module doc).
 #[derive(Debug, Deserialize)]
@@ -198,6 +213,7 @@ pub(crate) struct Dressing {
     /// Per element: the planes of its hull that wear a coat, and what lies there.
     coats: Vec<Vec<((Vec3, f32), Cover)>>,
     crown: Crown,
+    halves: Halves,
 }
 
 /// A coat on a hull face.
@@ -271,33 +287,34 @@ const ON_PLANE_MIN_COS: f32 = 0.99;
 type Paired<'a, T> = Vec<(&'a str, &'a Patch, T)>;
 
 impl Dressing {
-    /// A construction drawn bare: no coat and no crown.
+    /// A construction drawn bare: no coat and no crown, and no half-size piece in its rubble.
     #[cfg(test)]
     pub(crate) fn bare(layout: &Layout) -> Self {
         Self {
             coats: vec![Vec::new(); layout.element_blocks.len()],
             crown: Crown::Bare,
+            halves: Halves::none(layout),
         }
     }
 
-    /// The coats and crown that `text`, a dressing file, declares for the construction `asset` laid out as
-    /// `layout`, whose own text is `construction`, in the shapes of its `view` file. Refuses a coat beside
-    /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, kites on a
-    /// crown that has no twigs, and what [`coats`], [`Twigs::resolve`], [`Limb::resolve`],
-    /// [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the file `blamed` for
-    /// it, what [`drawn::View::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`],
-    /// [`Kite::resolve`] and [`Cut::resolve`] refuse.
+    /// The coats, crown and halves that `files` declare for the construction `asset` laid out as `layout`,
+    /// whose own text is `construction`. Refuses a coat beside limbs, a crown without the view file that
+    /// draws it, a view file its crown is not drawn by, kites on a crown that has no twigs, and what
+    /// [`coats`], [`Twigs::resolve`], [`Limb::resolve`], [`refuse_bricks`], [`joinery::Joinery::resolve`],
+    /// [`tint`] and [`Halves::resolve`] refuse; and, naming the file `blamed` for it, what
+    /// [`drawn::View::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`], [`Kite::resolve`] and
+    /// [`Cut::resolve`] refuse.
     pub(crate) fn resolve(
-        text: &str,
-        view: Option<&[u8]>,
+        files: Files,
         construction: &str,
         asset: &ConstructionAsset,
         layout: &Layout,
         blamed: ShapeFile,
     ) -> Result<Self, String> {
-        let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
+        let file: DressingFile =
+            ron::from_str(files.dressing).map_err(|error| error.to_string())?;
         let refused = |error: String| blamed.refused(&asset.id, &error);
-        let mut view = (view.map(drawn::View::read).transpose()).map_err(refused)?;
+        let mut view = (files.shapes.map(drawn::View::read).transpose()).map_err(refused)?;
         let mut shapes = || view.take().ok_or_else(|| refused("there is none".into()));
         let limb = |part: &str, patch: &Patch, held: HeldBy, wear: Wear| {
             let faces =
@@ -412,6 +429,7 @@ impl Dressing {
         Ok(Self {
             coats: coats(&file.coats, asset, layout)?,
             crown,
+            halves: Halves::resolve(files.halves, &asset.id, layout)?,
         })
     }
 
@@ -998,6 +1016,12 @@ fn on_its_sheet(patch: &Patch, wear: Wear) -> Result<(), String> {
     }
 }
 
+/// The triangles of a convex face of `corners` corners, which run counter-clockwise seen from outside:
+/// a fan from the first.
+fn fan(corners: usize) -> Vec<[usize; 3]> {
+    (2..corners).map(|k| [0, k - 1, k]).collect()
+}
+
 impl Faces {
     /// What `patches` draw, each under its name in what it wears, as dark as its shades say and with its share of the
     /// sky in its colour's fourth number: what the view file calls `shape`. Refuses a shape with no triangle, and
@@ -1055,9 +1079,22 @@ impl Faces {
         (tag, skin): (f32, Skin),
     ) {
         let vertices: Vec<(Vec3, Vec3)> = corners.iter().map(|&p| (p, n)).collect();
-        // Corners run counter-clockwise seen from outside: a fan from the first.
-        let fan: Vec<[usize; 3]> = (2..corners.len()).map(|k| [0, k - 1, k]).collect();
+        let fan = fan(corners.len());
         self.polygon(n, &vertices, &fan, look, offset, (tag, skin));
+    }
+
+    /// One plain face of outward normal `n` where its matter was broken open, its corners
+    /// counter-clockwise seen from outside, drawn `offset` back.
+    fn cut(&mut self, n: Vec3, corners: &[Vec3], look: &ElementLook, offset: Vec3, tag: f32) {
+        let vertices: Vec<(Vec3, Vec3)> = corners.iter().map(|&p| (p, n)).collect();
+        self.polygon(
+            n,
+            &vertices,
+            &fan(corners.len()),
+            look,
+            offset,
+            (tag, Skin::Core),
+        );
     }
 
     /// A face of outward normal `n` in its element's `look`: its `vertices` (where drawn, asset
@@ -1662,7 +1699,7 @@ impl Specimens<'_, '_> {
     /// Under the warm-up's `rig`: a placed mesh in the shared surface, in each that a kind brings, and in a
     /// [`holed`] copy of every one that is opaque, since the others have its pipelines already; one crack
     /// strip; and one pane.
-    /// [`Faces::mesh`] and [`Strips::mesh`] give every construction, whole or broken, a fallen piece and
+    /// [`Faces::mesh`] and [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a half and
     /// every crack the vertex layouts drawn here.
     fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, rig: Entity) {
         let Some(look) = &self.look else {
@@ -1741,8 +1778,9 @@ struct OwnMesh {
 
 /// Present the record up to the presentation clock ([`PresentationClock`]: the interpolation cursor on a
 /// replica, the sim tick elsewhere), so a break appears when the round that made it is drawn
-/// arriving (ADR-0037), and redraw every construction whose shown shape moved. Small rubble and the
-/// sounds of it are told what broke ([`crumbs::BreakShown`]).
+/// arriving (ADR-0037), and redraw every construction whose shown shape moved. The rubble of each
+/// crushed chunk starts to run out here ([`Raising`]). Small rubble and the sounds of it are told what broke
+/// ([`crumbs::BreakShown`]).
 fn present_record(
     record: Res<Record>,
     clock: Res<PresentationClock>,
@@ -1758,6 +1796,7 @@ fn present_record(
         Without<Piece>,
     >,
     mut breaks: MessageWriter<crumbs::BreakShown>,
+    mut rubble: Raising,
     mut commands: Commands,
 ) {
     let reset = presented.0 != record.generation;
@@ -1770,6 +1809,7 @@ fn present_record(
                 holes.set_if_neq(ShownHoles::default());
             }
         }
+        rubble.clear();
         *presented = (record.generation, 0, 0);
     }
     assert!(
@@ -1825,11 +1865,13 @@ fn present_record(
                 .map(|(j, gave)| crumbs::Broke::Joint(j, gave))
                 .for_each(&mut tell);
             match event {
-                Event::Crushed(c, lay) => {
+                Event::Crushed(c, lay, level) => {
                     let pose = lay.pose().expect(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
-                    tell(crumbs::Broke::Chunk(usize::from(c), pose.to_isometry()));
+                    let c = usize::from(c);
+                    let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
                 }
                 Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
                 Event::Hole(c, hole) => {
@@ -1889,7 +1931,7 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
                 false => (j, Gave::PartedLater),
             })
             .collect(),
-        Event::Dust(c) | Event::Crushed(c, _) => {
+        Event::Dust(c) | Event::Crushed(c, ..) => {
             let c = usize::from(c);
             let of = |&j: &usize| {
                 let joint = &layout.joints[j];
@@ -2479,6 +2521,8 @@ pub(crate) struct ViewSet;
 /// the fallen groups dressed and shown, then the broken constructions redrawn around them.
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
+        .init_resource::<ShownFill>()
+        .init_resource::<Runs>()
         .add_message::<crumbs::BreakShown>()
         .add_message::<pressed::SoleLaid>()
         .add_message::<StepShown>()
@@ -2499,6 +2543,7 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 present_record,
+                run_out,
                 dress_pieces,
                 show_pieces,
                 pressed::press,
@@ -2535,6 +2580,7 @@ pub(crate) mod tests {
     use crate::construction::tests::{
         material_renamed, shipped_house, shipped_house_with, shipped_kinds,
     };
+    use crate::track::terrain::TrackField;
     use crate::warm_up::Pipeline;
 
     fn float3(mesh: &Mesh, id: MeshVertexAttribute) -> &[[f32; 3]] {
@@ -2782,6 +2828,9 @@ pub(crate) mod tests {
             .id();
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
+        world.init_resource::<ShownFill>();
+        world.init_resource::<Runs>();
+        world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         assert!(world.get::<ShownShape>(root).is_none());
@@ -2797,6 +2846,61 @@ pub(crate) mod tests {
                 .0
                 .swapped[0]
         );
+    }
+
+    /// EVERY MACHINE SHOWS THE RUBBLE THE AUTHORITY'S TRACKS STAND ON: one that saw the chunks crushed
+    /// and one that reads them from the record it joined with. A belt would else be drawn in the rubble
+    /// or over it. Mutants: the level read before the pour; the chunk placed about its construction's
+    /// origin; a surface that adds what it should raise.
+    #[test]
+    fn every_machine_shows_the_rubble_the_authority_poured() {
+        use crate::construction::breakage::Entry;
+        use crate::debris::press::tests::{ground, two_crushed};
+        use crate::fill::{Fill, NODE};
+        let (kind, authority) = two_crushed();
+        let poured = &authority.world().resource::<Fill>().surface;
+        let entries = &authority.world().resource::<Record>().entries;
+        let wire = postcard::to_allocvec(entries).unwrap();
+        let entries: Vec<Entry> = postcard::from_bytes(&wire).unwrap();
+        let construction = entries[0].construction;
+        let shown = |frames: Vec<&[Entry]>| {
+            let mut world = World::new();
+            world.insert_resource(PresentationClock::At {
+                tick: u32::MAX / 2,
+                overstep: 0.0,
+            });
+            world.init_resource::<Record>();
+            world.init_resource::<Messages<crumbs::BreakShown>>();
+            world.init_resource::<ShownFill>();
+            world.init_resource::<Runs>();
+            world.insert_resource(ground());
+            world.spawn((
+                MapInstance {
+                    id: "fixture".to_owned(),
+                    ordinal: construction,
+                },
+                Breakage::new(kind.clone(), construction),
+            ));
+            let mut frame = Schedule::default();
+            frame.add_systems((present_record, run_out).chain());
+            for entries in frames {
+                (world.resource_mut::<Record>().entries).extend_from_slice(entries);
+                frame.run(&mut world);
+            }
+            (world.remove_resource::<ShownFill>()).expect("the view shows the rubble")
+        };
+        let (seen, joined) = (shown(entries.chunks(1).collect()), shown(vec![&entries]));
+        // Fixture: the slabs lie within 8 m of (50, 0).
+        let middle = IVec2::new((50.0 / NODE) as i32, 0);
+        let mut met = 0;
+        for k in 0..64 * 64 {
+            let node = middle + IVec2::new(k % 64, k / 64) - 32;
+            let here = poured.raised(node);
+            met += usize::from(here.is_some());
+            assert_eq!(seen.0.raised(node), here, "seen at {node}");
+            assert_eq!(joined.0.raised(node), here, "joined at {node}");
+        }
+        assert!(met > 0, "fixture: rubble stands");
     }
 
     /// Even unpresented future entries are append-only. Presentation may reset only on a new
@@ -2817,6 +2921,9 @@ pub(crate) mod tests {
         });
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
+        world.init_resource::<ShownFill>();
+        world.init_resource::<Runs>();
+        world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         world.resource_mut::<Record>().entries.clear();
@@ -3625,9 +3732,9 @@ pub(crate) mod tests {
 
     /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES AMONG THOSE OF THE UNCULLED [`Specimens`],
     /// or the warm-up that spawns them leaves the player's first break to stall: a construction whole,
-    /// then holed, its cracks and a plain fallen piece, against the specimens of the construction
-    /// standing whole, one bare, and one drawn in limbs with twigs and without. The fates, cracks and
-    /// hole are ASSUMED fixture state, set directly rather than reached by law.
+    /// then holed, its cracks, a plain fallen piece and a half-size one, against the specimens of the
+    /// construction standing whole, one bare, and one drawn in limbs with twigs and without. The fates,
+    /// cracks and hole are ASSUMED fixture state, set directly rather than reached by law.
     #[test]
     fn constructions_draw_nothing_the_specimens_lack() {
         let mut plain = stem();
@@ -3696,12 +3803,21 @@ pub(crate) mod tests {
         schedule.add_systems((dress_pieces, show_pieces, redraw).chain());
         schedule.run(&mut world);
 
+        let brick = shipped_house();
+        let (c, part) = (0..brick.layout.blocks.len())
+            .find_map(|c| Some((c, brick.dressing().halves.of_chunk(c).first()?)))
+            .expect("a crushed chunk of the brick house leaves halves");
+        let half = halves::half_mesh(&brick, c, part, Vec3::ZERO);
+        let half = world.resource_mut::<Assets<Mesh>>().add(half);
+        let worn = world.resource::<Look>().worn_by(&brick).clone();
+        world.spawn((Mesh3d(half), MeshMaterial3d(worn)));
+
         let specimens = pipelines::<With<NoFrustumCulling>>(&mut world);
         drawn.extend(pipelines::<Without<NoFrustumCulling>>(&mut world));
         assert_eq!(
             drawn.len(),
-            4,
-            "the construction whole; then it, its cracks and the piece"
+            5,
+            "the construction whole; then it, its cracks, the piece and a half"
         );
         for key in &drawn {
             assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");
@@ -3765,6 +3881,7 @@ pub(crate) mod tests {
         let mut app = App::new();
         shared_look(app.world_mut());
         app.init_resource::<Record>()
+            .init_resource::<TrackField>()
             .insert_resource(crate::ClientReplica);
         plugin(&mut app);
         let (e, range) = chunked_element(&kind);
@@ -4021,9 +4138,20 @@ pub(crate) mod tests {
         text: &str,
         drawn: Option<&drawn::View>,
     ) -> Result<Dressing, String> {
-        let view = drawn.map(drawn::View::write);
-        let (asset, layout) = (&kind.asset, &kind.layout);
-        Dressing::resolve(text, view.as_deref(), "", asset, layout, ShapeFile::Baked)
+        let (shapes, halves) = (drawn.map(drawn::View::write), unhalved(&kind.layout));
+        let files = Files {
+            dressing: text,
+            shapes: shapes.as_deref(),
+            halves: Some(&halves),
+        };
+        Dressing::resolve(files, "", &kind.asset, &kind.layout, ShapeFile::Baked)
+    }
+
+    /// Fixture: the halves of a construction laid out as `layout`, whose chunks leave none.
+    fn unhalved(layout: &Layout) -> String {
+        let laid = (0..layout.blocks.len()).filter(|&c| layout.laid_of_units(c));
+        let rows = laid.map(|c| format!("(chunk: {}, parts: []),", layout.chunks[c]));
+        format!("[{}]", rows.collect::<String>())
     }
 
     /// The outline in the twig picture `path` of each spray that a shipped kind's kites wear, each once:
@@ -4148,7 +4276,7 @@ pub(crate) mod tests {
         let (kind, firsts) = crowned((*shipped_house()).clone(), &[fallen, dusted]);
         let kind = std::sync::Arc::new(kind);
         let mut app = App::new();
-        app.add_plugins(plugin);
+        app.add_plugins(plugin).init_resource::<TrackField>();
         let world = app.world_mut();
         shared_look(world);
         let worn = world.resource::<Look>().worn_by(&kind).clone();

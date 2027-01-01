@@ -17,6 +17,7 @@ pub(crate) struct BoundaryWall;
 
 use crate::Layer;
 use crate::assets::PresentationLoads;
+use crate::fill::ShownFill;
 
 /// The world's construction generation. Streamed environment pieces belong to exactly this
 /// generation; consumers must not resolve an older piece against a newly constructed map.
@@ -58,6 +59,7 @@ pub(crate) fn reconstruct(world: &mut World) {
             "environment roots have disjoint ownership"
         );
     }
+    crate::fill::reconstruct(world);
     if let Some(mut record) = world.get_resource_mut::<crate::construction::breakage::Record>() {
         *record = crate::construction::breakage::Record {
             generation: record.generation.wrapping_add(1),
@@ -710,11 +712,27 @@ pub(crate) fn terrain_met(
     )
 }
 
-/// How far a ball of `radius` goes along `ray` before it touches the terrain ([`terrain_met`]), and
-/// `max` when it touches none (sky / above the horizon).
-pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+/// How far a ball of `radius` goes along `ray` before it touches the shown `rubble`, which has no far
+/// side either; `None` when it does not within `max`.
+pub(crate) fn rubble_met(rubble: &ShownFill, radius: f32, ray: Ray3d, max: f32) -> Option<f32> {
+    // The ball's lowest point alone: against rubble that rises 1 in 2 the rest of it dips an eighth
+    // of `radius` in (DERIVED).
+    let sole = ray.origin - Vec3::Y * radius;
+    rubble.0.cast(sole, *ray.direction, max)
+}
+
+/// How far a ball of `radius` goes along `ray` before it touches the terrain ([`terrain_met`]) or the
+/// shown `rubble` ([`rubble_met`]), and `max` when it touches neither (sky / above the horizon).
+pub(crate) fn ground_distance(
+    spatial: &SpatialQuery,
+    rubble: &ShownFill,
+    radius: f32,
+    ray: Ray3d,
+    max: f32,
+) -> f32 {
     (terrain_met(spatial, radius, ray, max).iter())
         .map(|hit| hit.distance)
+        .chain(rubble_met(rubble, radius, ray, max))
         .fold(max, f32::min)
 }
 
@@ -773,7 +791,7 @@ pub(crate) mod tests {
                 app.world_mut()
                     .run_system_once(move |spatial: SpatialQuery| {
                         orbit_body(pivot, forward, ORBIT_FAR, |ray, max| {
-                            ground_distance(&spatial, radius, ray, max)
+                            ground_distance(&spatial, &ShownFill::default(), radius, ray, max)
                         })
                     })
                     .unwrap()

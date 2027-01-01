@@ -55,14 +55,12 @@ impl Authored {
     /// Its dressing in the shapes of `view`.
     fn worn(&self, view: &[u8]) -> Result<Dressing, String> {
         let (asset, layout) = (&self.kind.asset, &self.kind.layout);
-        Dressing::resolve(
-            &self.dressing,
-            Some(view),
-            &self.construction,
-            asset,
-            layout,
-            ShapeFile::Baked,
-        )
+        let files = Files {
+            dressing: &self.dressing,
+            shapes: Some(view),
+            halves: None,
+        };
+        Dressing::resolve(files, &self.construction, asset, layout, ShapeFile::Baked)
     }
 
     /// The kind, dressed.

@@ -12,7 +12,7 @@ The game's environment destruction, game state only. A plan; nothing is built. L
 |---|---|---|
 | **Coming apart**, one entry: chunk, pose, velocity, which part, what pushes it | `view/crumbs/apart.rs`. `Crushed` now, the whole chunk; `Dust` and `Hole` later, the struck part | the scatter in `Rubble::crush` |
 | **Clumps**, 1 to 7 bricks, about 18 a piece | Grouped from the wall's bond (`relief::Units`) at load, 10 to 20 ms (G), no file. Drawn as bricks in today's crumb table, with a mortar-coloured box inside | strewn bricks |
-| **Half-size pieces**, 2 to 4 a piece | Cut by the asset build into `<id>.dressing.ron`: 461 brick chunks in house and hall (M), 0.35 MB (G). Drawn as wall pieces are | nothing; the missing layer |
+| **Half-size pieces**, 2 to 4 a piece | Cut by the asset build into `<id>.halves.ron`: 461 brick chunks in house and hall (M), 0.35 MB (G). Drawn as wall pieces are | nothing; the missing layer |
 | **One solver** for both | `view/crumbs/bodies.rs`: the page's half-size law at 120 Hz, plus box against box. Reads drawn pieces, soles, hull and shown surface; nothing reads it | later, the crumbs' own motion |
 | **Settled block**, one a crushable material | Settled once by the asset build in the game's Avian: 12,156 bits, 267 KB (D). A bit is a box with knocked-in corners, which today's shader draws. Refused on load if its shapes changed | strewn bricks |
 | **Fine skin** | The branch's tile mesh, 8 to 16 cm lower | the smooth mound |
@@ -55,6 +55,23 @@ Shuttle, 12 starts an arm (M): 99 % of ticks 18.1 → 24.3 ms; over the 31.25 ms
 - **Breakage, 420.** #637's landing 1 takes the support question out of the tick. Both held to 1 ms: 19.3 (D).
 - **Contact solve, 1,453,** of which 1,195 in two starts. A contact patch costs what it does on main, but pieces have twice as many on the ground, 66 → 136 (D).
 
+Measured again with #637's Carry on main, the same shuttle, 11 starts an arm and about 53,600 ticks each (M; single starts range from 15 to 59 ms at 99 %):
+
+| | Main with Carry | + the rubble | + directions within 8° |
+|---|---|---|---|
+| Mean tick, ms | 5.6 | 7.3 | 7.5 |
+| 99 % of ticks, ms | 29.0 | 30.6 | 28.8 |
+| Ticks over 31.25 ms | 490 | 504 | 406 |
+| Ticks over 20 ms | 925 | 1,830 | 1,831 |
+| led by pricing walls | 837 | 870 | 448 |
+| led by the physics step | 40 | 859 | 1,284 |
+| Pricing walls, mean ms | 0.59 | 0.65 | 0.40 |
+| Contact points a tick | 188 | 397 | 446 |
+| Pieces awake a tick | 8 | 13 | 14 |
+| Contact points a piece awake | 22 | 31 | 31 |
+
+The physics step leads now: more pieces are awake, 1.7 times as many, and each has 1.4 times the contact points. First to try: a pour wakes every piece asleep over the cells that rose, at any height (`src/fill/world.rs`); wake only those whose own contact it changed.
+
 **A coarser net is not proposed.** At 0.5 m the 99 % fell from 31 to 28 ms (M, 6 starts), only because fewer pieces stayed awake; at equal awake pieces it saved nothing (+0.40 ms, −0.44 to +1.30). Resting on fewer points saved nothing either (+0.2 ± 0.9). No lever on the solve is proven. Next place to look: 65 of the 93 pieces awake in its slow ticks hang together with a tank (M).
 
 This does not hold up landing 1: 24.3 ms is inside the budget, the mean is 9.2 against a bar of 18.75.
@@ -64,9 +81,10 @@ This does not hold up landing 1: 24.3 ms is inside the budget, the mean is 9.2 a
 The branch, 2,400 lines, took one bay 30 hours, hosted runs included (M); prices are G from that.
 
 **1. It breaks, and leaves a middle layer** (one bay, 1 to 1.5 days). The branch merged with main; coming apart, clumps, halves, dust, sound; the mound rises over the run-out. Strewn bricks stay as stand-in. As its own commit: the 8° directions and a new pricing run.
-- *Files:* `apart.rs`, `bodies.rs`, `crumbs.rs`, `heap.rs`, `view.rs`, `bounded.rs`, `warm_up.rs`, `tools/src/construction/`, dressings. *Goes:* the surface's jump.
+- *Files:* `apart.rs`, `bodies.rs`, `crumbs.rs`, `heap.rs`, `view.rs`, `bounded.rs`, `warm_up.rs`, `tools/src/construction/`, the halves. *Goes:* the surface's jump.
 - *Check:* the owner drives it. Tests: parts never exceed the chunk's volume; none leaves faster than what struck it, plus bounce; at rest nothing moves; the shown surface ends at the server's.
 - *Risk:* nine files conflict with main (M). Clumps may read as loose bricks: then the mortar box is wrong, not the solver.
+- *Dust is not in it.* It is raised and not seen, main's joint dust alike: the scene's 16 puffs all go to the falling wall's joints, a crushed piece waits 1.4 s for one or gets none (M), a puff covers 4 to 7 % of its square at half its life (M), and it is darker than sunlit brick. It goes to the effects' baked volumes, for joints and crushed pieces together.
 
 **2. Every size** (one bay, a day). Settled block, lowered skin, run-out, treading, distance.
 - *Files:* bake in `tools/`, its asset, `draw.rs`, `crumb_mesh.wesl`, `heap.rs`, `crumbs.rs`. *Goes:* strewn bricks, `broken_share`, `layer`, the crumbs' motion laws.

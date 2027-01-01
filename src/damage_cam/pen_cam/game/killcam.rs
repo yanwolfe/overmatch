@@ -73,6 +73,7 @@ use crate::damage_cam::delivery::{
 };
 use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::TankLife;
+use crate::fill::ShownFill;
 use crate::kind::Kind;
 use crate::overlay::{Overlay, OverlaySet, Overlays};
 use crate::render_policy::CameraProfile;
@@ -320,6 +321,7 @@ pub(super) fn wire(app: &mut App) {
     app.init_resource::<Victim>()
         .init_resource::<KillCamGate>()
         .init_resource::<CameraCaptive>()
+        .init_resource::<ShownFill>()
         .configure_sets(
             Update,
             KillCamGateSet
@@ -789,13 +791,14 @@ fn end_run(
 /// profile in the lesson.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the captive camera's pose: the run, the settings, the ground query, the victim and the other tanks, the views and the camera"
+    reason = "the captive camera's pose: the run, the settings, the ground, the victim and the other tanks, the views and the camera"
 )]
 fn place(
     captive: Res<CameraCaptive>,
     victim: Res<Victim>,
     settings: Option<Res<Settings>>,
     spatial: SpatialQuery,
+    rubble: Res<ShownFill>,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     others: Query<&Transform, (With<Tank>, Without<PlayerView>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
@@ -838,7 +841,7 @@ fn place(
     );
     let lens = eye.unaided(view.fov);
     let body = orbit_body(centre, forward, run.radius, |ray, max| {
-        ground_distance(&spatial, eye_ball(lens), ray, max)
+        ground_distance(&spatial, &rubble, eye_ball(lens), ray, max)
     });
     let want = Transform::from_translation(body).with_rotation(look);
     if *transform != want {

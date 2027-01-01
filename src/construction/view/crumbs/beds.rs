@@ -4,9 +4,10 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+use super::bodies::Body;
 use super::draw::{BATCH, BATCHES};
-use super::{CAPACITY, Crumb, Place};
-use crate::vfx::RubbleDust;
+use super::{CAPACITY, Crumb, Part, Place};
+use crate::fill::ShownGround;
 
 /// Resolution: the side of a terrain square, m: a belt's own width spans one or two, so it is
 /// handed few crumbs it does not meet.
@@ -20,7 +21,7 @@ fn square(at: Vec3) -> IVec2 {
     (at.xz() / SQUARE_M).floor().as_ivec2()
 }
 
-/// What carries a crumb.
+/// What carries a crumb; the air, one that runs out too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Bed {
     Air,
@@ -28,13 +29,16 @@ pub(super) enum Bed {
     Chunk(usize, usize),
     /// One square of the terrain.
     Ground(IVec2),
+    /// The body of this number.
+    Body(u32),
 }
 
 impl Bed {
     /// What carries `crumb`; nothing carries a lost one.
     fn of(crumb: &Crumb) -> Option<Self> {
         match crumb.place {
-            Place::Air(_) => Some(Self::Air),
+            Place::Air(_) | Place::Out(_) => Some(Self::Air),
+            Place::Part(part) => Some(Self::Body(part.body)),
             Place::On(rest) => Some(Self::Chunk(rest.site, rest.chunk)),
             Place::Ground => Some(Self::Ground(square(crumb.at))),
             Place::Lost => None,
@@ -95,13 +99,50 @@ impl Crumbs {
         }
     }
 
-    /// Once the table is over full, keep the [`KEPT`] crumbs nearest `eye` and raise the dust the
-    /// others held. The rest keep their order, so what was shed together shares a batch still.
-    pub(super) fn make_room(
-        &mut self,
-        eye: impl FnOnce() -> Vec3,
-        raise: &mut impl FnMut(RubbleDust),
-    ) {
+    /// Move `body`'s bricks with it.
+    pub(super) fn carry(&mut self, body: &Body) {
+        let bed = Bed::Body(body.id);
+        let own = self.beds.remove(&bed).unwrap_or_default();
+        for &i in &own {
+            let crumb = &mut self.all[i];
+            let Place::Part(part) = crumb.place else {
+                unreachable!("only its own bricks are filed under a body");
+            };
+            crumb.at = body.drawn * part.at;
+            crumb.turn = body.drawn.rotation * part.turn;
+            self.redraw(i);
+        }
+        if !own.is_empty() {
+            self.beds.insert(bed, own);
+        }
+    }
+
+    /// `body` is crushed: its bricks over the rubble fall, and the rest of it is rubble.
+    pub(super) fn loosen(&mut self, body: &Body, ground: ShownGround) {
+        for i in self.beds.remove(&Bed::Body(body.id)).unwrap_or_default() {
+            let crumb = &mut self.all[i];
+            let brick = matches!(crumb.place, Place::Part(Part { brick: true, .. }));
+            crumb.place = if brick && crumb.at.y > ground.height_at(crumb.at.xz()) {
+                Place::falling(body.velocity_at(crumb.at))
+            } else {
+                Place::Lost
+            };
+            self.file(i);
+            self.redraw(i);
+        }
+    }
+
+    /// What `bed` carries is drawn no more.
+    pub(super) fn hide(&mut self, bed: Bed) {
+        for i in self.beds.remove(&bed).unwrap_or_default() {
+            self.all[i].place = Place::Lost;
+            self.redraw(i);
+        }
+    }
+
+    /// Once the table is over full, keep the [`KEPT`] crumbs nearest `eye`. They keep their order, so
+    /// what was shed together shares a batch still.
+    pub(super) fn make_room(&mut self, eye: impl FnOnce() -> Vec3) {
         if self.all.len() <= CAPACITY {
             return;
         }
@@ -112,13 +153,7 @@ impl Crumbs {
         };
         let mut reach: Vec<f32> = self.all.iter().map(far).collect();
         let (_, &mut edge, _) = reach.select_nth_unstable_by(KEPT, f32::total_cmp);
-        self.all.retain_mut(|crumb| {
-            let kept = far(crumb) < edge;
-            if !kept && let Some(dust) = crumb.dust() {
-                raise(dust);
-            }
-            kept
-        });
+        self.all.retain(|crumb| far(crumb) < edge);
         self.beds.clear();
         for i in 0..self.all.len() {
             self.file(i);
@@ -132,11 +167,10 @@ mod tests {
     use super::super::matter;
     use super::*;
 
-    /// MAKING ROOM KEEPS THE NEAREST, EACH FILED ONCE UNDER WHAT CARRIES IT, and raises what the
-    /// others held of dust. A crumb filed under the index it had before is moved by another's shoe,
+    /// MAKING ROOM KEEPS THE NEAREST, EACH FILED ONCE UNDER WHAT CARRIES IT. A crumb filed under the index it had before is moved by another's shoe,
     /// and one filed nowhere is never visited again.
     #[test]
-    fn making_room_keeps_the_nearest_filed_and_raises_the_others_dust() {
+    fn making_room_keeps_the_nearest_filed() {
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
         let mut crumbs = Crumbs::default();
         // Fixture: one past the room there is, the farthest first, a metre apart.
@@ -147,15 +181,12 @@ mod tests {
                 stands_for_kg: 0.0,
                 half: Vec3::splat(0.05),
                 colour: [0.0; 3],
-                dust_m3: 0.001,
                 at: Vec3::X * i as f32,
                 turn: Quat::IDENTITY,
                 place: Place::Ground,
             });
         }
-        let mut raised = 0;
-        crumbs.make_room(|| Vec3::ZERO, &mut |_: RubbleDust| raised += 1);
-        assert_eq!(raised, CAPACITY + 1 - KEPT);
+        crumbs.make_room(|| Vec3::ZERO);
         assert_eq!(crumbs.all.len(), KEPT);
         assert!(crumbs.all.iter().all(|crumb| crumb.at.x < KEPT as f32));
         let mut filed: Vec<usize> = Vec::new();

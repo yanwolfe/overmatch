@@ -26,8 +26,9 @@
 #                                    and the content digest; both panic without it
 #   constructions/**/*.construction.ron
 #                                    ConstructionLibrary::load and the content digest read the
-#                                    admitted geometry on every peer. `*.dressing.ron` and `*.view.glb`
-#                                    beside it, and trees/, hold how a kind looks; no server reader.
+#                                    admitted geometry on every peer. `*.dressing.ron`, `*.view.glb` and
+#                                    `*.halves.ron` beside it, and trees/, hold how a kind looks and what
+#                                    its rubble shows; no server reader.
 #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)

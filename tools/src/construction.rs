@@ -15,7 +15,9 @@
 //! A construction the game does not draw as its hulls has its shapes beside its spec
 //! (`<id>.drawn.glb`, [`Drawn`]). The bake cuts those that break along its chunks and writes the
 //! `<id>.view.glb` the game reads, and, for a tree, its dressing, whose spec says what it wears; every
-//! other construction's dressing is authored. All of a spec's files are written or none ([`bake_to`]).
+//! other construction's dressing is authored. One with a chunk laid of units also gets the parts such a chunk
+//! may break into, in its `<id>.halves.ron` ([`halves`]). All of a spec's files are written or none
+//! ([`bake_to`]).
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +31,7 @@ pub mod contact;
 pub mod fracture;
 mod gap;
 pub mod geom;
+mod halves;
 pub mod spec;
 pub mod tree;
 
@@ -425,9 +428,23 @@ impl std::error::Error for BakeError {
     }
 }
 
+/// Refuses a file at `path` that the bake has nothing to write to, which the game would go on reading: `why`
+/// it has not, and what to do.
+fn refuse_left(path: PathBuf, why: &str) -> Result<(), BakeError> {
+    match path.try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(BakeError::Admission(format!("{}: {why}", path.display()))),
+        Err(source) => Err(BakeError::Io {
+            path,
+            operation: "look for a file baked before",
+            source,
+        }),
+    }
+}
+
 /// The files of `spec`'s bake under `root` and their bytes, admitted by the game's gate; its
-/// construction. Refuses a view file there of a spec with no shapes beside it, which the game would go on
-/// drawing.
+/// construction. Refuses a view file there of a spec with no shapes beside it, and halves of one that no
+/// longer holds a chunk laid of units ([`refuse_left`]).
 fn baked(
     root: &Path,
     spec: &Spec,
@@ -435,33 +452,41 @@ fn baked(
     let refused = |err: String| BakeError::Admission(format!("{}: {err}", spec.path));
     let asset = bake(&spec.construction, schema::substance_density).map_err(refused)?;
     let id = &spec.construction.id;
+    let halves = halves::text(&spec.construction, &spec.path).map_err(refused)?;
+    let parted = match &halves {
+        Some(halves) => {
+            within_budget(&spec.path, halves).map_err(BakeError::Admission)?;
+            Some((halves_path(root, id), halves.clone().into()))
+        }
+        None => {
+            refuse_left(
+                halves_path(root, id),
+                "no chunk of its construction is laid of units: delete it",
+            )?;
+            None
+        }
+    };
     let Some(Drawing {
         drawn,
         gaps_m,
         dressing,
     }) = &spec.drawing
     else {
-        let view = view_path(root, id);
-        match view.try_exists() {
-            Ok(false) => {}
-            Ok(true) => {
-                return Err(BakeError::Admission(format!(
-                    "{}: nothing it could be baked from is left: restore `{SPECS_DIR}/{id}{DRAWN_SUFFIX}`, \
-                     or delete it too",
-                    view.display()
-                )));
-            }
-            Err(source) => {
-                return Err(BakeError::Io {
-                    path: view,
-                    operation: "look for shapes baked before",
-                    source,
-                });
-            }
-        }
+        refuse_left(
+            view_path(root, id),
+            &format!(
+                "nothing it could be baked from is left: restore `{SPECS_DIR}/{id}{DRAWN_SUFFIX}`, \
+                 or delete it too"
+            ),
+        )?;
         let text = admitted(&asset, &spec.path).map_err(BakeError::Admission)?;
         within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
-        return Ok((asset, vec![(asset_path(root, id), text.into())]));
+        if let Some(halves) = &halves {
+            overmatch::construction::admit_halves(id, &text, halves)
+                .map_err(|err| BakeError::Admission(unadmitted(&spec.path, &err)))?;
+        }
+        let files = [(asset_path(root, id), text.into())];
+        return Ok((asset, files.into_iter().chain(parted).collect()));
     };
     let text = write(&asset, &spec.path);
     within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
@@ -476,13 +501,22 @@ fn baked(
         })?,
     };
     let cuts = cuts(&spec.construction).map_err(refused)?;
-    let view = overmatch::construction::admit_drawn(id, &text, &dressing, drawn, gaps_m, &cuts)
-        .map_err(|err| BakeError::Admission(unadmitted(&spec.path, &err)))?;
+    let view = overmatch::construction::admit_drawn(
+        id,
+        &text,
+        &dressing,
+        drawn,
+        gaps_m,
+        &cuts,
+        halves.as_deref(),
+    )
+    .map_err(|err| BakeError::Admission(unadmitted(&spec.path, &err)))?;
     let mut files = vec![
         (asset_path(root, id), text.into()),
         (view_path(root, id), view),
     ];
     files.extend(own.map(|own| (worn, own.into())));
+    files.extend(parted);
     Ok((asset, files))
 }
 
@@ -539,6 +573,12 @@ pub fn dressing_path(root: &Path, id: &str) -> PathBuf {
 /// Where the game reads the shapes construction `id` is drawn in from, under the repository root.
 pub fn view_path(root: &Path, id: &str) -> PathBuf {
     overmatch::construction::view_file(&root.join("assets"), id)
+}
+
+/// Where the game reads the parts construction `id`'s crushed chunks may leave from, under the repository
+/// root.
+pub fn halves_path(root: &Path, id: &str) -> PathBuf {
+    overmatch::construction::halves_file(&root.join("assets"), id)
 }
 
 /// The shapes beside a spec, and the sha256 of their file.

@@ -10,13 +10,13 @@
 //! ([`STEP_PAST`]), a roof along the look or a wall met end-on. The camera stands before it, and one
 //! remembered distance follows that place, in quickly and out slowly ([`Room`]); nothing else writes it.
 //! What is not in its way (a post, a beam, a wall crossed, its own tank) it only never stands in
-//! ([`Met::stand`]). The ground and the map's edge have no far side, so it follows them at once both
-//! ways, as the look tips. The wheel's distance stays the farthest it stands.
+//! ([`Met::stand`]). The ground, the rubble shown on it and the map's edge have no far side, so it
+//! follows them at once both ways, as the look tips. The wheel's distance stays the farthest it stands.
 //!
 //! A frame sweeps the ball along the line twice, lays it against what stands at either end, and casts
 //! [`SAMPLES`] rays, up to [`LOOKS`] times as many while the tank is hidden, all in the terrain layer.
-//! The loose pieces, as they are drawn, and the tanks are hulls tested here, since a net client has no
-//! colliders of theirs in that layer.
+//! The loose pieces, as they are drawn, and the tanks are hulls tested here, and the rubble is the
+//! surface shown, since a net client has no colliders of theirs in that layer.
 
 use avian3d::prelude::{Collider, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::entity::EntityHashMap;
@@ -30,10 +30,11 @@ use super::{
 };
 use crate::Layer;
 use crate::construction::view::DrawnPieces;
+use crate::fill::ShownFill;
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::track::oracle::HullField;
-use crate::world::{NoFarSide, terrain_met};
+use crate::world::{NoFarSide, rubble_met, terrain_met};
 
 /// Resolution: how finely the picture of the tank is sampled, across and up, each sample standing for as
 /// much of it. A post hides one column at most and a beam one row, which [`HIDDEN_SHARE`] lets pass; two
@@ -102,6 +103,7 @@ impl Met {
 pub(super) struct Surroundings<'w, 's> {
     spatial: SpatialQuery<'w, 's>,
     no_far_side: Query<'w, 's, (), NoFarSide>,
+    rubble: Res<'w, ShownFill>,
     pieces: DrawnPieces<'w, 's>,
     tanks: Query<'w, 's, (Entity, &'static Transform, &'static Kind), With<Tank>>,
     hulls: Local<'s, HullField>,
@@ -124,7 +126,9 @@ impl Surroundings<'_, '_> {
             let ball = Collider::sphere(line.ball);
             (self.spatial).shape_intersections(&ball, line.at(at), Quat::IDENTITY, &terrain)
         };
-        let mut ground = ORBIT_FAR;
+        let from_pivot = Ray3d::new(line.pivot, line.back);
+        let mut ground =
+            rubble_met(&self.rubble, line.ball, from_pivot, ORBIT_FAR).unwrap_or(ORBIT_FAR);
         let mut sides: EntityHashMap<[Option<f32>; 2]> = default();
         // What the ball is in at an end has no side there, whatever the sweep from that end says of it.
         for entity in touching(-PIVOT_AHEAD) {
@@ -202,6 +206,7 @@ impl Surroundings<'_, '_> {
                 let loose = (self.hulls).stretches(place, *toward, length, 0.0);
                 (solid.map(|hit| hit.distance).into_iter())
                     .chain(loose.map(|[near, _]| near.max(0.0)))
+                    .chain(self.rubble.0.cast(place, *toward, length))
                     .reduce(f32::min)
                     .map(|met| line.behind(place + toward * met))
             }))
@@ -367,6 +372,7 @@ mod tests {
     };
     use super::*;
     use crate::construction::view::drawn_box;
+    use crate::fill::Surface;
     use crate::sight::SightMode;
     use crate::tank::{Controlled, TankViews};
     use crate::tests::stand_box;
@@ -406,6 +412,7 @@ mod tests {
                 .init_resource::<AccumulatedMouseScroll>()
                 .init_resource::<Time>()
                 .init_resource::<SightMode>()
+                .init_resource::<ShownFill>()
                 .add_systems(Update, orbit_eye.pipe(place_orbit_camera));
             let world = app.world_mut();
             let camera = world
@@ -748,6 +755,57 @@ mod tests {
         }
     }
 
+    /// Rubble is ground to the camera: from the frame a heap stands behind the tank it stands before that,
+    /// its ball out of the rubble, and never beyond the heap, where the line is free again; and a heap
+    /// that the line passes over brings it in where that hides the tank.
+    /// Mutants: the line blind to rubble; the ball's own size left out; rubble that hides nothing.
+    #[test]
+    fn a_heap_behind_the_tank_holds_the_camera_before_it() {
+        // Fixture: from where on, behind the tank's middle, it is as high as the pivot (m).
+        const CREST: f32 = 12.0;
+        for pitch in [0.0, 5.0] {
+            let mut bed = Bed::new(0.0, pitch);
+            let line = bed.line(Vec3::ZERO);
+            let ridge = || Surface::ridge([CREST, CREST + 1.0], line.pivot.y, 0.5);
+            let heap = ridge();
+            let over = |eye: Vec3| {
+                (heap.facet(eye.xz())).map_or(f32::INFINITY, |(top, rise)| {
+                    (eye.y - top) / (1.0 + rise.length_squared()).sqrt()
+                })
+            };
+            let end = line.at(ORBIT_FAR);
+            assert!(
+                end.z > CREST && over(end) > line.ball,
+                "fixture: the line is free again behind the heap"
+            );
+            bed.frame(Vec3::ZERO);
+            bed.app.insert_resource(ShownFill(ridge()));
+            for step in 0..=40_u8 {
+                let (behind, eye) = bed.frame(Vec3::NEG_Z * 0.25 * f32::from(step));
+                // An eighth of the ball may dip in ([`rubble_met`]); slack: the cast's rounding.
+                assert!(
+                    eye.z < CREST && over(eye) > line.ball * 7.0 / 8.0 - SAME,
+                    "{pitch} up, step {step}: {behind} m behind, at {eye}, {} m over it",
+                    over(eye)
+                );
+            }
+        }
+
+        // Close behind the tank and as high, steep, so that the camera looks down over it.
+        let [_, high] = crate::kind::fixture().body().bounds();
+        let mut bed = Bed::new(0.0, -20.0);
+        let line = bed.line(Vec3::ZERO);
+        let heap = ShownFill(Surface::ridge([high.z + 1.5, high.z + 2.0], high.y, 8.0));
+        let back = Ray3d::new(line.pivot, line.back);
+        assert!(
+            rubble_met(&heap, line.ball, back, ORBIT_FAR).is_none(),
+            "fixture: the line passes over it"
+        );
+        bed.app.insert_resource(heap);
+        let (behind, eye) = bed.frame(Vec3::ZERO);
+        assert!(eye.z < high.z + 1.5, "{behind} m behind, at {eye}");
+    }
+
     /// A post on the camera's line is never in its way: the wheel takes the camera on out past one, and
     /// where it stops the camera in one, the camera stands before it.
     /// Mutants: a post taken for what is in the way; the camera left standing in one.
@@ -825,6 +883,7 @@ mod tests {
         let world = app.world_mut();
         world.init_resource::<AccumulatedMouseScroll>();
         world.init_resource::<SightMode>();
+        world.init_resource::<ShownFill>();
         let camera = world
             .spawn((
                 PlayerView,
@@ -871,7 +930,8 @@ mod tests {
                     let forward = Dir3::new(look * Vec3::NEG_Z).unwrap();
                     let kill_cam = (world.run_system_once(move |spatial: SpatialQuery| {
                         orbit_body(pivot, forward, ORBIT_FAR, |ray, max| {
-                            crate::world::ground_distance(&spatial, ball, ray, max)
+                            let bare = ShownFill::default();
+                            crate::world::ground_distance(&spatial, &bare, ball, ray, max)
                         })
                     }))
                     .unwrap();

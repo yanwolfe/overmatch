@@ -38,6 +38,7 @@ use bevy::prelude::*;
 
 use crate::aim::CommittedAim;
 use crate::aim::laying::GunnerPost;
+use crate::fill::ShownFill;
 use crate::firecontrol::Ranging;
 use crate::near_blur::Pupil;
 use crate::settings::Settings;
@@ -193,6 +194,7 @@ pub fn plugin(app: &mut App) {
     // The camera's `Pupil`, mounted by the module that spawns it.
     app.add_plugins(crate::near_blur::plugin);
     app.init_resource::<CameraCaptive>()
+        .init_resource::<ShownFill>()
         .configure_sets(
             PostUpdate,
             CaptiveCameraPlaced
@@ -847,6 +849,7 @@ mod tests {
         app.init_resource::<avian3d::collider_tree::ColliderTrees>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<Time>()
+            .init_resource::<ShownFill>()
             .init_resource::<SightMode>()
             .add_systems(Update, orbit_eye.pipe(place_orbit_camera));
         app.world_mut().spawn(PlayerView);
@@ -863,6 +866,7 @@ mod tests {
         world.init_resource::<avian3d::collider_tree::ColliderTrees>();
         world.init_resource::<AccumulatedMouseScroll>();
         world.init_resource::<Time>();
+        world.init_resource::<ShownFill>();
         world.init_resource::<SightMode>();
         let camera = world
             .spawn((

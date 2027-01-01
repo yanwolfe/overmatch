@@ -85,7 +85,7 @@ impl Diffable for Ledger {
     type Diff = Appended;
     /// Resolution: the entries the authority retains for a client still behind. A client further
     /// behind gets the whole ledger once, the deliberate outcome for that case. A longer history
-    /// costs authority memory, 32 B a diff (DERIVED from `Appended`'s layout), 1.0 MB at this
+    /// costs authority memory, 36 B a diff (DERIVED from `Appended`'s layout), 1.2 MB at this
     /// length, the longest the wrapping diff index allows. It costs bytes only to a client with
     /// most of the ledger past its cursor, whose run of diffs adds each entry's position (up to
     /// 3 B below 2097152 entries) and can outweigh the whole copy. The largest tick of the
@@ -495,6 +495,7 @@ mod tests {
         };
         let max = RecordJoint(u16::MAX);
         let lay = Lay::of(Vec3::ZERO, Quat::IDENTITY);
+        let level = crate::fill::Level::of(0.0);
         let unturned = Lay::of(Vec3::ZERO, Quat::from_vec4(Vec4::ZERO));
         for (bad, error) in [
             (
@@ -509,11 +510,11 @@ mod tests {
                 EntryError::OutsideLayout(1, Event::Dust(u16::MAX)),
             ),
             (
-                entry(Event::Crushed(u16::MAX, lay), 5),
-                EntryError::OutsideLayout(1, Event::Crushed(u16::MAX, lay)),
+                entry(Event::Crushed(u16::MAX, lay, level), 5),
+                EntryError::OutsideLayout(1, Event::Crushed(u16::MAX, lay, level)),
             ),
             (
-                entry(Event::Crushed(0, unturned), 5),
+                entry(Event::Crushed(0, unturned, level), 5),
                 EntryError::NoTurn(1, 0),
             ),
             (

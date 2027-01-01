@@ -82,6 +82,8 @@ mod drive_hud;
 /// Exact integer arithmetic over `f32` polynomials for bake embedding certificates and the
 /// corridor collector's parallel test: neither decision uses a tolerance.
 mod exact;
+/// Crushed masonry as ground: one height surface the tracks ride and pieces lie on.
+mod fill;
 /// The FNV-1a fold the compatibility tags are made with: the protocol's and the shot vocabulary's.
 mod fingerprint;
 /// Fire control: each round's range table, the range the player has set, and the lay that puts a
@@ -675,6 +677,18 @@ pub(crate) enum Layer {
     TrackSide,
     /// The belts' run faces (`track::contact::run_face`), meeting only loose pieces (`Debris`).
     TrackBelt,
+    /// Crushed rubble as loose pieces meet it ([`fill`]): the belts sample it, and a hull meets its
+    /// pressure.
+    Fill,
+}
+
+impl Layer {
+    /// Whether a collider on `layers` is ground to what lies on it: the terrain, or crushed rubble.
+    pub(crate) fn is_ground(layers: &avian3d::prelude::CollisionLayers) -> bool {
+        [Layer::Terrain, Layer::Fill]
+            .into_iter()
+            .any(|layer| layers.memberships.has_all(layer))
+    }
 }
 
 /// A non-zero, match-local identity assigned synchronously when a combatant spawns.

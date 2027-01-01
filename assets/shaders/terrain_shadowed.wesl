@@ -1,8 +1,8 @@
 // A `StandardMaterial` look that receives the terrain shadow (`src/terrain_shadow.rs`): bevy's own
 // forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch) with the field's visibility
-// multiplied into the sun's shadow. It draws the track belt (`BeltShoes`), the crumbs of small rubble, the
-// loose straw and the joinery. The forward-only game runs no meshlet, deferred or OIT pass and lays no
-// forward decal, so their branches are not carried.
+// multiplied into the sun's shadow. It draws the track belt (`BeltShoes`), the surface of crushed
+// rubble (`MoundShade`), the crumbs of small rubble, the loose straw and the joinery. The forward-only
+// game runs no meshlet, deferred or OIT pass and lays no forward decal, so their branches are not carried.
 
 import bevy_pbr::{
     render::{
@@ -17,10 +17,16 @@ import bevy_pbr::{
 @if(VISIBILITY_RANGE_DITHER)
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
-// A belt dresses its shoes and asks for its tank's contact shade by its block of the table; the others do
-// neither.
+// A belt dresses its shoes and asks for its tank's contact shade by its block of the table. Crushed
+// rubble is ground, and asks for that of every tank near, as the ground does. The crumbs do neither.
+@if(GROUND_CONTACT)
+import bevy_pbr::render::pbr_bindings;
+@if(GROUND_CONTACT)
+import super::contact::{ground_open, under_sky};
 @if(BELT_CONTACT)
 import super::contact::{part_open, under_sky};
+@if(MARK_CONTACT)
+import super::contact::ground_open;
 @if(BELT_CONTACT)
 import super::surface_noise::surface_sampler;
 @if(BELT_CONTACT)
@@ -59,6 +65,9 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
 @if(BELT_CONTACT) {
     under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
+}
+@if(GROUND_CONTACT) {
+    under_sky(&pbr_input, ground_open(pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
 }
 
     var out: FragmentOutput;

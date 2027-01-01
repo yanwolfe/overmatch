@@ -249,6 +249,21 @@ pub struct TerrainRayHit {
     pub normal: Vec3,
 }
 
+/// The surface of a cell of corner heights `[(0, 0), (1, 0), (0, 1), (1, 1)]`, x first, at `fu` and
+/// `fv` of its way along x and z: its height, and its rise over a whole cell along each.
+///
+/// The anti-diagonal split: below or on `fu + fv = 1` the plane through (0, 0), (1, 0), (0, 1),
+/// above it the plane through (1, 1), (1, 0), (0, 1): parry's two cell triangles.
+pub(crate) fn facet([h00, h10, h01, h11]: [f32; 4], fu: f32, fv: f32) -> (f32, Vec2) {
+    if fu + fv <= 1.0 {
+        let height = h00 + (h10 - h00) * fu + (h01 - h00) * fv;
+        (height, Vec2::new(h10 - h00, h01 - h00))
+    } else {
+        let height = h11 + (h10 - h11) * (1.0 - fv) + (h01 - h11) * (1.0 - fu);
+        (height, Vec2::new(h11 - h01, h11 - h10))
+    }
+}
+
 impl HeightGrid {
     /// Build from height samples in meters over `extent`; `samples.len()` must be `size * size`
     /// and `size >= 2`.
@@ -315,17 +330,12 @@ impl HeightGrid {
         let j0 = (v as usize).min(n - 2);
         let fu = u - i0 as f32;
         let fv = v - j0 as f32;
-        let h00 = self.sample(i0, j0);
-        let h10 = self.sample(i0 + 1, j0);
-        let h01 = self.sample(i0, j0 + 1);
-        let h11 = self.sample(i0 + 1, j0 + 1);
-        // The anti-diagonal split: below/on `fu + fv = 1` the plane through (h00, h10, h01),
-        // above it the plane through (h11, h10, h01) — exactly parry's two cell triangles.
-        if fu + fv <= 1.0 {
-            h00 + (h10 - h00) * fu + (h01 - h00) * fv
-        } else {
-            h11 + (h10 - h11) * (1.0 - fv) + (h01 - h11) * (1.0 - fu)
-        }
+        facet(self.cell(i0, j0), fu, fv).0
+    }
+
+    /// The corner samples of cell `(i, j)`, in [`facet`]'s order.
+    pub(crate) fn cell(&self, i: usize, j: usize) -> [f32; 4] {
+        [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].map(|(i, j)| self.sample(i, j))
     }
 
     /// Conservative maximum height (m) over the axis-aligned square of half-side `half` at world `(x, z)`.

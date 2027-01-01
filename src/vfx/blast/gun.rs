@@ -150,7 +150,7 @@ impl Blaster<'_> {
             return; // Nor has a place past the map's edge.
         }
         let look = look();
-        let above = muzzle.y - grid.height_at(muzzle.x, muzzle.z);
+        let above = muzzle.y - self.ground(muzzle.xz());
         let near = 1.0 - above.max(0.0) / (look.ring.under_m * size);
         if near <= 0.0 {
             return;
@@ -195,6 +195,7 @@ mod tests {
     use super::super::{grow_old, limit};
     use super::*;
     use crate::ballistics::{FireShellOrigin, ShotSource};
+    use crate::fill::ShownFill;
     use crate::ground_types::GroundTypes;
     use crate::guns::MuzzleBlast;
     use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid};
@@ -244,6 +245,7 @@ mod tests {
         }
         let mut app = App::new();
         app.init_resource::<Blasts>()
+            .init_resource::<ShownFill>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .insert_resource(HeightGrid::new([0.0; 4].into(), 2, FIXTURE_EXTENT))

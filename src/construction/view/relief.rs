@@ -111,17 +111,20 @@ static RELIEFS: LazyLock<BTreeMap<String, Relief>> =
 /// The units a construction is laid in, as its break faces show them: a joint of `mortar_linear`
 /// colour and `joint_m` wide on each bed plane every `course_m` (one through `course_phase_m`
 /// up), each head plane every `head_m` along an element's run and each leaf plane every `leaf_m`
-/// across its depth from its face, heads and leaves shifting `stagger` of a unit each course.
+/// across its depth from its face, heads and leaves shifting `stagger` of a unit each course. Every
+/// `headers_every`-th course is of headers, one head wide and two leaves deep; the others are of
+/// stretchers, two heads long and one leaf deep.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Units {
-    mortar_linear: Sourced<[f32; 3]>,
-    joint_m: Sourced<f32>,
-    course_m: Sourced<f32>,
-    course_phase_m: Sourced<f32>,
-    head_m: Sourced<f32>,
-    leaf_m: Sourced<f32>,
-    stagger: Sourced<f32>,
+pub(super) struct Units {
+    pub(super) mortar_linear: Sourced<[f32; 3]>,
+    pub(super) joint_m: Sourced<f32>,
+    pub(super) course_m: Sourced<f32>,
+    pub(super) course_phase_m: Sourced<f32>,
+    pub(super) head_m: Sourced<f32>,
+    pub(super) leaf_m: Sourced<f32>,
+    pub(super) stagger: Sourced<f32>,
+    pub(super) headers_every: Sourced<u32>,
 }
 
 /// Whether matter of `visual` tears along a grain: wood.
@@ -150,10 +153,10 @@ pub(crate) fn break_params(visual: &str) -> [Vec4; 3] {
     }
 }
 
-/// The mortar `visual`'s units are laid in; `None` for matter laid in none.
-pub(super) fn mortar_linear(visual: &str) -> Option<[f32; 3]> {
+/// The units `visual` is laid in; `None` for matter laid in none.
+pub(super) fn units(visual: &str) -> Option<&'static Units> {
     match RELIEFS.get(visual)? {
-        Relief::Rough { units, .. } => units.as_ref().map(|units| units.mortar_linear.0),
+        Relief::Rough { units, .. } => units.as_ref(),
         Relief::Torn { .. } => None,
     }
 }
@@ -886,6 +889,9 @@ impl Units {
                 "keep the joint narrower than course_m, head_m and leaf_m, or the break shows no unit"
                     .into(),
             ));
+        }
+        if self.headers_every.0 == 0 {
+            return Err(("units.headers_every", "use a whole number over 0".into()));
         }
         if (self.mortar_linear.0.iter()).any(|v| !(0.0..=1.0).contains(v)) {
             return Err(("units.mortar_linear", "use linear RGB in [0, 1]".into()));

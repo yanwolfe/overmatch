@@ -43,7 +43,7 @@ use avian3d::prelude::{
     PhysicsSchedule, PhysicsStepSystems,
 };
 
-use super::fracture::bound::{Push, Rationed, Scratch, Standing, Way, Yield, taken};
+use super::fracture::bound::{Push, Rationed, SAME_WAY, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::track::contact::{Ask, FixedMatter, HullMotion, Kept};
@@ -216,15 +216,14 @@ struct Touch {
 
 /// The ways a body moving at `velocity` under `acceleration` (both in the owner's frame) pushes
 /// the cells it meets at `touches`: along its travel, along the force that persists on it, and
-/// along each face it presses. Each push's lean is the mean over the points that lean its way.
+/// along each face it presses, those within [`SAME_WAY`] of one another as one: the first. Each
+/// push's lean is the mean over the points that lean its way.
 fn pushes(velocity: DVec3, acceleration: DVec3, touches: &[Touch]) -> Vec<Push> {
-    let mut ways: Vec<DVec3> = [velocity, acceleration]
-        .into_iter()
-        .filter_map(DVec3::try_normalize)
-        .collect();
-    for touch in touches {
-        if !ways.contains(&touch.into) {
-            ways.push(touch.into);
+    let bodily = [velocity, acceleration].into_iter();
+    let mut ways: Vec<DVec3> = Vec::new();
+    for way in (bodily.filter_map(DVec3::try_normalize)).chain(touches.iter().map(|t| t.into)) {
+        if !ways.iter().any(|known| known.dot(way) > SAME_WAY) {
+            ways.push(way);
         }
     }
     ways.into_iter()

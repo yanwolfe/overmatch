@@ -150,6 +150,7 @@ pub(super) mod tests {
                 .run_system_once(move |spatial: SpatialQuery| {
                     crate::world::ground_distance(
                         &spatial,
+                        &crate::fill::ShownFill::default(),
                         RADIUS,
                         Ray3d::new(Vec3::Y, direction),
                         distance * 2.0,

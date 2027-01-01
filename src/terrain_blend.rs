@@ -57,7 +57,7 @@ use bevy::shader::ShaderRef;
 
 use crate::checked::Span;
 use crate::grass::StrawLanes;
-use crate::ground_types::{GroundTypes, LyingSoil, PrintResponse};
+use crate::ground_types::{GroundType, GroundTypes, LyingSoil, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::sky::GroundWeather;
@@ -78,7 +78,7 @@ pub(crate) type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainBlen
 
 /// Every pack's ground type in the shader's slot order
 /// ([`crate::terrain_surface::TerrainSurface::grounds`]).
-fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
+fn slot_grounds(table: &GroundTypes) -> [&GroundType; 4] {
     surface().grounds().map(|ground| table.get(ground))
 }
 
@@ -108,10 +108,24 @@ pub(crate) struct Soil {
     pub(crate) wet_mud: Vec3,
 }
 
-/// The soil at world XZ `at`, the one answer to its colour, dry and wet, how wet it is and how much sticks:
-/// a track digs under what the day's weather wets, so of each ground there the share that lies dry in this season
-/// ([`Pack::lies_wet`]) gives its dust as readily as a blast lifts it, the wet share its mud as well as it
-/// sticks.
+impl Soil {
+    /// That of `ground`, the one answer to its colour, dry and wet, how wet it is and how much sticks, where
+    /// `lies_wet` of it does ([`Pack::lies_wet`]): a track digs under what the day's weather wets, so the
+    /// share that lies dry in this season gives its dust as readily as a blast lifts it, the wet share its mud
+    /// as well as it sticks.
+    pub(crate) fn of(ground: &GroundType, lies_wet: f32) -> Self {
+        let bare = ground.dust.soil();
+        let colour = bare.albedo.extend(1.0);
+        let mud = colour * (ground.sticks.value * lies_wet);
+        Self {
+            dust: colour * (ground.dust.erodibility.value * (1.0 - lies_wet)),
+            mud,
+            wet_mud: mud.truncate() * bare.damp_albedo,
+        }
+    }
+}
+
+/// The painted ground's soil at world XZ `at`: each ground's there by its share.
 pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
     let weights = painted.ground_weights(at).to_array();
     let mut soil = Soil {
@@ -123,12 +137,10 @@ pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil
         .zip(surface().packs())
         .zip(weights)
     {
-        let bare = ground.dust.soil();
-        let colour = bare.albedo.extend(1.0);
-        let mud = colour * (share * ground.sticks.value * pack.lies_wet);
-        soil.dust += colour * (share * ground.dust.erodibility.value * (1.0 - pack.lies_wet));
-        soil.mud += mud;
-        soil.wet_mud += mud.truncate() * bare.damp_albedo;
+        let own = Soil::of(ground, pack.lies_wet);
+        soil.dust += own.dust * share;
+        soil.mud += own.mud * share;
+        soil.wet_mud += own.wet_mud * share;
     }
     soil
 }

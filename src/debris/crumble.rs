@@ -753,20 +753,20 @@ impl Contacts<'_, '_> {
         let breakage = parent.map(ChildOf::parent).and_then(|owner| {
             (self.placed.get(owner).ok()).or_else(|| moving.get(owner).ok().map(|item| item.2))
         });
-        let terrain = layers.is_some_and(|layers| layers.memberships.has_all(Layer::Terrain));
-        meets(chunk, element, terrain, breakage)
+        let ground = layers.is_some_and(Layer::is_ground);
+        meets(chunk, element, ground, breakage)
     }
 }
 
 /// What a landing meets on a collider standing for `chunk` or `element` of `breakage`'s
-/// construction, or on the `Terrain` layer (`terrain`): a chunk curved, by its material; a whole
-/// element flat, by its substance's stiffness, whether or not it breaks; anything else on that
-/// layer (the terrain, the edge wall, a map block) as the ground, by its data; any other
-/// body (a hull, a turret, a belt run) as [`Contactor::RIGID`].
+/// construction, or on a layer of `ground` ([`Layer::is_ground`]): a chunk curved, by its material;
+/// a whole element flat, by its substance's stiffness, whether or not it breaks; anything else on
+/// such a layer (the terrain, the edge wall, a map block, crushed rubble) as the ground, by its
+/// data; any other body (a hull, a turret, a belt run) as [`Contactor::RIGID`].
 fn meets(
     chunk: Option<&ChunkCollider>,
     element: Option<&Element>,
-    terrain: bool,
+    ground: bool,
     breakage: Option<&Breakage>,
 ) -> Contactor {
     match (chunk, element, breakage) {
@@ -779,7 +779,7 @@ fn meets(
              placed root carries it from spawn, a piece gets it in the command that attaches its \
              colliders, and nothing removes it"
         ),
-        _ if terrain => Contactor::ground(),
+        _ if ground => Contactor::ground(),
         _ => Contactor::RIGID,
     }
 }
