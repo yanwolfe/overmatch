@@ -1515,8 +1515,8 @@ mod tests {
     }
 
     /// WHAT A TRACK CLOSES ON IS BRICK, and not in the instant it touches: a half-size piece that lasted
-    /// would stand in the shoes, and one gone at a touch would never be seen knocked. Mutant: the wait
-    /// counted only while it is clear of the sole.
+    /// would stand in the shoes, and one gone at a touch would never be seen knocked. Mutant: one caught
+    /// lasts.
     #[test]
     fn a_body_caught_under_a_sole_is_crushed() {
         let mut bench = Bench::with(Isometry3d::from_translation(Vec3::Y * SIDES.y / 2.0));
