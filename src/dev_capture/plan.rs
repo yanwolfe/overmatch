@@ -228,7 +228,7 @@ pub(crate) enum Camera {
     /// The root's own camera writers.
     #[default]
     Player,
-    /// The player's orbit held on a world bearing; its live terrain pull-in still places the body.
+    /// The player's orbit held on a world bearing; its own placement law still sets how far back.
     Orbit {
         #[serde(deserialize_with = "orbit_direction")]
         direction: Dir3,

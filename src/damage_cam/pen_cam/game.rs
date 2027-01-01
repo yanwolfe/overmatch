@@ -43,8 +43,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
-pub(crate) use self::xray::scripted_xray_plugin;
-pub(crate) use self::xray::{XRay, XRaySubject};
+pub(crate) use self::xray::XRaySubject;
 use super::hud::{self, CornerImages, Glyphs};
 use super::picture::RecordAtlas;
 use super::plan::Plan;
@@ -88,7 +87,6 @@ fn wire(app: &mut App) {
     super::presentation(app);
     app.init_resource::<Slot>()
         .init_resource::<RecordPictures>()
-        .init_resource::<XRay>()
         .init_resource::<XRaySubject>()
         .init_resource::<xray::XRayState>()
         .add_observer(close)
@@ -96,7 +94,6 @@ fn wire(app: &mut App) {
         .add_systems(
             Update,
             (
-                xray::toggle,
                 drive,
                 killcam::drive.in_set(killcam::KillCamGateSet),
                 killcam::give_way
@@ -595,6 +592,7 @@ mod tests {
             .init_resource::<ShotExplanations>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Bindings>()
             .init_resource::<avian3d::collider_tree::ColliderTrees>()
             .insert_resource(settings);
         app.world_mut()
@@ -1176,7 +1174,7 @@ mod tests {
         let latest = |app: &App| {
             xray::latest(app.world().resource::<ShotExplanations>(), me()).map(|(key, _)| key)
         };
-        press_x(&mut app);
+        hold_x(&mut app);
         receive(&mut app, crossing.clone(), &vocabulary);
         assert_eq!(latest(&app), Some(ExplanationKey::of(&crossing)));
         run(&mut app, 0.2);
@@ -1242,7 +1240,6 @@ mod tests {
         use bevy::render::render_resource::TextureFormat;
 
         let (mut app, player) = xray_app(Settings::default());
-        app.insert_resource(Bindings::default());
         let world = app.world_mut();
         let hull = give_body(world, player);
         let image = world
@@ -1280,15 +1277,18 @@ mod tests {
         name.to_string()
     }
 
-    /// Press the x-ray key for one frame.
-    fn press_x(app: &mut App) {
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyX);
+    /// Press the x-ray key and hold it down.
+    fn hold_x(app: &mut App) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyX);
         step(app);
+    }
+
+    /// Let the x-ray key go.
+    fn let_go_x(app: &mut App) {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.release(KeyCode::KeyX);
-        keys.clear();
+        step(app);
     }
 
     /// The tanks drawn as their damage model.
@@ -1335,9 +1335,8 @@ mod tests {
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         receive(&mut app, crossing, &vocabulary);
         assert!(drawn_as_met(&mut app).is_empty(), "off until the key");
-        press_x(&mut app);
+        hold_x(&mut app);
         run(&mut app, 0.2);
-        assert!(app.world().resource::<XRay>().on);
         assert_eq!(drawn_as_met(&mut app), [player]);
         let world = app.world_mut();
         let mut items = world.query_filtered::<&ChildOf, With<xray::XRayItem>>();
@@ -1345,25 +1344,38 @@ mod tests {
         assert!(items.iter(world).all(|on| on.parent() == hull));
     }
 
-    /// Every deactivation — the key, a knockout, the gunner's optic, the tank gone — ends the damage
-    /// model and leaves nothing of the x-ray: no element, no image and no field volume beyond what
-    /// stood before.
+    /// Every deactivation — the key let go, a cursor freed under the key still down (a menu, a pause,
+    /// a lost focus), a knockout, the gunner's optic, the tank gone — ends the damage model and leaves
+    /// nothing of the x-ray: no element, no image and no field volume beyond what stood before. A
+    /// view that outlived its key would be left on for the whole match. Mutant: a key that toggles,
+    /// or one read without the cursor.
     #[test]
     fn every_deactivation_leaves_nothing_of_the_xray() {
-        for ending in ["key", "knockout", "sight", "gone"] {
+        use bevy::window::{CursorOptions, PrimaryWindow};
+
+        for ending in ["key", "cursor", "knockout", "sight", "gone"] {
             let (mut app, player, _) = world_xray_app();
+            let captured = CursorOptions {
+                visible: false,
+                ..default()
+            };
+            let window = app.world_mut().spawn((PrimaryWindow, captured)).id();
             let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
             receive(&mut app, crossing, &vocabulary);
             reduce(&mut app, None);
             let before = xray_census(&mut app);
-            press_x(&mut app);
+            hold_x(&mut app);
             run(&mut app, 0.2);
             assert_eq!(drawn_as_met(&mut app), [player], "{ending}");
             let items = xray_census(&mut app).0;
             assert!(items > 0, "{ending}");
             let mut gone = 0;
             match ending {
-                "key" => press_x(&mut app),
+                "key" => let_go_x(&mut app),
+                "cursor" => {
+                    let mut window = app.world_mut().entity_mut(window);
+                    window.get_mut::<CursorOptions>().unwrap().visible = true;
+                }
                 "knockout" => {
                     app.world_mut()
                         .entity_mut(player)
@@ -1384,7 +1396,6 @@ mod tests {
             let mut left = before;
             left.3 -= gone;
             assert_eq!(xray_census(&mut app), left, "{ending}");
-            assert!(app.world().resource::<XRay>().on == (ending != "key"));
         }
     }
 
@@ -1394,11 +1405,14 @@ mod tests {
     /// as `STRUCK`'s first life. The app and the struck tank.
     fn struck_xray_app() -> (App, Entity) {
         let (mut app, player, _) = world_xray_app();
-        app.insert_resource(XRaySubject::Struck(STRUCK))
-            .insert_resource(Settings {
-                pen_cam_corner: PenCamCorner::Off,
-                ..default()
-            });
+        let subject = XRaySubject::Struck {
+            combatant: STRUCK,
+            shown: true,
+        };
+        app.insert_resource(subject).insert_resource(Settings {
+            pen_cam_corner: PenCamCorner::Off,
+            ..default()
+        });
         let kind = app.world().get::<Kind>(player).unwrap().share();
         let world = app.world_mut();
         let target = (STRUCK, CombatantLife(0), crate::tank::Tank, kind);
@@ -1415,8 +1429,8 @@ mod tests {
         (app, target)
     }
 
-    /// With the subject a struck combatant's tank, X draws that tank as its damage model and leaves
-    /// the player's own as it is; over it the x-ray draws the player's shooter record of the hit on
+    /// With the subject a struck combatant's tank, shown, the x-ray draws that tank as its damage
+    /// model and leaves the player's own as it is, no key held; over it the x-ray draws the player's shooter record of the hit on
     /// it, never a victim projection of a hit on it however new; knocked out, the struck tank stays
     /// so, where the player's own would be let go. The armour sandbox explains the free
     /// shooter's shots on its target with exactly this, the target knocked out included.
@@ -1427,7 +1441,6 @@ mod tests {
         let (_, newer, newer_vocabulary, _) = explained("s3_ricochet", 1300);
         receive(&mut app, shot.clone(), &vocabulary);
         receive(&mut app, newer, &newer_vocabulary);
-        press_x(&mut app);
         run(&mut app, 0.2);
         assert_eq!(drawn_as_met(&mut app), [target]);
         assert_eq!(
@@ -1451,7 +1464,7 @@ mod tests {
         let (_, crossing, vocabulary, record) = incoming("s1_through_crew", 1200);
         let struck = reduce(&mut app, Some(&record.doses[0].volume));
         receive(&mut app, crossing, &vocabulary);
-        press_x(&mut app);
+        hold_x(&mut app);
         assert_eq!(stands(&app, player, &struck), Some(Standing::Whole));
         let xray = app.world().resource::<xray::XRayState>();
         let plays = stage::pace(xray.plan().expect("built"), CornerKind::Glass).hold_from;
@@ -1475,7 +1488,6 @@ mod tests {
         let (shot, _, vocabulary, report) = explained("s1_through_crew", 1200);
         stage_ready(&mut app, &report);
         receive(&mut app, shot, &vocabulary);
-        press_x(&mut app);
         let mut together = 0;
         for _ in 0..(1.0 / STEP_S) as usize {
             step(&mut app);
@@ -1550,7 +1562,7 @@ mod tests {
     fn the_xray_draws_the_shells_that_lie_there() {
         let (mut app, player, _) = world_xray_app();
         rack(&mut app, player);
-        press_x(&mut app);
+        hold_x(&mut app);
         let shell = |place| stands(&app, player, &crate::tank::stowed::shell_name(place));
         assert_eq!([0, 1].map(shell), [Some(Standing::Whole), None]);
     }
@@ -1560,7 +1572,7 @@ mod tests {
     #[test]
     fn with_no_record_the_xray_is_the_live_state_alone() {
         let (mut app, player, _) = world_xray_app();
-        press_x(&mut app);
+        hold_x(&mut app);
         assert_eq!(xray_census(&mut app).0, 0, "no element");
         let plan = app.world().resource::<xray::XRayState>().plan();
         let plan = plan.expect("built");
@@ -1586,7 +1598,7 @@ mod tests {
         let (mut app, ..) = world_xray_app();
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         receive(&mut app, crossing, &vocabulary);
-        press_x(&mut app);
+        hold_x(&mut app);
         run(&mut app, 0.2);
 
         let world = app.world_mut();
@@ -1603,8 +1615,8 @@ mod tests {
         assert_eq!(materials.len(), 2, "the fields and the glow: {materials:?}");
     }
 
-    /// A record plays once, from the moment it first shows: a record that lands while the x-ray is
-    /// off waits for X; X off and on, and the optic and back, continue its clock; a newer record
+    /// A record plays once, from the moment it first shows: a record that lands while X is up waits
+    /// for it; X let go and held again, and the optic and back, continue its clock; a newer record
     /// plays from its own first showing.
     #[test]
     fn a_record_plays_once_from_its_first_showing() {
@@ -1615,8 +1627,8 @@ mod tests {
         let landed = now(&app);
         receive(&mut app, first, &first_vocabulary);
         run(&mut app, 1.0);
-        assert_eq!(since(&app), None, "off: nothing shows");
-        press_x(&mut app);
+        assert_eq!(since(&app), None, "X up: nothing shows");
+        hold_x(&mut app);
         run(&mut app, 0.1);
         let shown = since(&app).expect("built");
         assert!(
@@ -1624,12 +1636,12 @@ mod tests {
             "the clock starts at X, not at the landing"
         );
         run(&mut app, 0.5);
-        press_x(&mut app);
+        let_go_x(&mut app);
         run(&mut app, 0.2);
-        assert_eq!(since(&app), None, "X off");
-        press_x(&mut app);
+        assert_eq!(since(&app), None, "X let go");
+        hold_x(&mut app);
         run(&mut app, 0.2);
-        assert_eq!(since(&app), Some(shown), "X on again continues the clock");
+        assert_eq!(since(&app), Some(shown), "X held again continues the clock");
         app.insert_resource(crate::sight::SightMode::Gunner);
         run(&mut app, 0.2);
         assert_eq!(since(&app), None, "the optic");
@@ -1657,7 +1669,7 @@ mod tests {
         let latest = |app: &App| {
             xray::latest(app.world().resource::<ShotExplanations>(), me()).map(|(key, _)| key)
         };
-        press_x(&mut app);
+        hold_x(&mut app);
         // A fired later and struck earlier than B: B is the latest by recency and the first the
         // store evicts.
         let (a, a_vocabulary) = incoming_at("s1_through_crew", 1299, 1300, 1302);
@@ -1702,12 +1714,12 @@ mod tests {
         assert!(since(&app).expect("built") > b_since, "plays afresh");
     }
 
-    /// A knockout suspends the x-ray and X during the run it starts changes nothing; the x-ray
-    /// returns on the respawn, the preference untouched.
+    /// A knockout ends the x-ray under a key still down, and so it stays through the run it starts;
+    /// the key still down on the next life, the x-ray draws that.
     #[test]
-    fn x_during_a_run_is_a_no_op_and_the_xray_returns_after_respawn() {
+    fn the_kill_cam_ends_the_xray_and_the_next_life_has_it_again() {
         let (mut app, player, _) = world_xray_app();
-        press_x(&mut app);
+        hold_x(&mut app);
         run(&mut app, 0.2);
         assert_eq!(drawn_as_met(&mut app), [player]);
         let (explanation, vocabulary) = killing("s1_through_crew");
@@ -1720,10 +1732,7 @@ mod tests {
             .entity_mut(player)
             .insert((TankKnockedOut::crew_loss(), hit));
         step(&mut app);
-        assert!(
-            drawn_as_met(&mut app).is_empty(),
-            "suspended at the knockout"
-        );
+        assert!(drawn_as_met(&mut app).is_empty(), "ended at the knockout");
         let running = |app: &App| app.world().resource::<killcam::Victim>().running();
         for _ in 0..(1.0 / STEP_S) as usize {
             if running(&app) {
@@ -1732,11 +1741,7 @@ mod tests {
             step(&mut app);
         }
         assert!(running(&app), "the run plays");
-        press_x(&mut app);
-        assert!(
-            app.world().resource::<XRay>().on,
-            "the press changed nothing"
-        );
+        hold_x(&mut app);
         assert!(drawn_as_met(&mut app).is_empty());
         let mut tank = app.world_mut().entity_mut(player);
         tank.remove::<TankKnockedOut>();

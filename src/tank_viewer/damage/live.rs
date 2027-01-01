@@ -3,21 +3,30 @@
 //!
 //! Leaving out the tank's own drawing is another's (`crate::sight`, `crate::damage_cam::pen_cam`). The pieces cast no
 //! shadow and take none; the tank keeps its own.
+//!
+//! The tracks of a tank in play are its belts where they run ([`LiveBelts`]); a copy posed as a record says, which has
+//! no belts, shows them at rest, as a round meets them. A record is of a place on the tank and not of a shoe: where it
+//! met the track it stays, by the hull, and the shoe that was there has run on.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bevy::camera::visibility::NoAutoAabb;
+use bevy::ecs::system::SystemParam;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstance;
 
 use super::cut::CutHull;
 use super::part::Extent;
-use super::{Block, Landing, Models, PartLook, Standing, VolumeMesh};
+use super::{BeltGlass, Block, Glass, Landing, Models, PartLook, Standing, VolumeMesh};
 use crate::bake::{NodeGeometry, TankGeometry};
 use crate::damage_cam::shapes::HULL_NODE;
 use crate::kind::Kind;
 use crate::render_policy::{ScopeResolution, VisualScope};
+use crate::tank::Tank;
 use crate::tank_viewer::section::Faces;
+use crate::track::belt_draw::BeltMaterial;
 
 /// On a tank's root: it is drawn as its damage model as long as this is there. Its standings may be replaced; all else
 /// is as it was when the pieces were laid.
@@ -46,6 +55,64 @@ struct Part {
     standing: Standing,
 }
 
+/// The belts that tanks in play run on.
+#[derive(SystemParam)]
+struct LiveBelts<'w, 's> {
+    in_play: Query<'w, 's, (), With<Tank>>,
+    belts: Query<'w, 's, (Entity, &'static ChildOf, Belt)>,
+    /// `None` where no belt is ever drawn, in the armour sandbox.
+    worn: Option<Res<'w, Assets<BeltMaterial>>>,
+    glasses: Res<'w, Assets<Glass>>,
+    belt_glasses: ResMut<'w, Assets<BeltGlass>>,
+}
+
+/// What places a belt's shoes: its mesh, its block of the table and the page that lies on.
+type Belt = (
+    &'static Mesh3d,
+    &'static MeshTag,
+    &'static MeshMaterial3d<BeltMaterial>,
+);
+
+impl LiveBelts<'_, '_> {
+    /// The belts of `tank`, none before they hang from it; `None` for a tank that never has any.
+    fn of(&self, tank: Entity) -> Option<Vec<Entity>> {
+        let runs = self.worn.is_some() && self.in_play.contains(tank);
+        let own = (self.belts.iter()).filter(|(_, on, _)| on.parent() == tank);
+        runs.then(|| own.map(|(belt, ..)| belt).collect())
+    }
+
+    /// Spawn the pieces that draw `belt`, of `matter`, as glass: over its own mesh, so that they run with it. They keep
+    /// the level of detail it has now, which on the tank the player drives is the finest at any distance.
+    fn draw(
+        &mut self,
+        commands: &mut Commands,
+        models: &Models,
+        matter: &str,
+        belt: Entity,
+        scope: VisualScope,
+    ) -> [Entity; 3] {
+        let (_, _, (mesh, block, worn)) = self.belts.get(belt).expect("`Self::of` found it");
+        let table = (self.worn.as_ref())
+            .and_then(|materials| Some(&materials.get(&worn.0)?.extension.table))
+            .expect("a belt holds its material");
+        let glasses = models.over_belt(&self.glasses, matter, table);
+        glasses.map(|glass| {
+            let piece = commands.spawn((
+                Name::new("Track"),
+                mesh.clone(),
+                block.clone(),
+                // Its mesh's own bounds are those of its shoes unplaced; without any it is always drawn.
+                NoAutoAabb,
+                MeshMaterial3d(self.belt_glasses.add(glass)),
+                Transform::IDENTITY,
+                ChildOf(belt),
+                scope,
+            ));
+            piece.id()
+        })
+    }
+}
+
 pub(super) fn plugin(app: &mut App) {
     app.add_observer(clear).add_systems(
         PostUpdate,
@@ -56,16 +123,22 @@ pub(super) fn plugin(app: &mut App) {
     );
 }
 
-/// Lay the pieces once the tank is to be drawn so and its own model has landed, whichever comes last.
+/// Lay the pieces once the tank is to be drawn so, its own model has landed and its belts hang from it, whichever comes
+/// last.
 fn lay(
     tanks: Query<(Entity, &Kind, &WorldInstance, &DrawnAsMet), Without<Laid>>,
     landing: Landing,
+    mut belts: LiveBelts,
     (models, faces): (Res<Models>, Res<Faces>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
     for (tank, kind, model, met) in &tanks {
         if !landing.has(**model) {
+            continue;
+        }
+        let live = belts.of(tank);
+        if live.as_ref().is_some_and(Vec::is_empty) {
             continue;
         }
         let rest = Rest::of(kind);
@@ -90,7 +163,7 @@ fn lay(
             let extent = (!block.is_glass()).then(|| rest.extent(&volume.node, &volume.carrier));
             draw(volume, block, extent);
         }
-        if met.cut.is_none() {
+        if met.cut.is_none() && live.is_none() {
             for track in models.tracks(kind, tank) {
                 draw(track, Block::Gear, None);
             }
@@ -110,6 +183,10 @@ fn lay(
                 place: shell.stands,
             };
             draw(volume, Block::Shell, Some(extent));
+        }
+        for belt in live.into_iter().flatten().filter(|_| met.cut.is_none()) {
+            let matter = &kind.sheet().track.substance;
+            laid.extend(belts.draw(&mut commands, &models, matter, belt, met.scope));
         }
         for kept in met.cut.iter().flat_map(|cut| cut.kept()) {
             let hull = nodes[HULL_NODE];

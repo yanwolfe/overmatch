@@ -780,8 +780,8 @@ The calibration stays provisional until the scenarios re-recorded under the ball
 2026-10-23, night).
 
 **The tank, and the draw order.** Every view but a bounce's shows the struck tank as the tank viewer's
-damage model (`tank_viewer::DrawnAsMet`), the x-ray (X) on the live tank, the corner and the kill cam's
-lesson on a copy posed as the record says: the armour as glass, each component solid in its own colours as
+damage model (`tank_viewer::DrawnAsMet`), the x-ray (X, held) on the live tank, its tracks running, the corner and
+the kill cam's lesson on a copy posed as the record says, its tracks at rest: the armour as glass, each component solid in its own colours as
 it stands at the moment. The slice's armour is cut by its plane, the cut face opaque, and what stands
 before the plane is left out. A bounce shows the tank as built, from
 outside. The components, the cut faces, the round's own model and a burst's pieces are ordered by depth;

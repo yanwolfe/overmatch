@@ -3,7 +3,7 @@
 //! See `.agents/docs/design/map-surroundings.md` for map asset ownership.
 
 use avian3d::prelude::{
-    Collider, CollisionLayers, LayerMask, RigidBody, ShapeCastConfig, SpatialQuery,
+    Collider, CollisionLayers, LayerMask, RigidBody, ShapeCastConfig, ShapeHitData, SpatialQuery,
     SpatialQueryFilter,
 };
 use bevy::prelude::*;
@@ -603,49 +603,61 @@ fn spawn_test_course(
 /// supplies the sky point when a ray meets no surface; simulation does not read this cap.
 pub(crate) const VIEW_CAST_MAX_M: f32 = 2_500.0;
 
-/// How far a ball of `radius` goes along `ray` before it touches the terrain, capped at `max`, and
-/// `max` when it touches none (sky / above the horizon). A cast against the `Terrain` layer ONLY —
-/// the orbit camera's ground pull-in, which must ignore tanks (a tank crossing behind the player must
-/// not yank the camera in). Aim rays use `aim::aim_distance` instead, which adds the `Armor` layer so
-/// the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
-/// [`VIEW_CAST_MAX_M`] (nothing exists beyond the world diagonal); the miss fallback stays `max`.
-pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+/// What of the terrain layer has no far side to come out at: the ground, a test course's blocks in it
+/// and the map's edge.
+pub(crate) type NoFarSide = Or<(
+    With<crate::track::terrain::FieldSurface>,
+    With<BoundaryWall>,
+)>;
+
+/// Every collider of the terrain layer that a ball of `radius` touches along `ray` within `max`, each
+/// where it first does, in no order. Aim rays use `aim::aim_distance` instead, which adds the `Armor`
+/// layer so the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
+/// [`VIEW_CAST_MAX_M`]: nothing exists beyond the world diagonal.
+pub(crate) fn terrain_met(
+    spatial: &SpatialQuery,
+    radius: f32,
+    ray: Ray3d,
+    max: f32,
+) -> Vec<ShapeHitData> {
     let cast = ShapeCastConfig {
         // A ball that starts against one face of the ground may still leave it.
         ignore_origin_penetration: true,
         ..ShapeCastConfig::from_max_distance(max.min(VIEW_CAST_MAX_M))
     };
-    spatial
-        .cast_shape(
-            &Collider::sphere(radius),
-            ray.origin,
-            Quat::IDENTITY,
-            ray.direction,
-            &cast,
-            &SpatialQueryFilter::from_mask(Layer::Terrain),
-        )
-        .map_or(max, |hit| hit.distance)
+    spatial.shape_hits(
+        &Collider::sphere(radius),
+        ray.origin,
+        Quat::IDENTITY,
+        ray.direction,
+        u32::MAX,
+        &cast,
+        &SpatialQueryFilter::from_mask(Layer::Terrain),
+    )
+}
+
+/// How far a ball of `radius` goes along `ray` before it touches the terrain ([`terrain_met`]), and
+/// `max` when it touches none (sky / above the horizon).
+pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+    (terrain_met(spatial, radius, ray, max).iter())
+        .map(|hit| hit.distance)
+        .fold(max, f32::min)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::camera::CameraProjection;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
     use crate::camera::{ORBIT_FAR, eye_ball, orbit_body};
 
-    /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
-    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
-    /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
-    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
-    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
-    /// along the steep bank shows; a cast that stops where it starts.
-    #[test]
-    fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
-        // Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2;
-        // across all of it a rut 2 m wide, its sides 1 in 2.
-        const STEEP_FROM_M: f32 = 24.0;
+    /// Fixture: how far from the middle each bank of [`banks_and_a_rut`] turns steep (m).
+    const STEEP_FROM_M: f32 = 24.0;
+
+    /// Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2; across all
+    /// of it a rut 2 m wide, its sides 1 in 2.
+    pub(crate) fn banks_and_a_rut() -> (App, crate::terrain_grid::HeightGrid) {
         const NODES: u32 = 257;
         let manifest = crate::map::tests::fixture_manifest(64.0, -1.0, 2.0);
         let extent = manifest.extent;
@@ -661,7 +673,19 @@ mod tests {
             })
             .collect();
         let grid = crate::terrain_grid::HeightGrid::new(samples.into(), NODES, extent);
-        let mut app = boundary::tests::world_on(manifest, grid.clone(), false);
+        let app = boundary::tests::world_on(manifest, grid.clone(), false);
+        (app, grid)
+    }
+
+    /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
+    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
+    /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
+    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
+    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
+    /// along the steep bank shows; a cast that stops where it starts.
+    #[test]
+    fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
+        let (mut app, grid) = banks_and_a_rut();
 
         for aspect_ratio in [16.0 / 9.0, 32.0 / 9.0] {
             let lens = PerspectiveProjection {

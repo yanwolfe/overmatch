@@ -12,6 +12,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
 use bevy::world_serialization::WorldInstanceReady;
 
 use super::landing::{Landing, VolumeMesh};
@@ -25,6 +26,7 @@ use crate::kind::{Kind, KindId};
 use crate::render_policy::VisualScope;
 use crate::spec::{ComponentSpec, VolumeSpec};
 use crate::tank::loading::Racks;
+use crate::track::belt_draw;
 use crate::warm_up;
 
 mod cut;
@@ -34,7 +36,7 @@ mod needs;
 mod part;
 
 pub(crate) use cut::CutHull;
-pub(crate) use glass::Glass;
+pub(crate) use glass::{BeltGlass, Glass};
 pub(crate) use live::DrawnAsMet;
 pub(crate) use part::{PartLook, Standing};
 
@@ -153,7 +155,7 @@ impl Models {
         )
     }
 
-    /// The tracks of a tank of `kind` whose root is `root`.
+    /// The tracks at rest, as a round meets them, of a tank of `kind` whose root is `root`.
     pub(super) fn tracks(&self, kind: &Kind, root: Entity) -> impl Iterator<Item = VolumeMesh> {
         let strips = kind.body().belts().strips().zip(&self.of(kind).tracks);
         strips.map(move |(strip, mesh)| VolumeMesh {
@@ -176,6 +178,27 @@ impl Models {
         }
     }
 
+    /// What armour of `matter` wears: its backing, its veil and its glass.
+    fn glasses(&self, matter: &str) -> [&Handle<Glass>; 3] {
+        let glass = self.others.get(matter).unwrap_or(&self.glass);
+        [&self.backing, &self.veil, glass]
+    }
+
+    /// The same over a belt of `matter` that `table` places.
+    fn over_belt(
+        &self,
+        glasses: &Assets<Glass>,
+        matter: &str,
+        table: &Handle<ShaderBuffer>,
+    ) -> [BeltGlass; 3] {
+        self.glasses(matter).map(|glass| BeltGlass {
+            base: glasses.get(glass).expect("`Models` holds it").clone(),
+            extension: glass::Placed {
+                table: table.clone(),
+            },
+        })
+    }
+
     /// Lay a specimen of `mesh` in each glass under `group`, for the warm-up.
     fn show_glass(&self, commands: &mut Commands, group: Entity, mesh: &Handle<Mesh>) {
         for glass in [&self.backing, &self.veil, &self.glass] {
@@ -193,12 +216,8 @@ impl Models {
         more: impl Fn() -> B,
     ) -> Vec<Entity> {
         let worn = if block.is_glass() {
-            let glass = (self.others.get(&*volume.matter)).unwrap_or(&self.glass);
-            vec![
-                Worn::Backing(self.backing.clone()),
-                Worn::Veil(self.veil.clone()),
-                Worn::Glass(glass.clone()),
-            ]
+            let [backing, veil, glass] = self.glasses(&volume.matter).map(Handle::clone);
+            vec![Worn::Backing(backing), Worn::Veil(veil), Worn::Glass(glass)]
         } else {
             vec![Worn::Component(self.whole(block).clone())]
         };
@@ -231,6 +250,7 @@ impl Models {
 pub(crate) fn damage_model(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<Glass>::default(),
+        MaterialPlugin::<BeltGlass>::default(),
         MaterialPlugin::<PartLook>::default(),
         section::faces,
         live::plugin,
@@ -387,12 +407,14 @@ impl DamageSpecimens<'_> {
 }
 
 /// The specimens for the warm-up: the glass and a component over each layout of a tank's meshes and over that of its
-/// tracks and shells, a component also over what a section leaves of them.
+/// tracks at rest and its shells, the glass over a belt's too, a component also over what a section leaves of them.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
     mut meshes: ResMut<Assets<Mesh>>,
-    models: Res<Models>,
+    (models, glasses): (Res<Models>, Res<Assets<Glass>>),
+    mut belt_glasses: ResMut<Assets<BeltGlass>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
@@ -400,6 +422,13 @@ fn show_specimens(
     whole.push(meshes.add(super::inside::layout()));
     for mesh in &whole {
         models.show_glass(&mut commands, group, mesh);
+    }
+    for (shoe, _) in glbs.shoes(&meshes) {
+        let (belt, table) = belt_draw::specimen(&shoe, &mut buffers);
+        let belt = meshes.add(belt);
+        for glass in models.over_belt(&glasses, "", &table) {
+            warm_up::show(&mut commands, group, &belt, &belt_glasses.add(glass));
+        }
     }
     // On the Garage's stand a component casts.
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);

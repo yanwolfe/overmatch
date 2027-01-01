@@ -1,16 +1,16 @@
 //! The game's damage-model view: camera transform kernels.
 //!
-//! The game's third-person orbit camera provides free-aim look, scroll-to-zoom dolly, and
-//! ground-collision pull-in. The camera is also the aiming device, so look direction stays the
-//! player's — zoom only changes the orbit radius, which slides along the view axis and never moves
-//! the aim point. [`free_fly_transform`] is the shared pure transform kernel behind the dev
-//! sandboxes' distinct ECS adapters.
+//! The game's third-person orbit camera provides free-aim look and scroll-to-zoom dolly, and gets out
+//! of the way of what hides the tank ([`clearance`]). The camera is also the aiming device, so look
+//! direction stays the player's: zoom and clearance only slide it along the view axis, and the aim is
+//! picked from the pivot on ([`OrbitCamera::past_pivot`]). [`free_fly_transform`] is the shared pure
+//! transform kernel behind the dev sandboxes' distinct ECS adapters.
 //!
 //! # Who writes the player's camera, and when (`PostUpdate`)
 //!
 //! One writer of the [`PlayerView`] camera's pose, lens and profile at a time:
 //!
-//! * the player's own: [`orbit_look`] then `orbit_camera` ([`OrbitCameraSet`]) in third person,
+//! * the player's own: [`orbit_look`] then [`orbit_eye`] ([`OrbitCameraSet`]) in third person,
 //!   `gunner_look` into `place_optic_camera` ([`GunnerCameraPlaced`]) in the optic;
 //! * a captor, while [`CameraCaptive`] holds (the kill cam's lesson and killer beats): its writer
 //!   runs in [`CaptiveCameraPlaced`] and all three of the player's stand aside.
@@ -28,7 +28,7 @@
 
 use std::sync::Arc;
 
-use avian3d::prelude::{PhysicsSystems, SpatialQuery};
+use avian3d::prelude::PhysicsSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraProjection, CameraUpdateSystems, Hdr};
 use bevy::ecs::query::QueryData;
@@ -47,7 +47,10 @@ use crate::sight::{SightMode, in_gunner, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{CommanderView, Controlled, Hull, Rig, Tank, TankViews};
 use crate::view::PlayerView;
-use crate::world::ground_distance;
+
+mod clearance;
+
+use clearance::{Line, Room, Surroundings};
 
 include!(concat!(env!("OUT_DIR"), "/camera_authored.rs"));
 
@@ -102,21 +105,53 @@ pub(crate) fn free_fly_transform(
     }
 }
 
-/// Zoom state on the camera entity. Scroll sets `target_zoom`; `zoom` eases toward it for a
+/// The orbit's state on the camera entity. Scroll sets `target_zoom`; `zoom` eases toward it for a
 /// smooth dolly. 0 = out (far), 1 = in (near).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(crate) struct OrbitCamera {
     zoom: f32,
     target_zoom: f32,
+    /// `None` before it has stood behind a tank.
+    room: Option<Room>,
+    /// How far behind [`orbit_pivot`] [`orbit_eye`] last put it (m), less than zero ahead of it.
+    behind: f32,
 }
 
 impl OrbitCamera {
-    /// The orbit radius the player's zoom sets: the distance `orbit_camera` places the body from
-    /// [`orbit_pivot`] before the ground pulls it in. Zoom stays in 0..=1; required near <= far
+    /// The orbit radius the player's zoom sets: the farthest [`orbit_eye`] places the body from
+    /// [`orbit_pivot`]. Zoom stays in 0..=1; required near <= far
     /// makes `ORBIT_FAR` an upper bound, including when the camera sits toward another tank.
     pub(crate) fn radius(&self) -> f32 {
-        ORBIT_FAR + (ORBIT_NEAR - ORBIT_FAR) * self.zoom
+        radius_at(self.zoom)
     }
+
+    /// Of `look`, the line of sight from this camera through the view's middle, what lies past the
+    /// orbit's pivot. The aim is picked on it: nothing between the camera and its tank takes the aim's
+    /// place, and it is the same wherever on that line the camera stands.
+    pub(crate) fn past_pivot(&self, look: Ray3d) -> Ray3d {
+        Ray3d::new(look.get_point(self.behind.max(0.0)), look.direction)
+    }
+}
+
+#[cfg(test)]
+impl OrbitCamera {
+    /// Standing `behind` (m) its pivot.
+    pub(crate) fn standing(behind: f32) -> Self {
+        Self {
+            behind,
+            ..default()
+        }
+    }
+}
+
+fn radius_at(zoom: f32) -> f32 {
+    ORBIT_FAR + (ORBIT_NEAR - ORBIT_FAR) * zoom
+}
+
+/// The share of the way an exponential easing of `per_s` goes in `dt` seconds, the same at any frame
+/// rate.
+fn eased(per_s: f32, dt: f32) -> f32 {
+    1.0 - (-per_s * dt).exp()
 }
 
 /// Whether a captor holds the player's camera: while it does, the orbit look, the orbit placement
@@ -150,7 +185,7 @@ pub struct OrbitCameraSet;
 
 /// The orbit pivot in world space: the turret's place on the tank ([`CommanderView::pivot`]), lifted
 /// a little.
-/// THE point the camera body is placed from ([`orbit_camera`]) and the optic-exit re-aim aims from
+/// THE point the camera body is placed from ([`orbit_eye`]) and the optic-exit re-aim aims from
 /// ([`reaim_orbit_on_optic_exit`]) — one formula, because the re-aim's collinearity guarantee
 /// (pivot, camera body, committed point on one line) holds only if it reconstructs exactly the
 /// pivot the body placement will use.
@@ -175,7 +210,8 @@ pub fn plugin(app: &mut App) {
             // Ordering invariant: read the writeback pose, then let propagation derive camera and
             // tank globals from that same frame's transforms.
             // It writes the lens too, so it precedes bevy's projection update.
-            orbit_camera
+            orbit_eye
+                .pipe(place_orbit_camera)
                 .run_if(in_third_person)
                 .run_if(camera_free)
                 .in_set(GameplaySet)
@@ -191,7 +227,7 @@ pub fn plugin(app: &mut App) {
                 .run_if(resource_changed::<SightMode>)
                 .in_set(GameplaySet)
                 .before(orbit_look)
-                .before(orbit_camera)
+                .before(OrbitCameraSet)
                 .before(CaptiveCameraPlaced),
         )
         .add_systems(
@@ -202,7 +238,7 @@ pub fn plugin(app: &mut App) {
                 .run_if(camera_free)
                 .in_set(GameplaySet)
                 .in_set(PlayerInputSet)
-                .before(orbit_camera)
+                .before(OrbitCameraSet)
                 .before(TransformSystems::Propagate),
         )
         .add_systems(
@@ -260,10 +296,7 @@ pub(crate) fn spawn_camera(mut commands: Commands) {
         window_view(Settings::default()),
         Transform::from_translation(Vec3::from_array(INITIAL_EYE))
             .looking_at(Vec3::from_array(INITIAL_LOOK), Vec3::Y),
-        OrbitCamera {
-            zoom: 0.0,
-            target_zoom: 0.0,
-        },
+        OrbitCamera::default(),
         // WHAT THIS CAMERA DRAWS. The player's camera starts in the commander view, which sees
         // the world AND the body it is riding, in the sight too. See `render_policy`.
         crate::render_policy::CameraProfile::Battlefield,
@@ -279,7 +312,7 @@ pub(crate) fn spawn_camera(mut commands: Commands) {
 
 /// Free look: turn the camera from this frame's mouse delta. The one device-reading half of the
 /// orbit camera, split out so it hangs on `PlayerInputSet` — with the cursor released the orbit
-/// freezes while `orbit_camera` keeps the body following the tank.
+/// freezes while [`orbit_eye`] keeps the body following the tank.
 fn orbit_look(
     mut camera: Query<&mut Transform, With<PlayerView>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
@@ -358,7 +391,7 @@ pub(crate) fn eye_ball(lens: &PerspectiveProjection) -> f32 {
     corner.length()
 }
 
-/// The orbit's placement law: the camera body on the line through `pivot` along the view axis
+/// The kill cam's placement law: the camera body on the line through `pivot` along the view axis
 /// `forward`, `distance` behind it, pulled in by `ground` — how far along a ray, capped at the second
 /// argument, the [`eye_ball`] goes before it touches the ground.
 pub(crate) fn orbit_body(
@@ -371,15 +404,22 @@ pub(crate) fn orbit_body(
     back_ray.get_point(ground(back_ray, distance))
 }
 
-fn orbit_camera(
-    mut camera: Query<(&mut Transform, Option<&mut OrbitCamera>, Eye), With<PlayerView>>,
-    spatial: SpatialQuery,
-    tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
+/// Give the outside camera its lens, and tell where it stands this frame: as far back from the pivot as
+/// the player's zoom sets and [`clearance`] allows. `None` without a tank to stand behind.
+///
+/// Its rotation is [`orbit_look`]'s (the device-reading half, gated on the cursor and ordered before
+/// this) and only read here, so the orbit stays frozen behind the menu while the follow keeps
+/// tracking the tank.
+fn orbit_eye(
+    mut camera: Query<(&Transform, Option<&mut OrbitCamera>, Eye), With<PlayerView>>,
+    mut surroundings: Surroundings,
+    tank: Query<(Entity, &Transform), (With<Tank>, With<Controlled>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
+    mode: Res<SightMode>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
-) {
-    let (mut transform, orbit, mut eye) = camera
+) -> Option<Vec3> {
+    let (transform, orbit, mut eye) = camera
         .single_mut()
         .expect("the installed orbit camera has exactly one declared player view");
     let mut orbit =
@@ -387,27 +427,37 @@ fn orbit_camera(
 
     let view = commander_view(&views);
     let lens = eye.unaided(view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov));
-    let (Some(view), Some(tank_transform)) = (view, crate::tank::controlled_one(tank.single()))
-    else {
-        return;
-    };
+    let (view, (tank, tank_transform)) = view.zip(crate::tank::controlled_one(tank.single()))?;
 
-    // The camera's rotation is set by `orbit_look` (the device-reading half, gated on the cursor and
-    // ordered `.before` this) — here we only read it to place the body, so the orbit stays frozen
-    // behind the menu while the follow keeps tracking the tank.
-
+    let dt = time.delta_secs();
     orbit.target_zoom =
         (orbit.target_zoom + mouse_scroll.delta.y * ORBIT_ZOOM_SPEED).clamp(0.0, 1.0);
-    // Exponential easing makes the dolly's response independent of frame time.
-    let ease = 1.0 - (-ORBIT_ZOOM_GLIDE * time.delta_secs()).exp();
-    orbit.zoom += (orbit.target_zoom - orbit.zoom) * ease;
+    orbit.zoom += (orbit.target_zoom - orbit.zoom) * eased(ORBIT_ZOOM_GLIDE, dt);
 
-    // Share `orbit_pivot` with optic-exit re-aim.
-    let pivot_point = orbit_pivot(tank_transform, view.pivot);
-    let distance = orbit.radius();
-    transform.translation = orbit_body(pivot_point, transform.forward(), distance, |ray, max| {
-        ground_distance(&spatial, eye_ball(lens), ray, max)
-    });
+    let line = Line {
+        // Shared with the optic-exit re-aim.
+        pivot: orbit_pivot(tank_transform, view.pivot),
+        back: transform.back(),
+        ball: eye_ball(lens),
+    };
+    let met = surroundings.along(tank, line);
+    // Behind another tank, and back out of the sight, the camera cuts to where it may stand.
+    let mut room = (orbit.room)
+        .filter(|room| room.tank == tank && !mode.is_changed())
+        .unwrap_or_else(|| Room::new(tank, met.seen));
+    room.follow(met.seen, dt);
+    let wheel = radius_at(orbit.target_zoom);
+    let behind = room.stand(&met, orbit.behind, orbit.radius(), wheel);
+    // Where it has stepped past a thing, the dolly goes on from the thing's far side.
+    orbit.zoom = (orbit.zoom).min((ORBIT_FAR - behind) / (ORBIT_FAR - ORBIT_NEAR));
+    (orbit.room, orbit.behind) = (Some(room), behind);
+    Some(line.at(behind))
+}
+
+fn place_orbit_camera(In(eye): In<Option<Vec3>>, camera: Single<&mut Transform, With<PlayerView>>) {
+    if let Some(eye) = eye {
+        camera.into_inner().translation = eye;
+    }
 }
 
 /// Re-aim the orbit camera through the committed point when leaving the gunner view.
@@ -804,7 +854,8 @@ mod tests {
         app.init_resource::<avian3d::collider_tree::ColliderTrees>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<Time>()
-            .add_systems(Update, orbit_camera);
+            .init_resource::<SightMode>()
+            .add_systems(Update, orbit_eye.pipe(place_orbit_camera));
         app.world_mut().spawn(PlayerView);
         app.update();
     }
@@ -819,13 +870,11 @@ mod tests {
         world.init_resource::<avian3d::collider_tree::ColliderTrees>();
         world.init_resource::<AccumulatedMouseScroll>();
         world.init_resource::<Time>();
+        world.init_resource::<SightMode>();
         let camera = world
             .spawn((
                 PlayerView,
-                OrbitCamera {
-                    zoom: 0.0,
-                    target_zoom: 0.0,
-                },
+                OrbitCamera::default(),
                 Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, -0.2, 0.0)),
                 Projection::default(),
             ))
@@ -845,7 +894,7 @@ mod tests {
             .remove::<ChildOf>()
             .insert(LaunchedTurret);
 
-        world.run_system_once(orbit_camera).unwrap();
+        (world.run_system_once(orbit_eye.pipe(place_orbit_camera))).unwrap();
         let body = world.get::<Transform>(camera).unwrap();
         let centre = body.translation + ORBIT_FAR * *body.forward();
         let off = centre.distance(built + Vec3::Y * PIVOT_LIFT);

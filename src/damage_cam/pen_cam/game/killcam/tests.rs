@@ -790,6 +790,7 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
             },
             ..default()
         },
+        crate::camera::OrbitCamera::default(),
         Transform::from_xyz(0.0, 3.0, 10.0),
     ));
 }

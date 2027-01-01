@@ -11,8 +11,8 @@
 //!
 //! The panel NEVER hands egui `&mut resource.field`: it copies each mutable resource into a local,
 //! draws every widget against the local, and writes the resource back only when the local actually
-//! differs (`!=`-guarded). Every resource it edits — [`ArmourOverlay`], [`ShotParams`], the x-ray's
-//! [`XRay`] flag — is `Copy + PartialEq` for exactly that. The armour sandbox has NO `run_if(resource_changed::<...>)`
+//! differs (`!=`-guarded). Every resource it edits — [`ArmourOverlay`], [`ShotParams`],
+//! [`XRaySubject`] — is `Copy + PartialEq` for exactly that. The armour sandbox has NO `run_if(resource_changed::<...>)`
 //! reactor on any resource this panel touches (unlike the track sandbox's `sync_collider_gizmos`),
 //! so a spurious change-tick could not retrigger heavy work even if we leaked one; the write-on-change
 //! discipline is kept regardless, both to match the precedent and to keep the intent seams
@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use bevy::time::Virtual;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
-use crate::damage_cam::pen_cam::game::XRay;
+use crate::damage_cam::pen_cam::game::XRaySubject;
 use crate::tank::Weapon;
 
 use super::{
@@ -46,7 +46,7 @@ pub(super) fn plugin(app: &mut App) {
 /// panel edits a local and writes back on change (see the module doc).
 #[derive(SystemParam)]
 struct Write<'w> {
-    xray: ResMut<'w, XRay>,
+    xray: ResMut<'w, XRaySubject>,
     overlay: ResMut<'w, ArmourOverlay>,
     shot: ResMut<'w, ShotParams>,
     speed: ResMut<'w, SpeedIndex>,
@@ -89,7 +89,7 @@ fn panel(mut contexts: EguiContexts, mut w: Write, gun: Query<&Weapon, With<Rang
     );
 
     // Local working copies — every widget edits THESE, never the resources (change-tick discipline).
-    let mut look = w.xray.on;
+    let mut xray = *w.xray;
     let mut overlay = *w.overlay;
     let mut shot = *w.shot;
     let mut speed_idx = w.speed.0;
@@ -108,7 +108,7 @@ fn panel(mut contexts: EguiContexts, mut w: Write, gun: Query<&Weapon, With<Rang
 
                 egui::CollapsingHeader::new("View")
                     .default_open(true)
-                    .show(ui, |ui| view_section(ui, &mut look, &mut overlay));
+                    .show(ui, |ui| view_section(ui, &mut xray, &mut overlay));
 
                 egui::CollapsingHeader::new("Shot")
                     .default_open(true)
@@ -149,8 +149,8 @@ fn panel(mut contexts: EguiContexts, mut w: Write, gun: Query<&Weapon, With<Rang
     }
 
     // Write-backs — resources are touched ONLY on a real change.
-    if look != w.xray.on {
-        w.xray.on = look;
+    if xray != *w.xray {
+        *w.xray = xray;
     }
     if overlay != *w.overlay {
         *w.overlay = overlay;
@@ -181,9 +181,12 @@ fn panel(mut contexts: EguiContexts, mut w: Write, gun: Query<&Weapon, With<Rang
     }
 }
 
-/// The x-ray (`X`) and the armour overlay (`F2`) over the panel's LOCAL copies.
-fn view_section(ui: &mut egui::Ui, look: &mut bool, overlay: &mut ArmourOverlay) {
-    ui.checkbox(look, "x-ray");
+/// The x-ray and the armour overlay (`F2`) over the panel's LOCAL copies.
+fn view_section(ui: &mut egui::Ui, xray: &mut XRaySubject, overlay: &mut ArmourOverlay) {
+    let XRaySubject::Struck { shown, .. } = xray else {
+        panic!("the range's x-ray draws its target");
+    };
+    ui.checkbox(shown, "x-ray");
     ui.horizontal(|ui| {
         ui.label("armour");
         for option in ArmourOverlay::ALL {
