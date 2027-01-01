@@ -391,8 +391,8 @@ mod tests {
     use bevy::math::DVec3;
 
     /// WHAT COMES OFF A CHUNK IS OF THAT CHUNK: no more of it than it held, every brick where one lay in
-    /// it, and no clump larger than the data says. Mutants: the whole chunk's bricks kept beside its
-    /// halves; a sliver's bricks not summed; clumps joined past their most.
+    /// it and none where a half does, and no clump larger than the data says. Mutants: the whole chunk's
+    /// bricks kept beside its halves; a sliver's bricks not summed; clumps joined past their most.
     #[test]
     fn what_comes_off_a_chunk_is_of_that_chunk() {
         let mut met = 0;
@@ -413,6 +413,10 @@ mod tests {
                     |_| f32::INFINITY,
                 );
                 let whole = &kind.layout.blocks[c];
+                let inside = |block: &Block, at: Vec3, by: f32| {
+                    (block.planes.iter()).all(|(normal, offset)| normal.dot(at) - offset < -by)
+                };
+                let cut = kind.dressing.halves.of_chunk(c);
                 let holds = whole.matter(DVec3::ZERO).volume as f32;
                 let halves = parts.halves.iter().map(|(_, half)| half.volume);
                 let clumps = parts.clumps.iter().map(|clump| clump.solid.volume);
@@ -423,8 +427,11 @@ mod tests {
                     let most = matter.shed.clump_bricks as usize;
                     assert!((1..=most).contains(&bricks.clone().count()));
                     for brick in bricks {
-                        let within = |&(n, o): &(Vec3, f32)| n.dot(brick.at) - o < 1e-3;
-                        assert!(whole.planes.iter().all(within), "chunk {c}: {}", brick.at);
+                        let at = brick.at;
+                        assert!(inside(whole, at, -1e-3), "chunk {c}: {at} out of it");
+                        let mut halves = parts.halves.iter();
+                        let twice = halves.any(|&(half, _)| inside(&cut[half], at, 1e-3));
+                        assert!(!twice, "chunk {c}: {at} in a half");
                         met += 1;
                     }
                 }
