@@ -33,7 +33,7 @@ def model(path):
 def painted():
     """The game's materials that take a tank's paint."""
     materials, visuals = (ron.parse(pathlib.Path(f'assets/materials/{f}.ron').read_text())[k] for f, k in (('materials', 'substances'), ('visuals', 'visuals')))
-    takes = {k for k, v in visuals.items() if v.get('takes_paint')}
+    takes = {k for k, v in visuals.items() if 'maps' in v}
     return {k for k, v in materials.items() if isinstance(v, dict) and v.get('visual') in takes}
 
 

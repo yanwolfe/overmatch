@@ -1,0 +1,44 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/well_curb_1.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "well_curb_1",
+    format: 10,
+    foundation_y_m: -1.32,
+    materials: [
+        "Wood",
+    ],
+    attachments: [
+        "dug_in_mud",
+        "plank_edge_nailed",
+    ],
+    components: [
+        "board across -1",
+        "board across +1",
+        "board along -1",
+        "board along +1",
+    ],
+    elements: [
+        Element(name: "board across -1", part: "board across -1", component: 0, material: 0, surface_frame: Grain((0.0, 1.0, 0.0)), hull: [(3.084265, -1.32, -0.6), (3.084265, -1.32, 0.6), (3.144265, -1.32, 0.6), (3.144265, -1.32, -0.6), (3.084265, 0.86, -0.6), (3.084265, 0.86, 0.6), (3.144265, 0.86, 0.6), (3.144265, 0.86, -0.6)], run: (1.0, 0.0), chunks: (0, 1)),
+        Element(name: "board across +1", part: "board across +1", component: 1, material: 0, surface_frame: Grain((0.0, 1.0, 0.0)), hull: [(4.224265, -1.32, -0.6), (4.224265, -1.32, 0.6), (4.284265, -1.32, 0.6), (4.284265, -1.32, -0.6), (4.224265, 0.86, -0.6), (4.224265, 0.86, 0.6), (4.284265, 0.86, 0.6), (4.284265, 0.86, -0.6)], run: (1.0, 0.0), chunks: (1, 2)),
+        Element(name: "board along -1", part: "board along -1", component: 2, material: 0, surface_frame: Grain((0.0, 1.0, 0.0)), hull: [(3.144265, -1.32, -0.6), (3.144265, -1.32, -0.54), (4.224265, -1.32, -0.54), (4.224265, -1.32, -0.6), (3.144265, 0.86, -0.6), (3.144265, 0.86, -0.54), (4.224265, 0.86, -0.54), (4.224265, 0.86, -0.6)], run: (1.0, 0.0), chunks: (2, 3)),
+        Element(name: "board along +1", part: "board along +1", component: 3, material: 0, surface_frame: Grain((0.0, 1.0, 0.0)), hull: [(3.144265, -1.32, 0.54), (3.144265, -1.32, 0.6), (4.224265, -1.32, 0.6), (4.224265, -1.32, 0.54), (3.144265, 0.86, 0.54), (3.144265, 0.86, 0.6), (4.224265, 0.86, 0.6), (4.224265, 0.86, 0.54)], run: (1.0, 0.0), chunks: (3, 4)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(3.084265, -1.32, -0.6), (3.084265, -1.32, 0.6), (3.144265, -1.32, 0.6), (3.144265, -1.32, -0.6), (3.084265, 0.86, -0.6), (3.084265, 0.86, 0.6), (3.144265, 0.86, 0.6), (3.144265, 0.86, -0.6)], volume_m3: 0.15696, centroid: (3.114265, -0.23, 0.0), mass_kg: 70.31808),
+        Chunk(element: 1, material: 0, hull: [(4.224265, -1.32, -0.6), (4.224265, -1.32, 0.6), (4.284265, -1.32, 0.6), (4.284265, -1.32, -0.6), (4.224265, 0.86, -0.6), (4.224265, 0.86, 0.6), (4.284265, 0.86, 0.6), (4.284265, 0.86, -0.6)], volume_m3: 0.15696, centroid: (4.254265, -0.23, 0.0), mass_kg: 70.31808),
+        Chunk(element: 2, material: 0, hull: [(3.144265, -1.32, -0.6), (3.144265, -1.32, -0.54), (4.224265, -1.32, -0.54), (4.224265, -1.32, -0.6), (3.144265, 0.86, -0.6), (3.144265, 0.86, -0.54), (4.224265, 0.86, -0.54), (4.224265, 0.86, -0.6)], volume_m3: 0.141264, centroid: (3.684265, -0.23, -0.57), mass_kg: 63.28627),
+        Chunk(element: 3, material: 0, hull: [(3.144265, -1.32, 0.54), (3.144265, -1.32, 0.6), (4.224265, -1.32, 0.6), (4.224265, -1.32, 0.54), (3.144265, 0.86, 0.54), (3.144265, 0.86, 0.6), (4.224265, 0.86, 0.6), (4.224265, 0.86, 0.54)], volume_m3: 0.141264, centroid: (3.684265, -0.23, 0.57), mass_kg: 63.28627),
+    ],
+    joints: [
+        Joint(a: 0, b: 2, area_m2: 0.1308, centroid: (3.144265, -0.23, -0.57), normal: (1.0, 0.0, 0.0), bond: Attached(1)),
+        Joint(a: 0, b: 3, area_m2: 0.1308, centroid: (3.144265, -0.23, 0.57), normal: (1.0, 0.0, 0.0), bond: Attached(1)),
+        Joint(a: 1, b: 2, area_m2: 0.1308, centroid: (4.224265, -0.23, -0.57), normal: (-1.0, 0.0, 0.0), bond: Attached(1)),
+        Joint(a: 1, b: 3, area_m2: 0.1308, centroid: (4.224265, -0.23, 0.57), normal: (-1.0, 0.0, 0.0), bond: Attached(1)),
+    ],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 0.072, centroid: (3.114265, -1.32, 0.0)),
+        Anchor(chunk: 1, attachment: 0, area_m2: 0.072, centroid: (4.254265, -1.32, 0.0)),
+        Anchor(chunk: 2, attachment: 0, area_m2: 0.0648, centroid: (3.684265, -1.32, -0.57)),
+        Anchor(chunk: 3, attachment: 0, area_m2: 0.0648, centroid: (3.684265, -1.32, 0.57)),
+    ],
+)

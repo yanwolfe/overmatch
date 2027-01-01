@@ -51,9 +51,9 @@ pub(crate) struct Compatibility {
 impl Compatibility {
     /// This process's record. Its content terms:
     ///
-    /// * `map`: terrain and scatter are DERIVED on each peer from files beside the binary; stale
-    ///   files (including half-pulled LFS objects) must refuse before divergent belt contacts,
-    ///   spawn heights or hull collisions reach play.
+    /// * `map`: terrain, which ground lies where, and scatter are DERIVED on each peer from files
+    ///   beside the binary; stale files (including half-pulled LFS objects) must refuse before
+    ///   divergent belt contacts, spawn heights or hull collisions reach play.
     /// * `materials`: embedded `materials.ron` sets every hard body's resistance and is invisible to
     ///   the map digest and the wire manifest.
     /// * `tank`: the kinds this build has and the mode that fields them. Every kind's id, embedded

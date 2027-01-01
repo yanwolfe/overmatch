@@ -1,0 +1,123 @@
+// The look laid over every map's ground (`src/terrain_blend/look.rs`): the patterns that break up the
+// repeat of its pictures, how its water shows and how its last snow lies. Only a client reads it, so no
+// server has to match it. What else the ground is made of: `src/terrain_surface.rs`.
+(
+    patterns: (
+        share: ((0.35, 0.8), Taste("ground pattern: the share of a ground at which its pattern starts and is whole, so it ends inside a pack's edge")),
+        patches: (
+            wide_m: (60.0, Taste("terrain repeat breakup: metres a patch of the wide albedo gain, across a pack's repeat")),
+            wide_gain: ((0.18, 0.22, 0.27), Taste("terrain repeat breakup: how far the wide patches move each channel, as a fraction of it; more in blue, so a dark patch is also a warmer one")),
+            narrow_m: (7.0, Taste("terrain repeat breakup: metres a patch of the narrow albedo gain, a few repeats of a pack")),
+            narrow_gain: (0.16, Taste("terrain repeat breakup: how far the narrow patches move the albedo, as a fraction of it")),
+            small_m: (0.4, Taste("wet ground and last snow: metres a patch of the small noise that makes a pool's edge ragged and breaks up a patch of snow, where no straw stands")),
+        ),
+        furrows: (
+            every_m: (0.95, Taste("furrows: metres from one to the next, wide enough to read from a tank")),
+            slope: (0.5, Taste("furrows: the slope of a furrow's side, as rise over run")),
+            bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
+        ),
+        // Where straw stands, and how light and dark the grass and bare slopes are, is the map's
+        // (`derived/terrain_straw.png`), at a spot a metre and a half wide.
+        tone_crevices: (10.0, Taste("the straw picture's tone: how much a crevice of the ground darkens a dark or a pale spot, per unit of occlusion lost there, and as much lightens what stands clear, so a spot is coarser ground and no soft stain")),
+    ),
+    // The shader mirrors 0.16 r^2 of what stands straight before a face, and at a glancing angle as much as
+    // 50 times that, up to all of it.
+    soil_reflectance: (0.2, StandIn("clods that shade each other: at a glancing angle loose soil and snow show their dark sides, not a sheen, and the engine's surface law has no such shade. One number for every soil, as nobody can tell two apart by it")),
+    // The mud of roads and yards, as far as the map says wheels and feet have churned them (`derived/worked.png`):
+    // lumps and crumbs, the crumbs' unevenness among them, in heaps and in spots, a noise each. `spots` and the
+    // small patches say where the loose mud lies thick. Its ruts are prints (`derived/ways.ron`, and the tanks').
+    churned: (
+        spots_m: (1.7, Taste("churned mud: metres a spot in which the loose mud lies thick or thin")),
+        heaps_m: (0.62, Taste("churned mud: metres a heap of lumps")),
+        lumps_m: (0.3, Taste("churned mud: metres a lump and the gap beside it")),
+        crumbs_m: (0.14, Taste("churned mud: metres a crumb, about half a lump and no whole share of one, so their lattices never line up")),
+        lump_height_m: (0.035, Taste("churned mud: how high the highest lump stands, seen by its shading alone")),
+        heap_height_m: (0.08, Taste("churned mud: how far a heap rises over the mean, seen by its shading alone")),
+        crumbs: (0.7, Taste("churned mud: how high the crumbs stand, the lumps being 1")),
+        heaps: (0.35, Taste("churned mud: how far a heap lifts its lumps out of the wet and into the light, the lumps being 1; less than its height says, since water lies on a heap too")),
+        bends_m: ((0.05, 0.025), Taste("churned mud: how far the coarser noises bend the outlines of the lumps and of the crumbs, over their slope; without it they are pebbles")),
+        fallen: (0.4, Taste("churned mud: the most of a rut's depth that lumps fallen into it fill near by, besides the mud that its print already has")),
+        lumps_gone: ((0.2, 0.65), Taste("churned mud: how deep in a rut the lumps begin to lie in slurry and all do, as a share of the deepest")),
+        fresh_kpa: (200.0, StandIn("when a print was made, which none says: one that bears less is a tank's own, whose track no mud has fallen into yet; the ruts of the map's roads are laid with more than any tank bears")),
+        least_lumps: (0.15, Taste("churned mud: what is left of the lumps where the loose mud lies thinnest, smeared by wheels, so the road is not one even spread of them")),
+        // Beyond the few metres in which each rut is drawn by its depth, by the share of the ground that is trodden.
+        far: (
+            trodden: (0.24, Taste("churned mud, far ruts: how deep they lie where all of the road's width is trodden; with the next two a road holds about as much water as near by: 1, 10 and 19 % of it at noon, at dusk and after rain, against 4, 12 and 16 % (DERIVED, in a sketch of the shader's law)")),
+            ruts: (0.9, Taste("churned mud, far ruts: how much deeper a place lies that is more trodden than the road about it, so the ruts run on as streaks")),
+            most: (0.45, Taste("churned mud, far ruts: the deepest they lie")),
+        ),
+        light: (
+            swing: (0.12, Taste("churned mud: how much lighter the lumps' tops and darker the gaps are than the mean, by their own damp; it is one earth, so little, or the lumps are stones")),
+            by_height: (2.4, Taste("churned mud: how far toward that a place is by how high it stands")),
+            by_crevice: (2.0, Taste("churned mud: how far by the picture's own crevices, per unit of occlusion lost there")),
+            lumps_dark: (0.2, Taste("churned mud: how much darker the freshly turned lumps are than a rut's smeared floor")),
+            gaps: ((-0.35, -0.02), Taste("churned mud: how low a place stands that lies wholly in the dark of a gap, and one that lies clear of it")),
+            gaps_dark: (0.22, Taste("churned mud: the most that the gaps between the lumps take of the sky's light")),
+            smears: (0.25, Taste("churned mud: how unevenly light a rut's floor is, by the loose mud smeared over it")),
+        ),
+        water: (
+            rut_gain: (1.9, Taste("churned mud: how much lower the water finds the deepest rut than the ground it is pressed from")),
+            rut_level: (0.28, Taste("churned mud: how deep in a rut the ground is as wet as if it had none; above it the mud is drained into the ruts")),
+            lump_gain: (1.3, Taste("churned mud: how far a lump stands out of the water, and a gap lies in it")),
+            patches: (0.5, Taste("churned mud: what is left of the patches' say in where the water lies, for here the ruts say it")),
+            shines_from: ((0.2, 0.5), Taste("churned mud: the water at which what is smeared begins to shine and shines the most, below what stands as a pool; a fresh track is as dark as the lumps beside it, so under a grey sky it shows by this alone")),
+            shine_roughness: (0.4, Taste("churned mud: the roughness of that shine, a wet sheen and no mirror")),
+        ),
+        banks_deg: ((8.0, 22.0), Taste("churned mud: the slope of a bank on which it begins to be missing, and on which there is none: a cut bank is of the same earth, and nobody has driven there")),
+        edge_m: ((3.1, 0.8), Taste("churned mud: metres a tongue and a bite where bare earth and the turf or the mud beside it have been carried into each other")),
+        frays: (2.4, Taste("churned mud: how far that edge strays, over the width on which the map's picture of the ground goes from the one to the other")),
+    ),
+    // A place holds the match's wetness times its pack's `holds_water`, 1 being soaked, and more in a track.
+    water: (
+        track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower, as a fraction of what it held")),
+        damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
+        narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
+        small_gain: (0.35, Taste("wet ground: how far the small patches, and in the straw the gaps between its tufts and the tufts, raise and lower the water, so a pool's edge is ragged")),
+        crevice_gain: (0.8, Taste("wet ground: how far a pack's own crevices raise the water, so a pool's edge follows the soil")),
+        trough_gain: (0.9, Taste("wet ground: how far a furrow's trough lies in the water, and its crest out of it, so that a ploughed field stands in streaks of water after rain")),
+        clod_gain: (0.6, Taste("wet ground: how far a clod of a ploughed field stands out of the water, and a gap lies in it")),
+        runs_off_deg: ((8.0, 22.0), Taste("wet ground: the slopes from which damp runs off and on which none stays; half of it is left at 15")),
+        pools_from: ((0.85, 1.05), Taste("wet ground: the water at which a pool starts and is whole")),
+        pools_level_deg: ((4.0, 8.0), Taste("wet ground: the slopes from which a pool runs off and on which none stands")),
+        pool_albedo: ((0.5, 0.46, 0.4), Taste("wet ground: what a pool leaves of the damp soil's albedo, a channel each")),
+        pool_roughness: (0.06, Taste("wet ground: standing water, nearly a mirror")),
+        reflectance: (0.354, Derived("water, n = 1.33: it mirrors 0.0201 of what stands straight above it, ((n - 1) / (n + 1))^2, and the shader 0.16 r^2")),
+    ),
+    // Snow lies where what keeps it adds up to more than a bar. The bar stands at 1 where no snow is left,
+    // and the match's `snow_left` times the `keeps_snow` of the packs painted there lowers it, to 0. None is
+    // left where a sole has been, nor where wheels and feet have churned the mud. What adds up: `north` times
+    // the sine of a slope to the north (a slope to the south takes as much away), `hollows` times how far the
+    // place lies in a hollow of the land, 1 in a ditch or at the foot of a bank and -1 on a ridge, `wide`
+    // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, whose patches lie
+    // along the ridges of ploughed ground, one ridge wide and as large as elsewhere, `small` times 1
+    // between the straw's tufts and -1 on them, or a small patch where no straw stands, `troughs` times the
+    // depth in a furrow, 0 on its crest and 1 in its trough, `furrow_north` times the rise over run of a
+    // furrow's side to the north (one to the south takes as much away), and `crevices` times how much darker a
+    // dip in the soil is than the mean of its pack (`occlusion` in `surface.ron`), or, in churned mud, how low a
+    // place lies between the lumps. So with half of it left, a
+    // `north` of 2.6 alone whitens a slope of 11 degrees, and on level ground that none of the others helps no
+    // snow lies.
+    //
+    // `src/terrain_blend/hollows.rs` says how a hollow is measured.
+    snow: (
+        albedo: ((0.42, 0.435, 0.455), Taste("last snow: a thin wet crust that lets the soil through, a little blue; a brighter one lies on a field like paint")),
+        roughness: (0.85, Taste("last snow: wet, but no mirror")),
+        edge: (0.04, Taste("last snow: half the width of a patch's edge, in the bar's units")),
+        buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
+        trodden: (0.3, Taste("last snow: how far a place is churned that has none left, on a bank too; the ways of a yard are churned so far")),
+        north: (2.6, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
+        hollows: (0.4, Taste("last snow: how well a hollow of the land keeps it, so it lies in ditches and at the foot of banks and leaves the ridges")),
+        hollow_reach_m: ((6.0, 25.0), Taste("last snow: metres to each side of a place that a ditch or a bank, and a dell, are seen against")),
+        hollow_whole: (0.06, Taste("last snow: how far under the ground round it a place is wholly in a hollow, as a share of those metres; a brook's bed and the foot of a road's bank are")),
+        wide: (0.25, Taste("last snow: how well the wide patches keep it, so some fields keep much and others none")),
+        narrow: (0.30, Taste("last snow: how well the narrow patches keep it")),
+        fray: (0.25, Taste("last snow: how well a finer noise of three sizes keeps it, which breaks a patch's rim into tongues, crumbs and holes")),
+        slush: (0.14, Taste("last snow: how much more the finest size of that noise, a hand wide, counts where nearly all of the snow is trodden, so what is left there ends in slush")),
+        fray_m: (2.2, Taste("last snow: metres a patch of the coarsest size of that noise")),
+        fray_roughness: (0.4, Derived("H of a noise whose every size is weaker than the one before by the ratio of their widths to the power H. It draws outlines of dimension (3 - H) / 2 = 1.3 (Kondev, Henley, Salinas, arXiv cond-mat/9907229), and those of the bare patches in the thawing snow of a pasture have 1.24 to 1.40 (Johnston et al. 2025, Remote Sensing 17(11) 1885); three sizes of it reach 1.22")),
+        small: (0.12, Taste("last snow: how well the gaps between the straw's tufts keep it, and how badly the tufts; elsewhere the small patches")),
+        troughs: (0.2, Taste("last snow: how well a furrow's trough keeps it")),
+        furrow_north: (0.44, Taste("last snow: how well a furrow's side to the north keeps it, over its slope as rise over run; less than a slope of the land as steep, for no furrow is deep enough to stay out of the sun")),
+        crevices: (0.35, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them; at 1 they move it to and fro over a hand or two, and from some metres on a field's snow is an even grey")),
+    ),
+)

@@ -66,6 +66,7 @@ fn relaid(kind: ConstructionKind) -> Arc<ConstructionKind> {
     let law = ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
     Arc::new(ConstructionKind {
         structure: law.structure,
+        parts: law.parts,
         equilibrium: law.equilibrium,
         carry: default(),
         ..kind
@@ -3865,21 +3866,6 @@ fn set_back_at_joints<'a>(
         }
         expected.insert(face);
     }
-    let points = hull.shape().as_convex_polyhedron().unwrap().points();
-    let set_back: BTreeSet<_> = block
-        .planes
-        .iter()
-        .enumerate()
-        .filter(|(_, (normal, offset))| {
-            let reach = points
-                .iter()
-                .map(|&p| normal.dot(p + centroid) - offset)
-                .fold(f32::NEG_INFINITY, f32::max);
-            reach < -LOOSE_GAP_M / 2.0
-        })
-        .map(|(face, _)| face)
-        .collect();
-    assert_eq!(set_back, expected, "chunk {c}'s set-back faces");
     let planes: Vec<_> = block
         .planes
         .iter()
@@ -3893,10 +3879,11 @@ fn set_back_at_joints<'a>(
             (normal, offset - gap)
         })
         .collect();
-    // The hull is the set-back half-spaces' intersection: no corner passes one of their planes,
-    // and every corner lies on three. A face its neighbours' setbacks consume (a bake sliver
-    // narrower than the gap) leaves no corner on its plane.
-    for &corner in points {
+    // The hull is the set-back half-spaces' intersection: no corner passes one of their planes, so a
+    // joint's face left flush fails, and every corner lies on three, so a face moved without a joint
+    // fails: its corners lie on two. A face its neighbours' setbacks consume (a bake sliver narrower
+    // than the gap) leaves no corner on its plane, and how far the hull ends behind it says nothing.
+    for &corner in hull.shape().as_convex_polyhedron().unwrap().points() {
         let at = corner + centroid;
         let mut on = 0;
         for &(normal, offset) in &planes {
@@ -5416,6 +5403,78 @@ fn the_soil_holds_only_what_is_in_it() {
         (0..structure.joints.len()).all(|j| usize::from(structure.wire(j)) == j),
         "the record numbers the rooted column's joints as its kind's"
     );
+}
+
+/// GROUND THE LAWS CANNOT TELL FROM LEVEL IS LEVEL (the game's environment destruction model). A
+/// construction whose ground lies within the ground line of its grade at every corner of a chunk that
+/// ground crosses shares its kind's structure, hulls and rest state; past the line at one such corner
+/// it holds its own. Loading a map relies on it: a site of its own solves its rest state. Fixture:
+/// a column whose top cube, a metre wide, the ground crosses, on planes lowered, raised and tilted to
+/// either side of the line, turned and off the origin, where the grid's arithmetic rounds.
+/// Mutants: footings compared for equality; one corner asked, or the pose's origin; the line doubled.
+#[test]
+fn a_site_level_within_the_ground_line_shares_its_kinds_rest_state() {
+    let line = crate::avian_ext::narrow_phase::touching_distance();
+    let kind = crate::construction::tests::column_construction_from(-2.6);
+    assert!(
+        matches!(kind.structure.footing(2), Footing::Footed(_)),
+        "fixture: level ground crosses the top cube"
+    );
+    // The top cube's reach along the slope, turned 0.4 rad: half its diagonal's share.
+    let turn = Quat::from_rotation_y(0.4);
+    let reach = 0.5 * (0.4_f32.cos() + 0.4_f32.sin());
+    let at = Vec3::new(13.37, 0.0, -7.77);
+    for (rise, off, shares) in [
+        (0.0, 0.0, true),
+        (0.0, 0.9 * line, true),
+        (0.0, -0.9 * line, true),
+        (0.0, 1.1 * line, false),
+        (0.0, -1.1 * line, false),
+        (0.9 * line / reach, 0.0, true),
+        (1.1 * line / reach, 0.0, false),
+    ] {
+        let grid = crate::construction::tests::planar_ground(rise);
+        let pose = Isometry3d::new(at.with_y(rise * at.x + off), turn);
+        let site = Site::Terrain(&grid, pose);
+        let sited = Sited::new(kind.clone(), 0, site).expect(FIXTURE_FOOTS);
+        assert_eq!(
+            (
+                Arc::ptr_eq(&sited.live.structure, &kind.structure),
+                Arc::ptr_eq(&sited.live.parts, &kind.parts),
+                Arc::ptr_eq(&sited.design, &kind.equilibrium)
+            ),
+            (shares, shares, shares),
+            "ground rising {rise} m a metre, {off} m under grade"
+        );
+    }
+}
+
+/// NO BODY STARTS DEEPER THAN THE GROUND LINE (the game's environment destruction model). The part a
+/// kind shares on level ground keeps a corner up to the line under grade; ground higher by less than
+/// the line may still cover that corner by more, and is then not level. A chunk that breaks free there
+/// would start deeper than a contact lets it rise unseen. Fixture: a prism the ground crosses, one of
+/// its edges half the line under grade. A mutant that asks the difference from grade alone shares it.
+#[test]
+fn ground_that_buries_a_kept_corner_past_the_line_is_not_level() {
+    let line = crate::avian_ext::narrow_phase::touching_distance();
+    let profile = [
+        (0.0, -0.5),
+        (1.0, -0.5),
+        (1.5, -0.5 * line),
+        (1.0, 0.5),
+        (0.0, 0.5),
+    ];
+    let corners = [0.0, 1.0].map(|z| profile.map(|(x, y)| Vec3::new(x, y, z)));
+    let prism = [Block::hull(corners.concat()).expect("the prism is a closed solid")];
+    let grid = crate::construction::tests::planar_ground(0.0);
+    for (over_grade, level) in [(0.4 * line, true), (0.9 * line, false), (-0.9 * line, true)] {
+        let pose = Isometry3d::from_translation(Vec3::new(13.0, -over_grade, -7.0));
+        assert_eq!(
+            Site::Terrain(&grid, pose).is_level(&prism),
+            level,
+            "ground {over_grade} m over grade"
+        );
+    }
 }
 
 /// Whether `piece` rests this step: asleep, or at rest by the rest law (`avian_ext::rest_test`).

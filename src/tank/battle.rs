@@ -5,8 +5,8 @@
 //!
 //! # The scene
 //!
-//! On the shipped map, at [`ANCHOR_XZ`]: the controlled tank (the camera tank) at the north
-//! forest's edge, and two rows of 14 and 15 tanks facing each other across a strip that runs away
+//! On the shipped map, at [`ANCHOR_XZ`]: the controlled tank (the camera tank) on a crest of the
+//! northern fields, and two rows of 14 and 15 tanks facing each other across a strip that runs away
 //! from it down [`AXIS_HEADING_DEG`] and widens with depth ([`half_gap`]), so the rows stand from
 //! ~70 m to ~325 m down the strip and fire at ranges that grow with depth (DERIVED; the arm line
 //! logs the aims' span). The camera is the third-person camera,
@@ -80,7 +80,7 @@ use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::kind::Kind;
-use crate::map::{MapManifest, Prototype};
+use crate::map::MapManifest;
 use crate::random::Draws;
 use crate::spec::Trigger;
 use crate::state::GameplaySet;
@@ -98,13 +98,13 @@ const SEED: u64 = 153;
 
 // ---- Layout: fixture data for the shipped map, DERIVED from its level.json and heightmap ----
 
-/// The camera tank's lane starts here, world XZ: the south edge of the map's north forest.
-/// Startup reports nearby constructions from the current map. The lanes stand on ground no
-/// steeper than 5.8° over a 6 m baseline (DERIVED from the heightmap), clear of every construction
+/// The camera tank's lane starts here, world XZ: a crest of the map's northern fields. Startup
+/// reports nearby constructions from the current map. The lanes stand on ground no steeper than
+/// 6.8° over a 6 m baseline (DERIVED from the heightmap), clear of every construction
 /// (`the_lanes_and_lines_of_fire_stand_clear_of_the_map`).
-const ANCHOR_XZ: Vec2 = Vec2::new(-160.0, 470.0);
+const ANCHOR_XZ: Vec2 = Vec2::new(170.0, -540.0);
 /// The strip's axis, degrees from `+Z` toward `+X` (fixture data, with [`ANCHOR_XZ`]).
-const AXIS_HEADING_DEG: f32 = 165.0;
+const AXIS_HEADING_DEG: f32 = 40.0;
 /// Rows on the strip's right and left, as seen down the axis: 1 + 14 + 15 = 30 tanks.
 const ROWS: [usize; 2] = [14, 15];
 /// Distance between neighbouring rows of one side, m; the left side is staggered by half of it
@@ -452,12 +452,6 @@ fn constructions_near(manifest: &MapManifest, eye: Vec2, look: Vec2) -> (usize, 
     manifest
         .instances
         .iter()
-        .filter(|instance| {
-            matches!(
-                manifest.prototypes.get(&instance.prototype),
-                Some(Prototype::Construction { .. })
-            )
-        })
         .map(|instance| instance.pose.xz() - eye)
         .filter(|offset| offset.length() < 150.0)
         .fold((0, 0), |(near, in_view), offset| {
@@ -1024,26 +1018,9 @@ mod tests {
         let mut constructions = Vec::new();
         for instance in &manifest.instances {
             let xz = instance.pose.xz();
-            match manifest.prototypes.get(&instance.prototype) {
-                Some(Prototype::Block { min, max, .. }) => {
-                    let reach = Vec2::new(
-                        min[0].abs().max(max[0].abs()),
-                        min[2].abs().max(max[2].abs()),
-                    );
-                    constructions.push((xz, reach.length()));
-                }
-                Some(Prototype::Construction { asset }) => {
-                    let (min, max) = manifest
-                        .constructions
-                        .get(asset)
-                        .expect("the manifest loads every construction it places")
-                        .bounds();
-                    let reach =
-                        Vec2::new(min.x.abs().max(max.x.abs()), min.z.abs().max(max.z.abs()));
-                    constructions.push((xz, reach.length()));
-                }
-                None => {}
-            }
+            let (min, max) = manifest.kind(instance).bounds();
+            let reach = Vec2::new(min.x.abs().max(max.x.abs()), min.z.abs().max(max.z.abs()));
+            constructions.push((xz, reach.length()));
         }
         assert!(!constructions.is_empty(), "the shipped map's scatter");
         let plan = Plan::new(SEED);

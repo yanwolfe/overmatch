@@ -56,7 +56,7 @@ use bevy::shader::{Shader, ShaderDefVal};
 
 use super::film::{Pictures, Pour};
 use super::look::look;
-use super::{Bit, Blast, Blasts, Clock, Filmed, Kind, gravity_mps2, light, ramp};
+use super::{Bit, Blast, Blasts, Clock, Filmed, Kind, Light, gravity_mps2, ramp};
 use crate::assets::PresentationLoads;
 use crate::render_policy::sees_battlefield;
 use crate::render_scale::ready_pipeline;
@@ -195,7 +195,7 @@ impl<T: ShaderType + WriteInto> Sent<T> {
 }
 
 /// `Cloud` in `blast_cloud.wesl`, which says what each is.
-#[derive(Debug, ShaderType)]
+#[derive(Debug, Reflect, ShaderType)]
 struct Cloud {
     world_from_box: Mat3,
     box_from_world: Mat3,
@@ -221,7 +221,7 @@ struct Cloud {
 }
 
 /// `Film` in `blast_cloud.wesl`.
-#[derive(Debug, ShaderType)]
+#[derive(Debug, Reflect, ShaderType)]
 struct SharedLook {
     voxels: Vec3,
     across: f32,
@@ -257,7 +257,7 @@ struct SharedLook {
 }
 
 /// `Shade` in `blast_cloud.wesl`.
-#[derive(Debug, ShaderType)]
+#[derive(Debug, Reflect, ShaderType)]
 struct Shade {
     at: Vec3,
     radius: f32,
@@ -267,7 +267,7 @@ struct Shade {
 }
 
 /// `Thrown` in `blast_bits.wesl`.
-#[derive(Debug, ShaderType)]
+#[derive(Debug, Reflect, ShaderType)]
 struct Thrown {
     age_s: f32,
     shutter_s: f32,
@@ -301,9 +301,9 @@ impl Default for Drawn {
 }
 
 impl Thrown {
-    /// What nothing dims yet, `age_s` after it was thrown.
-    fn of(age_s: f32) -> Self {
-        let (light, look) = (light(), look());
+    /// What nothing dims yet in `light`, `age_s` after it was thrown.
+    fn of(age_s: f32, light: &Light) -> Self {
+        let look = look();
         Self {
             age_s,
             shutter_s: look.bits.shutter_s,
@@ -362,8 +362,8 @@ impl SharedLook {
 }
 
 impl Cloud {
-    /// The cloud `filmed`, thrown by `blast` `age` seconds ago, from its film.
-    fn of(blast: &Blast, filmed: &Filmed, age: f32) -> Self {
+    /// The cloud `filmed` in `light`, thrown by `blast` `age` seconds ago, from its film.
+    fn of(blast: &Blast, filmed: &Filmed, age: f32, light: &Light) -> Self {
         let (film, life) = (filmed.pour.film(), look().life(filmed.pour));
         let size = blast.size;
         let t = Clock::of(filmed.pour).at_size_1(size, age);
@@ -373,7 +373,6 @@ impl Cloud {
         let (low, high) = film.holds_m(&now);
         let at = blast.at + drift(filmed.pour, size, age);
 
-        let light = light();
         let middle = at + filmed.axes * (0.5 * (low + high)) * size;
         let (flash_cd, flash_at) = filmed.flash.gives(age);
         let flash = flash_at - middle;
@@ -460,9 +459,9 @@ pub(super) fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
 /// and the most it takes of the sun.
 type Ball = (Vec3, f32, f32);
 
-/// The shade of a cloud. Dust that lies on the ground throws none, nor does fire without smoke.
-fn shades(blast: &Blast, filmed: &Filmed, age: f32) -> Vec<Shade> {
-    let (light, size) = (light(), blast.size);
+/// The shade of a cloud in `light`. Dust that lies on the ground throws none, nor does fire without smoke.
+fn shades(blast: &Blast, filmed: &Filmed, age: f32, light: &Light) -> Vec<Shade> {
+    let size = blast.size;
     let t = Clock::of(filmed.pour).at_size_1(size, age);
     let (balls, there) = match filmed.pour {
         Pour::Earth | Pour::Wall => of_burst(filmed, size, t),
@@ -543,12 +542,12 @@ fn extract(
     for blast in &blasts.live {
         let age = blast.age(time.elapsed_secs_f64());
         drawn.places.push(blast.at);
-        let mut thrown = Thrown::of(age);
+        let mut thrown = Thrown::of(age, &blasts.light);
         let mut count = blast.bits.len();
         let step = match &blast.kind {
             Kind::Cloud(filmed) => {
-                let cloud = Cloud::of(blast, filmed, age);
-                let shades = shades(blast, filmed, age);
+                let cloud = Cloud::of(blast, filmed, age, &blasts.light);
+                let shades = shades(blast, filmed, age, &blasts.light);
                 drawn.filled.push(cloud.fills());
                 drawn.filled.extend(shades.iter().map(Shade::fills));
                 drawn.clouds.all.push(cloud);
@@ -1177,57 +1176,22 @@ fn draw_bits<'w>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vfx::blast::STILL;
-    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
-
-    /// The names of a shader's struct, and its size by WGSL's own rules for a uniform.
-    fn wgsl(file: &str, name: &str) -> (Vec<String>, u64) {
-        let (mut names, mut end, mut widest) = (Vec::new(), 0_u64, 4);
-        for (name, ty) in wgsl_lanes(&shader(file), name) {
-            let (size, align) = match ty.as_str() {
-                "f32" => (4, 4),
-                "vec2<f32>" => (8, 8),
-                "vec3<f32>" => (12, 16),
-                "mat3x3<f32>" | "array<vec4<f32>, 3>" => (48, 16),
-                _ => panic!("{file}: {name} is of a kind this test does not know: {ty}"),
-            };
-            end = end.next_multiple_of(align) + size;
-            widest = widest.max(align);
-            names.push(name);
-        }
-        (names, end.next_multiple_of(widest))
-    }
+    use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
     /// Both sides of each uniform declare the same fields in the same order. Nothing else checks a
     /// WESL block against the struct written into it, so one added or moved on one side alone would
     /// turn every later number into another.
     #[test]
     fn the_shaders_read_what_is_written() {
-        let filmed = Filmed {
-            thick: 1.0,
-            ..Filmed::of_burst(Pour::Earth, Mat3::IDENTITY, Vec3::ZERO, 1.0, 1.0)
-        };
-        let blast = Blast {
-            name: 1,
-            since_s: 0.0,
-            at: Vec3::ZERO,
-            size: 1.0,
-            bits: Vec::new(),
-            kind: Kind::Jets { sunlit: 1.0 },
-        };
-        let cloud = Cloud::of(&blast, &filmed, 1.0);
-        let shade = &shades(&blast, &filmed, 1.0)[0];
-        let shared = SharedLook::of(Pour::Earth, &SmokeDetail::High.into());
-        let thrown = Thrown::of(1.0);
-        let (clouds, bits) = ("blast_cloud.wesl", "blast_bits.wesl");
-        for (rust, size, file, name) in [
-            (rust_lanes(&cloud), Cloud::min_size(), clouds, "Cloud"),
-            (rust_lanes(&shared), SharedLook::min_size(), clouds, "Film"),
-            (rust_lanes(shade), Shade::min_size(), clouds, "Shade"),
-            (rust_lanes(&thrown), Thrown::min_size(), bits, "Thrown"),
-            (rust_lanes(&STILL), Bit::min_size(), bits, "Bit"),
+        let (clouds, bits) = (shader("blast_cloud.wesl"), shader("blast_bits.wesl"));
+        for (written, source, name) in [
+            (typed_lanes::<Cloud>(), &clouds, "Cloud"),
+            (typed_lanes::<SharedLook>(), &clouds, "Film"),
+            (typed_lanes::<Shade>(), &clouds, "Shade"),
+            (typed_lanes::<Thrown>(), &bits, "Thrown"),
+            (typed_lanes::<Bit>(), &bits, "Bit"),
         ] {
-            assert_eq!((rust, size.get()), wgsl(file, name), "{file}: {name}");
+            assert_eq!(written, wgsl_lanes(source, name), "{name}");
         }
     }
 }

@@ -1,0 +1,68 @@
+// Written by scripts/prop/furniture.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a house's furniture at the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "bed foot wood": (0.45, -0.01, 0.95),
+                    "bed head wood": (0.263, 0.315, -0.567),
+                    "bentwood wood": (1.62, 0.095, 0.55),
+                    "chair wood": (-0.62, 0.169, 1.05),
+                    "table wood": (0.1, 0.102, -0.105),
+                },
+                far: [
+                    "bed foot wood",
+                    "bed head wood",
+                    "bentwood wood",
+                    "chair wood",
+                    "table wood",
+                ],
+            ),
+            (
+                visual: "farm_cloth",
+                foot_srgb: ((0.88, 0.83, 0.76), Taste("bedding and a coat near the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "table cloth": (0.1, 0.102, -0.105),
+                },
+                far: [
+                    "table cloth",
+                ],
+            ),
+            (
+                visual: "chest_wood",
+                foot_srgb: ((0.8, 0.76, 0.7), Taste("a painted chest at the ground, splashed")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: chest": (-1.42, 0.242, 0.3),
+                    "chest: lid": (-1.42, 0.242, 0.3),
+                },
+                far: [
+                    "chest: chest",
+                    "chest: lid",
+                ],
+            ),
+            (
+                visual: "chest_cloth",
+                foot_srgb: ((0.78, 0.73, 0.66), Taste("bedding at the ground: wet through")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: linen": (-1.42, 0.242, 0.3),
+                    "chest: linen back": (-1.42, 0.242, 0.3),
+                    "chest: rug": (-1.42, 0.242, 0.3),
+                    "chest: towel": (-1.42, 0.242, 0.3),
+                },
+                far: [
+                    "chest: linen",
+                    "chest: linen back",
+                    "chest: rug",
+                    "chest: towel",
+                ],
+            ),
+        ],
+    ),
+)

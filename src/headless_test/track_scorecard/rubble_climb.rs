@@ -64,9 +64,7 @@ pub(super) enum Heap {
 /// while the tank and its pieces settle (s).
 const PARK_S: usize = 25;
 const PARK_SETTLE_S: usize = 5;
-/// Fixture: the parked ram's run-up, belt front to the standing house (m). The fixture map's
-/// graybox block at its origin stands 16 m short of the house's near wall, and the whole tank
-/// must start past it.
+/// Fixture: the parked ram's run-up, belt front to the standing house (m).
 const PARK_RUNUP_M: f32 = 5.0;
 
 #[derive(Clone, Copy, PartialEq)]

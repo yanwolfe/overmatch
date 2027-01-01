@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use bevy::camera::Exposure;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::billboard::gradient_lut;
+use super::billboard::{gradient_lut, lit};
 use crate::ground_types::GroundTypes;
+use crate::sky::{GroundLight, Sky};
 use crate::track_prints::PrintDepths;
 
 /// The ground-type table and its painted mask.
@@ -30,49 +30,40 @@ impl PaintedGround<'_> {
     }
 }
 
-/// One palette per lifted-soil colour ([`crate::ground_types::DustResponse::colour_srgb`]), made
-/// the first time that colour's ground lifts dust and kept for the session: the ground table is
-/// the colours' one home, and a tuned table makes its new colour's palette on its next strike.
-#[derive(Resource, Default)]
-pub(super) struct DustPalettes(BTreeMap<[u32; 3], Handle<Image>>);
+/// One palette per soil's albedo ([`crate::ground_types::BareSoil::albedo`]), made the first time a ground
+/// of it gives up dust and kept while its sky lasts.
+#[derive(Resource)]
+pub(super) struct DustPalettes {
+    pub(super) light: GroundLight,
+    of: BTreeMap<[u32; 3], Handle<Image>>,
+}
+
+impl FromWorld for DustPalettes {
+    fn from_world(world: &mut World) -> Self {
+        Self {
+            light: world.get_resource_or_init::<Sky>().level_ground_light(),
+            of: BTreeMap::new(),
+        }
+    }
+}
 
 impl DustPalettes {
-    /// The palette of soil of albedo `colour_srgb`: the albedo where the sprite signal is strong
-    /// (the sunlit face), tinted by the key light's linear colour, as Bevy lights the terrain. The
-    /// gain lane is one: the light's brightness and exposure ride the material.
-    pub(super) fn palette(
-        &mut self,
-        images: &mut Assets<Image>,
-        colour_srgb: [f32; 3],
-    ) -> Handle<Image> {
-        let of_sheet = super::look::impact().soil_shade;
-        self.0
-            .entry(colour_srgb.map(f32::to_bits))
+    /// The palette of soil of linear `albedo`: the albedo where the sprite signal is strong
+    /// (the sunlit face), in the colour of the light on level ground, as Bevy lights the terrain. The
+    /// light's brightness rides the material.
+    pub(super) fn palette(&mut self, images: &mut Assets<Image>, albedo: Vec3) -> Handle<Image> {
+        let (light, of_sheet) = (self.light, super::look::impact().soil_shade);
+        self.of
+            .entry(albedo.to_array().map(f32::to_bits))
             .or_insert_with(|| {
-                let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb));
-                // The world key's colour is constant for the session; only its elevation varies.
-                let sun = crate::sky::sun_light().color.to_linear();
                 gradient_lut(images, |x, y| {
                     let shade =
                         (of_sheet.x + of_sheet.y * x) * (of_sheet.z + of_sheet.w * (1.0 - y));
-                    (
-                        LinearRgba::rgb(
-                            albedo.red * sun.red * shade,
-                            albedo.green * sun.green * shade,
-                            albedo.blue * sun.blue * shade,
-                        ),
-                        1.0,
-                    )
+                    (lit(light, albedo * shade), 0.0)
                 })
             })
             .clone()
     }
-}
-
-/// The key light's radiance per unit albedo on level ground: what lit soil of albedo one draws at
-/// under this camera.
-pub(super) fn soil_light(exposure: Exposure) -> f32 {
-    crate::sky::level_ground_irradiance_lux() / std::f32::consts::PI * exposure.exposure()
 }
 
 /// The source whose share interval holds `draw`, a point in `[0, Σ share)`: the sources laid end

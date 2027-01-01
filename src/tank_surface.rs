@@ -60,9 +60,7 @@ use bevy::image::{CompressedImageFormats, ImageSampler, ktx2_buffer_to_image};
 use bevy::math::Affine3A;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, encase,
-};
+use bevy::render::render_resource::{AsBindGroup, ShaderType, encase};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
@@ -116,14 +114,12 @@ const NOISE_PATH: &str = "materials/surface_noise.ktx2";
 /// The noise, fixed so that a tank's surfaces and its belts bind one ([`lay_noise`]).
 pub(crate) const NOISE: Handle<Image> = uuid_handle!("5e1c3f0a-9b7d-4c62-8a45-73d9e6b1c208");
 
-/// The extension's flags (`FLAG_*` in the shader). The visual ships maps.
-const FLAG_MAPS: u32 = 1;
-/// The visual takes the tank's paint.
-const FLAG_PAINT: u32 = 2;
+/// The extension's flags (`FLAG_*` in the shader). The visual takes the tank's paint, over its relief.
+const FLAG_PAINT: u32 = 1;
 /// The part wears its tank's pattern ([`Part::patterned`]).
-const FLAG_PATTERNED: u32 = 4;
+const FLAG_PATTERNED: u32 = 2;
 /// The visual carries a [`Grain`].
-const FLAG_GRAIN: u32 = 8;
+const FLAG_GRAIN: u32 = 4;
 /// How far a rest row's axis lengths may differ, relative to the first, before its node is refused
 /// as non-uniformly scaled. The shader turns normals by the row's 3×3 where the inverse
 /// transpose is due, so a stretch of `1 + s` along one axis leans a normal by at most about `s` rad
@@ -358,6 +354,12 @@ impl Parts {
                          one it does"
                     )
                 });
+                assert!(
+                    !matches!(visual, Visual::Layer(_) | Visual::Sheet(_)),
+                    "materials/materials.ron material {material:?}, which {file} wears, names visual \
+                     {key:?}, which only a construction wears; name a pack or a finish of \
+                     {VISUALS_PATH}"
+                );
                 require_uniform_frame(rest, file, name);
                 require_uniform_frame(body, file, name);
                 let gltf::mesh::Bounds { min, max } = primitive.bounding_box();
@@ -550,15 +552,16 @@ impl<'de> Deserialize<'de> for Srgb {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub(crate) enum Visual {
-    /// A texture pack: `<maps>_nor_gl.ktx2`, and `<maps>_diff.ktx2` and `<maps>_arm.ktx2` unless paint
-    /// covers them, relative to the asset root, one repeat spanning `metres_per_repeat`.
+    /// The relief of a texture pack, `<maps>_nor_gl.ktx2` relative to the asset root, one repeat spanning
+    /// `metres_per_repeat`, under the tank's paint, which covers the rest of the pack.
     Maps {
         maps: String,
         metres_per_repeat: Sourced<f32>,
-        /// The construction shader's palette lane, absent for visuals not used by constructions.
-        construction_lane: Option<crate::construction_surface::SurfaceLane>,
-        takes_paint: bool,
     },
+    /// A layer of the arrays the constructions wear, which no tank does.
+    Layer(crate::construction_surface::LayerSpec),
+    /// A picture made for props, which no tank wears either.
+    Sheet(crate::construction_surface::SheetSpec),
     /// No maps and no paint: a colour, two factors, and a grain over them.
     Finish {
         colour: Sourced<Srgb>,
@@ -592,13 +595,7 @@ impl Grain {
 
 impl Visual {
     fn takes_paint(&self) -> bool {
-        matches!(
-            self,
-            Self::Maps {
-                takes_paint: true,
-                ..
-            }
-        )
+        matches!(self, Self::Maps { .. })
     }
 
     /// Whether the grain runs along the piece, which then needs a frame of its own ([`along`]).
@@ -613,7 +610,6 @@ impl Visual {
             Self::Maps {
                 maps,
                 metres_per_repeat,
-                ..
             } => {
                 if maps.trim().is_empty() {
                     return Err(format!("visual {key:?} names no maps"));
@@ -623,6 +619,8 @@ impl Visual {
                     metres_per_repeat.0,
                 )
             }
+            // Their own types hold what they state.
+            Self::Layer(_) | Self::Sheet(_) => Ok(()),
             Self::Finish {
                 roughness,
                 metallic,
@@ -776,17 +774,12 @@ pub(crate) struct TankSurfaceParams {
 pub(crate) struct TankSurface {
     #[uniform(100)]
     pub params: TankSurfaceParams,
-    /// The visual's albedo where no paint covers it, else [`stand_in`]. Bevy binds the image's own
-    /// sampler beside it, the repeating one every map and mark is read through.
-    #[texture(101)]
-    #[sampler(102)]
-    pub visual_albedo: Handle<Image>,
     #[texture(103)]
     pub visual_normal: Option<Handle<Image>>,
-    #[texture(104)]
-    pub visual_arm: Option<Handle<Image>>,
-    /// The patterns and hands every livery names ([`marks::PICTURE`]).
+    /// The patterns and hands every livery names ([`marks::PICTURE`]). Bevy binds the image's own sampler
+    /// beside it, the repeating one that every map and the noise are read through too.
     #[texture(105, dimension = "2d_array")]
+    #[sampler(102)]
     pub marks: Handle<Image>,
     /// The kind's rest table ([`RestRow`]), indexed by the row of the primitive's tag.
     #[storage(106, read_only)]
@@ -827,10 +820,9 @@ impl TankSurface {
 
     /// Every image the surface binds, the terrain's shadow and the contact shade's aside.
     pub(crate) fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
-        let relief = [&self.visual_normal, &self.visual_arm];
-        [&self.visual_albedo, &self.noise, &self.marks, &self.seams]
+        [&self.noise, &self.marks, &self.seams]
             .into_iter()
-            .chain(relief.into_iter().flatten())
+            .chain(&self.visual_normal)
     }
 }
 
@@ -841,7 +833,7 @@ impl MaterialExtension for TankSurface {
 }
 
 /// One row of the rest table, for one shape of a primitive; its far shapes' follow its near one's.
-#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RestRow {
     /// The rows of the 3×4 transform from its mesh-local frame to its part's rest frame.
     x: Vec4,
@@ -905,28 +897,8 @@ struct VisualLook {
     surface: TankSurface,
 }
 
-/// A 1×1 white image carrying the surface sampler ([`surface_sampler`]): what binding 101 holds where
-/// the surface draws no albedo, so the sampler beside it still repeats.
-fn stand_in() -> Image {
-    let one = Extent3d {
-        width: 1,
-        height: 1,
-        depth_or_array_layers: 1,
-    };
-    let mut image = Image::new_fill(
-        one,
-        TextureDimension::D2,
-        &[255; 4],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::Descriptor(surface_sampler(MapTiling::Repeat));
-    image
-}
-
 impl VisualLook {
-    /// `visual`, its maps asked for, on `blank`: what every surface of its kind binds, and no visual.
-    /// Paint covers all of a pack but its relief, so one that takes paint loads no more.
+    /// `visual`, its relief asked for, on `blank`: what every surface of its kind binds, and no visual.
     fn of(
         visual: &Visual,
         blank: &TankSurface,
@@ -939,29 +911,23 @@ impl VisualLook {
             Visual::Maps {
                 maps,
                 metres_per_repeat,
-                takes_paint,
-                ..
             } => {
-                let mut load = |map: &str, encoding| {
-                    let path = format!("{maps}_{map}.ktx2");
-                    required_map(server, loads, &path, encoding, MapTiling::Repeat)
-                };
                 params.repeats_per_metre = 1.0 / metres_per_repeat.0;
-                params.flags = FLAG_MAPS;
-                if *takes_paint {
-                    params.flags |= FLAG_PAINT;
-                } else {
-                    surface.visual_albedo = load("diff", MapEncoding::Srgb);
-                    surface.visual_arm = Some(load("arm", MapEncoding::Linear));
-                }
-                surface.visual_normal = Some(load("nor_gl", MapEncoding::Linear));
-                // Factors of 1 pass the maps and the paint through.
+                params.flags = FLAG_PAINT;
+                let path = format!("{maps}_nor_gl.ktx2");
+                let relief =
+                    required_map(server, loads, &path, MapEncoding::Linear, MapTiling::Repeat);
+                surface.visual_normal = Some(relief);
+                // Factors of 1 pass the paint through.
                 Self {
                     colour: Color::WHITE,
                     roughness: 1.0,
                     metallic: 1.0,
                     surface,
                 }
+            }
+            Visual::Layer(_) | Visual::Sheet(_) => {
+                unreachable!("`Parts::read` refuses a tank that wears what constructions do")
             }
             Visual::Finish {
                 colour,
@@ -1046,9 +1012,7 @@ fn blank(
             bodies: laid.bodies,
             ..default()
         },
-        visual_albedo: server.add(stand_in()),
         visual_normal: None,
-        visual_arm: None,
         marks,
         rest_frames: server.add(rest_table(rows)),
         noise: NOISE,
@@ -1310,7 +1274,7 @@ pub(crate) fn plugin(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use bevy::image::ImageAddressMode;
+    use bevy::render::render_resource::{Extent3d, TextureDimension};
     use serde_json::{Value, json};
 
     use super::*;
@@ -1419,45 +1383,31 @@ mod tests {
     /// other: a pair swapped on one side keeps the size and draws every tank wrong.
     #[test]
     fn the_shader_reads_the_fields_that_are_written() {
-        use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
-        let surface = shader("tank_surface.wesl");
-        for (rust, name) in [
-            (rust_lanes(&coat::Coat::BARE), "Coat"),
+        use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
+        let [surface, edges, weather, places, polish, belt] = [
+            "tank_surface.wesl",
+            "tank_edges.wesl",
+            "tank_weather.wesl",
+            "tank_places.wesl",
+            "tank_polish.wesl",
+            "track_shoe.wesl",
+        ]
+        .map(shader);
+        for (written, source, name) in [
+            (typed_lanes::<coat::Coat>(), &surface, "Coat"),
             (
-                rust_lanes(&TankSurfaceParams::default()),
+                typed_lanes::<TankSurfaceParams>(),
+                &surface,
                 "TankSurfaceParams",
             ),
-            (
-                rust_lanes(&RestRow::of(
-                    Stand::HULL,
-                    Affine3A::IDENTITY,
-                    [Vec3::ZERO; 2],
-                    Vec4::ZERO,
-                    default(),
-                )),
-                "RestFrame",
-            ),
+            (typed_lanes::<RestRow>(), &surface, "RestFrame"),
+            (typed_lanes::<Edges>(), &edges, "Edges"),
+            (typed_lanes::<weather::Weather>(), &weather, "Weather"),
+            (typed_lanes::<Cells>(), &places, "Cells"),
+            (typed_lanes::<Polish>(), &polish, "Polish"),
+            (typed_lanes::<shoe::ShoeLook>(), &belt, "ShoeLook"),
         ] {
-            let read = wgsl_lanes(&surface, name).into_iter();
-            assert_eq!(read.map(|(field, _)| field).collect::<Vec<_>>(), rust);
-        }
-        for (rust, file, name) in [
-            (rust_lanes(&Edges::default()), "tank_edges.wesl", "Edges"),
-            (
-                rust_lanes(&weather::Weather::NONE),
-                "tank_weather.wesl",
-                "Weather",
-            ),
-            (rust_lanes(&Cells::default()), "tank_places.wesl", "Cells"),
-            (rust_lanes(&Polish::default()), "tank_polish.wesl", "Polish"),
-            (
-                rust_lanes(&shoe::ShoeLook::default()),
-                "track_shoe.wesl",
-                "ShoeLook",
-            ),
-        ] {
-            let read = wgsl_lanes(&shader(file), name).into_iter();
-            assert_eq!(read.map(|(field, _)| field).collect::<Vec<_>>(), rust);
+            assert_eq!(written, wgsl_lanes(source, name), "{name}");
         }
     }
 
@@ -1771,7 +1721,10 @@ mod tests {
         const FULL_MIP_CHAIN: u32 = 11;
         let app = loading();
         let (blank, mut loads) = blank_kind(&app);
-        for visual in VisualLibrary::shipped().0.values() {
+        // A layer is a construction's: no tank wears one (`Parts::read`).
+        let library = VisualLibrary::shipped();
+        let worn = |visual: &&Visual| !matches!(visual, Visual::Layer(_) | Visual::Sheet(_));
+        for visual in library.0.values().filter(worn) {
             VisualLook::of(visual, &blank, app.world().resource(), &mut loads);
         }
         let asked: HashSet<String> = loads.0.into_iter().map(|(path, _)| path).collect();
@@ -1791,7 +1744,6 @@ mod tests {
         }
         assert!(asked.len() > 1, "the library ships packs beside the marks");
         for path in asked {
-            let is_srgb = path.ends_with("_diff.ktx2");
             let full = root.join(&path);
             let bytes = std::fs::read(&full)
                 .unwrap_or_else(|err| panic!("surface map missing at {}: {err}", full.display()));
@@ -1800,7 +1752,7 @@ mod tests {
                 "{path} is {} bytes — a Git LFS POINTER, not the map",
                 bytes.len(),
             );
-            let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, is_srgb)
+            let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, false)
                 .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"));
             let size = image.texture_descriptor.size;
             assert_eq!((size.width, size.height), (1024, 1024), "{path} is 1k");
@@ -1852,7 +1804,7 @@ mod tests {
     fn the_library_refuses_an_entry_it_cannot_draw() {
         let pack = |name: &str, repeat: &str| {
             format!(
-                r#""{name}": Maps(maps: "x/y", metres_per_repeat: ({repeat}, Fixture("fixture")), takes_paint: true),"#
+                r#""{name}": Maps(maps: "x/y", metres_per_repeat: ({repeat}, Fixture("fixture"))),"#
             )
         };
         let library = |entries: &str| VisualLibrary::parse(&format!("(visuals: {{ {entries} }})"));
@@ -1868,8 +1820,8 @@ mod tests {
             pack("steel", "-1.0"),
             pack("steel", "inf"),
             pack("steel", "1.0") + &pack("steel", "2.0"),
-            r#""steel": Maps(maps: " ", metres_per_repeat: (1.0, Fixture("fixture")), takes_paint: true),"#.into(),
-            r#""steel": Maps(maps: "x/y", metres_per_repeat: 1.0, takes_paint: true),"#.into(),
+            r#""steel": Maps(maps: " ", metres_per_repeat: (1.0, Fixture("fixture"))),"#.into(),
+            r#""steel": Maps(maps: "x/y", metres_per_repeat: 1.0),"#.into(),
             finish("1.5", "0.5", "0.003"),
             finish("0.5", "1.5", "0.003"),
             finish("0.5", "0.5", "0.0"),
@@ -1899,53 +1851,15 @@ mod tests {
         (blank, loads)
     }
 
-    /// The look of a pack on a kind's `blank`, with what it asked for.
-    fn pack(app: &App, takes_paint: bool) -> (TankSurface, VisualLook, PresentationLoads) {
-        let library = VisualLibrary::parse(&format!(
-            r#"(visuals: {{ "pack": Maps(maps: "fixture/pack", metres_per_repeat: (0.5, Fixture("fixture")),
-                takes_paint: {takes_paint}) }})"#
-        ))
+    /// The look of a pack.
+    fn pack(app: &App) -> VisualLook {
+        let library = VisualLibrary::parse(
+            r#"(visuals: { "pack": Maps(maps: "fixture/pack", metres_per_repeat: (0.5, Fixture("fixture"))) })"#,
+        )
         .expect("the fixture library parses");
         let visual = library.get("pack").expect("a fixture visual");
-        let (blank, _) = blank_kind(app);
-        let mut loads = PresentationLoads::default();
-        let look = VisualLook::of(visual, &blank, app.world().resource(), &mut loads);
-        (blank, look, loads)
-    }
-
-    /// EVERY SURFACE READS THROUGH A REPEATING SAMPLER. Bevy binds binding 101's image's own sampler
-    /// at 102, the one every map and mark is read through; with 101 empty it binds its fallback's,
-    /// which clamps, and every map, pattern and grain smears its edge texels past the first repeat. So
-    /// a surface that draws no albedo binds the stand-in at 101, and the stand-in repeats in all three
-    /// directions, the noise's third included. A mutant leaving 101 empty under paint, or a stand-in
-    /// that clamps in any direction, fails here.
-    #[test]
-    fn a_surface_without_an_albedo_binds_the_stand_in_and_its_repeating_sampler() {
-        let app = loading();
-        let (blank, look, _) = pack(&app, true);
-        assert_eq!(look.surface.visual_albedo, blank.visual_albedo);
-        let ImageSampler::Descriptor(sampler) = stand_in().sampler else {
-            panic!("the stand-in brings its own sampler");
-        };
-        let repeat = ImageAddressMode::Repeat;
-        assert_eq!(sampler.address_mode_u, repeat);
-        assert_eq!(sampler.address_mode_v, repeat);
-        assert_eq!(sampler.address_mode_w, repeat);
-    }
-
-    /// A PAINTED VISUAL LOADS ITS RELIEF ALONE. The shader samples a pack's albedo and ARM only where no
-    /// paint covers it, so a pack that takes paint asks for its normal alone, and a bare one for all three.
-    /// A mutant loading every map, or no albedo, fails here.
-    #[test]
-    fn a_painted_visual_loads_its_relief_alone() {
-        let app = loading();
-        for (takes_paint, maps) in [(true, &["nor_gl"][..]), (false, &["diff", "arm", "nor_gl"])] {
-            let (_, look, loads) = pack(&app, takes_paint);
-            assert_eq!(look.surface.params.flags & FLAG_PAINT != 0, takes_paint);
-            let asked: Vec<&str> = loads.0.iter().map(|(map, _)| map.as_str()).collect();
-            let expected = maps.iter().map(|map| format!("fixture/pack_{map}.ktx2"));
-            assert_eq!(asked, expected.collect::<Vec<_>>());
-        }
+        let (blank, mut loads) = blank_kind(app);
+        VisualLook::of(visual, &blank, app.world().resource(), &mut loads)
     }
 
     /// PARTS OF ONE MATERIAL SHARE ONE SURFACE ON EACH SIDE OF THE PATTERN, in the world's terrain
@@ -1971,7 +1885,7 @@ mod tests {
             part("Deck", true, 2),
             part("Wheel", false, 3),
         ];
-        let (_, look, _) = pack(&loading(), true);
+        let look = pack(&loading());
         let plan = SurfacePlan {
             worn: worn.into(),
             looks: [("fixture", look)].into(),

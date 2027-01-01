@@ -7,7 +7,7 @@
 //! `PlayerView`, so the levels of detail are still chosen for it, and what stands in the Garage opts
 //! out of them.
 
-use bevy::camera::Exposure;
+use bevy::camera::{Exposure, Hdr, RenderTarget};
 use bevy::input::mouse::MouseScrollPixelsPerLine;
 use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
@@ -15,14 +15,16 @@ use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
 use super::Garage;
-use super::curve::CURVE;
 use super::room::{self, Room, in_game};
 use super::stand::Places;
 use crate::camera::window_view;
+use crate::curve::CURVE;
 use crate::flow::{Flow, FlowScoped};
 use crate::render_policy::CameraProfile;
+use crate::render_scale::NativeResolution;
 use crate::settings::Settings;
 use crate::view::PlayerView;
+use crate::warm_up;
 
 /// Resolution: metres before the eye from which things are drawn, close enough to look at a bolt.
 const NEAR: f32 = 0.05;
@@ -134,6 +136,7 @@ pub(super) fn plugin(app: &mut App) {
             )
                 .chain(),
         )
+        .add_observer(warm_the_last_pass)
         .add_observer(drag)
         .add_observer(wheel);
 }
@@ -169,13 +172,34 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
             ..default()
         }),
         bounced.0.clone(),
-        // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
-        // lamps.
-        AmbientLight {
-            brightness: 0.0,
+        // The player's view has the map's haze, and a fog is in the key of every pipeline a view draws
+        // with. The room's air is clear.
+        DistanceFog {
+            falloff: FogFalloff::Exponential { density: 0.0 },
             ..default()
         },
         eye.pose(),
+    ));
+}
+
+/// The pass that lays the curve on is a pipeline of its own without a map's contrast, and no specimen in the
+/// player's view asks for that one. So a camera of the Garage does, under the map where nothing of it stands,
+/// and draws nowhere.
+fn warm_the_last_pass(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
+    commands.spawn((
+        Name::new("Garage last pass specimen"),
+        Camera3d::default(),
+        Hdr,
+        CURVE,
+        CameraProfile::Garage,
+        RenderTarget::None { size: UVec2::ONE },
+        NativeResolution,
+        // Bevy skips a camera that clears and has nowhere to draw.
+        Camera {
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        ChildOf(add.entity),
     ));
 }
 

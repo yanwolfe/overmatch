@@ -11,15 +11,24 @@
 #                                    content digest. EVERY map: the heightmap's file name is read
 #                                    OUT of level.json, so it cannot be resolved at packaging
 #                                    time. `derived/` is excluded — `map_ui.png` is
-#                                    loaded only by `net::spawn_map`, a client plugin.
-#                                    `view/` is excluded: authored client-only sky and outland.
-#   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
-#                                    means (a block's bounds or a construction asset), and the
-#                                    content digest; `map::load` panics without it
-#   constructions/**/*.construction.ron, *.dressing.ron
+#                                    loaded only by `net::spawn_map`, a client plugin, and the
+#                                    ground's texture arrays only where there is a window.
+#                                    `view/` is excluded: how each sky looks is client-only.
+#   maps/*/prototypes.ron            crate::map::read_prototypes, the construction asset each id a
+#                                    map places stands for, and the content digest; `map::load`
+#                                    panics without it
+#   maps/*/surface.ron               crate::terrain_surface::read, the ground type each painted layer
+#                                    is, and the content digest; both panic without it
+#   maps/*/ponds.ron                 crate::ponds::footprints, the water no new tank stands in
+#                                    (world::spawn_environment), and the content digest; both panic
+#                                    without it
+#   maps/*/skies.ron                 crate::sky::listed::read, the names a Battle's sky is picked from,
+#                                    and the content digest; both panic without it
+#   constructions/**/*.construction.ron
 #                                    ConstructionLibrary::load and the content digest read the
-#                                    admitted geometry and chunk-owned dressing on every peer.
-#                                    trees/ contains generator sources only; no server reader.
+#                                    admitted geometry on every peer. `*.dressing.ron`, `*.view.glb` and
+#                                    `*.halves.ron` beside it, and trees/, hold how a kind looks and what
+#                                    its rubble shows; no server reader.
 #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
@@ -74,7 +83,7 @@ done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \
   -not -path 'assets/maps/*/derived/*' -not -path 'assets/maps/*/view/*')
-constructions=$(find assets/constructions -type f \( -name '*.construction.ron' -o -name '*.dressing.ron' \))
+constructions=$(find assets/constructions -type f -name '*.construction.ron')
 listed=$(printf '%s\n' "$maps" "$constructions" assets/terrain/ground_types.ron | LC_ALL=C sort)
 while IFS= read -r path; do
   if [[ -n "$path" ]]; then paths+=("$path"); fi

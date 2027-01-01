@@ -12,7 +12,7 @@ The game's environment destruction, game state only. A plan; nothing is built. L
 |---|---|---|
 | **Coming apart**, one entry: chunk, pose, velocity, which part, what pushes it | `view/crumbs/apart.rs`. `Crushed` now, the whole chunk; `Dust` and `Hole` later, the struck part | the scatter in `Rubble::crush` |
 | **Clumps**, 1 to 7 bricks, about 18 a piece | Grouped from the wall's bond (`relief::Units`) at load, 10 to 20 ms (G), no file. Drawn as bricks in today's crumb table, with a mortar-coloured box inside | strewn bricks |
-| **Half-size pieces**, 2 to 4 a piece | Cut by the asset build into `<id>.dressing.ron`: 461 brick chunks in house and hall (M), 0.35 MB (G). Drawn as wall pieces are | nothing; the missing layer |
+| **Half-size pieces**, 2 to 4 a piece | Cut by the asset build into `<id>.halves.ron`: 461 brick chunks in house and hall (M), 0.35 MB (G). Drawn as wall pieces are | nothing; the missing layer |
 | **One solver** for both | `view/crumbs/bodies.rs`: the page's half-size law at 120 Hz, plus box against box. Reads drawn pieces, soles, hull and shown surface; nothing reads it | later, the crumbs' own motion |
 | **Settled block**, one a crushable material | Settled once by the asset build in the game's Avian: 12,156 bits, 267 KB (D). A bit is a box with knocked-in corners, which today's shader draws. Refused on load if its shapes changed | strewn bricks |
 | **Fine skin** | The branch's tile mesh, 8 to 16 cm lower | the smooth mound |
@@ -81,7 +81,7 @@ This does not hold up landing 1: 24.3 ms is inside the budget, the mean is 9.2 a
 The branch, 2,400 lines, took one bay 30 hours, hosted runs included (M); prices are G from that.
 
 **1. It breaks, and leaves a middle layer** (one bay, 1 to 1.5 days). The branch merged with main; coming apart, clumps, halves, dust, sound; the mound rises over the run-out. Strewn bricks stay as stand-in. As its own commit: the 8° directions and a new pricing run.
-- *Files:* `apart.rs`, `bodies.rs`, `crumbs.rs`, `heap.rs`, `view.rs`, `bounded.rs`, `warm_up.rs`, `tools/src/construction/`, dressings. *Goes:* the surface's jump.
+- *Files:* `apart.rs`, `bodies.rs`, `crumbs.rs`, `heap.rs`, `view.rs`, `bounded.rs`, `warm_up.rs`, `tools/src/construction/`, the halves. *Goes:* the surface's jump.
 - *Check:* the owner drives it. Tests: parts never exceed the chunk's volume; none leaves faster than what struck it, plus bounce; at rest nothing moves; the shown surface ends at the server's.
 - *Risk:* nine files conflict with main (M). Clumps may read as loose bricks: then the mortar box is wrong, not the solver.
 - *Dust is not in it.* It is raised and not seen, main's joint dust alike: the scene's 16 puffs all go to the falling wall's joints, a crushed piece waits 1.4 s for one or gets none (M), a puff covers 4 to 7 % of its square at half its life (M), and it is darker than sunlit brick. It goes to the effects' baked volumes, for joints and crushed pieces together.

@@ -1,0 +1,5 @@
+The dowry chest's cloth: a sheet, a towel and a rug, and the bundle beside it. All our own work, woven thread by thread
+and folded by scripts.
+
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
+`scripts/encode-terrain-ktx2.sh chest_cloth_sheet`.

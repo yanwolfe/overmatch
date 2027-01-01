@@ -18,12 +18,15 @@ use bevy::window::PrimaryWindow;
 
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
+use crate::construction::view::joinery::GlassMaterial;
 use crate::construction_surface::ConstructionMaterial;
 use crate::damage_cam::Stance;
 use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
+use crate::grass::TuftMaterial;
 use crate::kind::{Look, Looks};
+use crate::ponds::PondMaterial;
 use crate::render_policy::{self, CameraProfile, LightProfile, VisualScope};
 use crate::scene_depth::MainPassDepth;
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
@@ -52,12 +55,13 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 10] = [
+const MATERIALS: [Known; 11] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
     known::<TerrainMaterial>(),
     known::<ConstructionMaterial>(),
+    known::<GlassMaterial>(),
     known::<VfxBillboardMaterial>(),
     known::<VfxTrailMaterial>(),
     // The game's damage model, of a tank in X and on the Garage's stand.
@@ -66,11 +70,14 @@ const MATERIALS: [Known; 10] = [
     known::<PartLook>(),
 ];
 
-/// The Garage's own, which its test must show (`garage::room_tests`).
-const GARAGE: [Known; 3] = [
+/// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
+/// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
+const ELSEWHERE: [Known; 5] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
     known::<ShadeMaterial>(),
+    known::<PondMaterial>(),
+    known::<TuftMaterial>(),
 ];
 
 /// What a mesh asks a view and the lights for.
@@ -86,9 +93,9 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of [`MATERIALS`] and [`GARAGE`].
+    /// `None` for a material that is none of [`MATERIALS`] and [`ELSEWHERE`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let mut known = MATERIALS.iter().chain(&GARAGE);
+        let mut known = MATERIALS.iter().chain(&ELSEWHERE);
         let pipeline = known.find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
@@ -173,9 +180,9 @@ impl GltfExtensionHandler for GlbLoads {
 }
 
 /// The offline game's battle, of two tanks of different kinds, and every plugin that draws in it, on
-/// level ground with the construction fixtures, before its first frame. No renderer, and the camera
-/// stands still.
-fn drawn_battle() -> App {
+/// level ground with the construction fixtures, their house one that has windows, before its first frame. No
+/// renderer, and the camera stands still.
+pub(crate) fn drawn_battle() -> App {
     let mut app = headless_shell();
     let loads = GlbLoads::default();
     app.world_mut()
@@ -184,7 +191,7 @@ fn drawn_battle() -> App {
         .write_blocking()
         .push(Box::new(loads.clone()));
     app.insert_resource(loads);
-    let manifest = crate::map::tests::construction_fixture_manifest();
+    let manifest = crate::map::tests::construction_fixture_with("town_house");
     let ground = vec![0.0; 81]; // Fixture: 9 by 9 samples.
     let grid = crate::terrain_grid::HeightGrid::new(ground.into(), 9, manifest.extent);
     app.insert_resource(manifest)
@@ -198,11 +205,14 @@ fn drawn_battle() -> App {
         ))
         .add_plugins((
             render_policy::plugin,
+            crate::sky::plugin,
             crate::view::plugin,
             crate::geometry_lod::plugin,
             crate::ballistics::view_plugin,
             crate::construction::view::plugin,
             crate::construction::view::crumbs::plugin,
+            crate::ponds::plugin,
+            crate::grass::plugin,
             crate::track::view_plugin,
             crate::vfx::plugin,
             crate::damage_cam::pen_cam::materials,
@@ -226,7 +236,7 @@ fn drawn_battle() -> App {
 
 /// Run `app` with its clock frozen until the tanks stand with their belts drawn and every kind the
 /// lineup fields has its look, by when everything the loading screen waits for has loaded.
-fn load(app: &mut App) {
+pub(crate) fn load(app: &mut App) {
     let started = Instant::now();
     loop {
         app.update();
@@ -320,8 +330,8 @@ fn fire_every_round(app: &mut App) {
 /// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
 /// a tank without its plates. Mutant: a map asked for as a tank is dressed.
 ///
-/// Not held here: what a construction draws as it breaks and what the damage camera and the Garage
-/// draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
+/// Not held here: what a construction draws as it breaks and what a pond, the straw, the damage camera and
+/// the Garage draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     use Standing::{Out, Reduced, Whole};

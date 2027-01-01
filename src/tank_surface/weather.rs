@@ -10,7 +10,7 @@ use super::{positive, share};
 use crate::provenance::Sourced;
 
 /// How much of each a tank has, `0..=1` (`Weather` in the shader).
-#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(super) struct Weather {
     /// The colour of the soil in its grime, linear.
     soil: Vec3,

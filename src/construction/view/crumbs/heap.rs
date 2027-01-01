@@ -32,11 +32,11 @@ use crate::warm_up;
 /// The surface's half of its material: it lies in the terrain shadow, and it is ground to the tanks near
 /// it, whose contact shade it takes as the painted ground does.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-struct MoundShade {
+pub(crate) struct MoundShade {
     #[texture(150, sample_type = "float", filterable = false)]
-    terrain_shadow_field: Option<Handle<Image>>,
+    pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
-    terrain_shadow: TerrainShadowUniform,
+    pub(crate) terrain_shadow: TerrainShadowUniform,
     #[storage(152, read_only)]
     contact_table: Handle<ShaderBuffer>,
     #[texture(153, dimension = "3d")]
@@ -64,7 +64,7 @@ impl MaterialExtension for MoundShade {
     }
 }
 
-type MoundMaterial = ExtendedMaterial<StandardMaterial, MoundShade>;
+pub(crate) type MoundMaterial = ExtendedMaterial<StandardMaterial, MoundShade>;
 
 /// The tiles drawn, of the record of `generation`.
 #[derive(Resource)]

@@ -70,6 +70,7 @@ pub(super) mod tests {
                 super::super::plugin,
             ));
         if windowed {
+            app.add_plugins(crate::sky::plugin);
             app.world_mut().spawn(Window {
                 visible: false,
                 ..default()

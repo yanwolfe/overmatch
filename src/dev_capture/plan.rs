@@ -112,10 +112,15 @@ pub(crate) struct Repair {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Scene {
     /// The sun's elevation, degrees, strictly between 0 and 90, on every root that lights the
-    /// world (`sky::sun_elevation_deg`): the key light, its sky and the baked terrain shadow move
+    /// world (`sky::Lighting::admitted`): the key light, its sky and the baked terrain shadow move
     /// together. The illuminance is not rebalanced: a lower sun reads darker. Default the shipped
     /// sun.
     pub(crate) sun_elevation_deg: Option<f32>,
+    /// Which of the map's skies (`skies.ron`) the offline root and the armour sandbox stand under, and a
+    /// server fights its first Battle under (`scripts/perf/one-sky.ron`, by which measured runs compare); a
+    /// name the map does not list is refused at start. Default the first listed, and on a server one drawn by
+    /// lot.
+    pub(crate) sky: Option<String>,
     /// The armour sandbox's x-ray at start: `false` shows the target in its own surface. Default
     /// `true`.
     pub(crate) xray: bool,
@@ -127,6 +132,7 @@ impl Default for Scene {
     fn default() -> Self {
         Self {
             sun_elevation_deg: None,
+            sky: None,
             xray: true,
             demo: None,
         }
@@ -142,16 +148,13 @@ pub(crate) enum Demo {
     /// The hull marks, struck on the parked target (`hull_marks::demo`).
     HullMarks,
     /// The track prints, set down at anchored second `at` at world `(x, z)` on travel heading
-    /// `heading_deg` (from `+Z` toward `+X`) and driven, pivoting at `steer` (default 1, right)
-    /// (`track_prints::demo`). The anchor guarantees the player's tank is placed before `at`;
-    /// the phases run from the set-down.
+    /// `heading_deg` (from `+Z` toward `+X`) and driven (`track_prints::demo`). The anchor guarantees the
+    /// player's tank is placed before `at`; the phases run from the set-down.
     TrackPrints {
         x: f32,
         z: f32,
         heading_deg: f32,
         at: f32,
-        #[serde(default = "right")]
-        steer: f32,
         /// Hold one view for good in place of the relief level cycle.
         #[serde(default)]
         hold: Option<DemoHold>,
@@ -167,10 +170,6 @@ pub(crate) enum DemoHold {
 
 fn default_scale_factor() -> f32 {
     2.0
-}
-
-fn right() -> f32 {
-    1.0
 }
 
 /// What the frames are and where they go.
@@ -194,7 +193,6 @@ pub(crate) struct Frames {
     #[serde(default = "default_size")]
     pub(crate) size: (u32, u32),
     /// Logical-to-physical UI ratio, finite and positive. ASSUMED default: retina-like 2.
-    /// The board capture recipes also exercise the ordinary scale-1 window.
     #[serde(default = "default_scale_factor")]
     pub(crate) scale_factor: f32,
     /// `false` hides every UI tree, every frame. Default `true`.
@@ -228,11 +226,6 @@ pub(crate) enum Camera {
     /// The root's own camera writers.
     #[default]
     Player,
-    /// The player's orbit held on a world bearing; its own placement law still sets how far back.
-    Orbit {
-        #[serde(deserialize_with = "orbit_direction")]
-        direction: Dir3,
-    },
     /// Held at `eye` looking at `look` (world metres, two distinct points) for the whole run, as a
     /// captor (`camera::CameraCaptive`): the player's own writers stand aside, and the lens stays
     /// the one the camera last had.
@@ -244,18 +237,6 @@ pub(crate) enum Camera {
     /// scripted client's approach ([`super::Anchor::Approach`]) metres in the approach's frame
     /// (x right, y up, z behind).
     Follow { offset: (f32, f32, f32) },
-}
-
-fn orbit_direction<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Dir3, D::Error> {
-    use serde::de::Error;
-    let direction = Vec3::from(<(f32, f32, f32)>::deserialize(deserializer)?);
-    let repair = "frames.camera.direction: author a finite nonzero bearing with a horizontal component; rescale its components to unit magnitude";
-    let unit = Dir3::new(direction).map_err(|_| D::Error::custom(repair))?;
-    // Bevy's look_to selects another axis if this cross product cannot normalize.
-    if !unit.as_vec3().is_normalized() || Vec3::Y.cross(-unit.as_vec3()).try_normalize().is_none() {
-        return Err(D::Error::custom(repair));
-    }
-    Ok(unit)
 }
 
 /// One key read as pressed from anchored second `from` until anchored second `to` (`Time` as `Update`
@@ -447,8 +428,10 @@ pub(crate) enum ShotTarget {
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Wall {
+    /// The construction the shots go at, by the id the map's `level.json` places it under.
+    pub(crate) house: String,
     pub(crate) shots: Vec<WallShot>,
-    /// Constructions placed beside the cue's house on the offline root alone, dev only: the shipped
+    /// Constructions placed beside that house on the offline root alone, dev only: the shipped
     /// map never places them ([`Preview`]). Default none.
     #[serde(default)]
     pub(crate) preview: Option<Preview>,
@@ -518,36 +501,35 @@ impl TryFrom<AimInput> for Aim {
 }
 
 impl Wall {
-    /// Each aimed instance names exactly one construction placed by `map` or the preview. The wall
-    /// cue checks it at boot ([`super::wall`]) against its app's map, never while the plan parses:
-    /// a root reads its plan before its plugins build the compute pool the map's load gate needs.
+    /// The house names exactly one construction placed by `map`, and each aimed instance exactly one
+    /// placed by `map` or the preview. The wall cue checks it at boot ([`super::wall`]) against its
+    /// app's map, never while the plan parses: a root reads its plan before its plugins build the
+    /// compute pool the map's load gate needs.
     pub(super) fn validate_targets(&self, map: &crate::map::MapManifest) -> Result<(), String> {
-        for name in self
-            .shots
-            .iter()
-            .filter_map(|shot| shot.aim.as_ref()?.instance.as_deref())
-        {
-            let preview_count = self
-                .preview
-                .iter()
+        let placed = |name: &str| {
+            (map.instances.iter())
+                .filter(|instance| instance.id == name)
+                .count()
+        };
+        let previewed = |name: &str| {
+            (self.preview.iter())
                 .flat_map(|preview| &preview.place)
                 .filter(|placed| placed.id == name)
-                .count();
-            let map_count = map
-                .instances
-                .iter()
-                .filter(|instance| {
-                    instance.id == name
-                        && matches!(
-                            map.prototypes[&instance.prototype],
-                            crate::map::Prototype::Construction { .. }
-                        )
-                })
-                .count();
-            if preview_count + map_count != 1 {
+                .count()
+        };
+        let house = &self.house;
+        if (placed(house), previewed(house)) != (1, 0) {
+            return Err(format!(
+                "wall.house: {house:?} names {} constructions of the map and {} of wall.preview; name exactly one of the map's, by its id in level.json",
+                placed(house),
+                previewed(house)
+            ));
+        }
+        for name in (self.shots.iter()).filter_map(|shot| shot.aim.as_ref()?.instance.as_deref()) {
+            let count = placed(name) + previewed(name);
+            if count != 1 {
                 return Err(format!(
-                    "wall.shots.aim.instance: {name:?} names {} constructions; name exactly one construction placed by the map or wall.preview, with a unique id",
-                    preview_count + map_count
+                    "wall.shots.aim.instance: {name:?} names {count} constructions; name exactly one construction placed by the map or wall.preview, with a unique id"
                 ));
             }
         }
@@ -612,7 +594,6 @@ pub(crate) enum PlanError {
     Read(std::io::Error),
     Parse(ron::error::SpannedError),
     Field(String),
-    OrbitCamera(bevy::ecs::query::QuerySingleError),
     FollowWithoutTank(super::Anchor),
     /// A field the root's anchor contradicts.
     Anchor {
@@ -645,10 +626,6 @@ impl std::fmt::Display for PlanError {
             }
             Self::Parse(error) => error.fmt(f),
             Self::Field(error) => f.write_str(error),
-            Self::OrbitCamera(error) => write!(
-                f,
-                "frames.camera: {error}; choose Pose on a root without exactly one player orbit camera"
-            ),
             Self::FollowWithoutTank(anchor) => write!(
                 f,
                 "frames.camera: Follow follows the controlled tank; only a Scenario root or a scripted client's approach guarantees it at the anchor ({anchor:?} does not); choose a fixed camera (Pose) or a Scenario root"
@@ -767,7 +744,7 @@ impl CapturePlan {
                 );
             }
             match frames.camera {
-                Camera::Player | Camera::Orbit { .. } => {}
+                Camera::Player => {}
                 Camera::Pose { eye, look } => {
                     let (eye, look) = (Vec3::from(eye), Vec3::from(look));
                     if !(eye.is_finite() && look.is_finite() && eye != look) {
@@ -849,12 +826,11 @@ impl CapturePlan {
             z,
             heading_deg,
             at,
-            steer,
             ..
         }) = scene.demo
         {
             finite_at("scene.demo.at", at)?;
-            if ![x, z, heading_deg, steer].iter().all(|n| n.is_finite()) {
+            if ![x, z, heading_deg].iter().all(|n| n.is_finite()) {
                 return Err("scene.demo: a track-print drive needs finite numbers".into());
             }
         }
@@ -951,32 +927,47 @@ mod tests {
 
     // The game's damage model: Fixture charge inputs must be refused before a cue exists.
     fn charge_refusal(kg: &str, core: &str, field: &str, fix: &str) {
-        let text = format!(r#"(wall: (shots: [Charge(kg: {kg}, core: "{core}", at: 1.0)]))"#);
+        let text =
+            format!(r#"(wall: (house: "h", shots: [Charge(kg: {kg}, core: "{core}", at: 1.0)]))"#);
         let error = CapturePlan::parse(&text).unwrap_err().to_string();
         assert!(error.contains(field) && error.contains(fix), "{error}");
     }
 
-    /// The game's damage-model capture: the wall cue's target check refuses an aim that names no
+    /// The game's damage-model capture: the wall cue's target check refuses a house that is no
+    /// construction of the map's (a preview's name, nobody's) and an aim that names no
     /// construction the map or the preview places, naming the field, the name and the repair. That
-    /// it runs before any cue fires is the boot system's (`check_wall_target`).
+    /// it runs before any cue fires is the boot system's (`check_names`).
     #[test]
-    fn an_aim_at_no_placed_construction_is_refused_naming_its_field() {
+    fn a_house_or_an_aim_that_names_no_construction_is_refused_naming_its_field() {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
-        // Fixture: a target absent from both the fixture map and the preview.
-        let text = format!(
-            r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (instance: "missing capture construction", at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))]))"#
-        );
-        let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
-        let error = wall
-            .validate_targets(&crate::map::tests::construction_fixture_manifest())
-            .unwrap_err();
-        for required in [
-            "wall.shots.aim.instance",
-            "missing capture construction",
-            "name exactly one construction",
+        let map = crate::map::tests::construction_fixture_manifest();
+        // Fixture: the map places the constructions brick_0001 and tree_0001, and the preview one named
+        // beside.
+        let named = |house: &str, aimed: &str| {
+            let text = format!(
+                r#"(wall: (house: {house:?}, shots: [Round(round: {key:?}, at: 0.0, aim: (instance: {aimed:?}, at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))], preview: (place: [(asset: "willow_1", id: "beside", offset: (9.0, 0.0), yaw_deg: 0.0)], eye: (9.0, 9.0, 9.0), look: (0.0, 0.0, 0.0))))"#
+            );
+            let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
+            wall.validate_targets(&map)
+        };
+        for aimed in ["brick_0001", "tree_0001", "beside"] {
+            assert_eq!(named("brick_0001", aimed), Ok(()));
+        }
+        for (house, aimed, field, wrong) in [
+            ("missing", "beside", "wall.house", "missing"),
+            ("beside", "beside", "wall.house", "beside"),
+            (
+                "brick_0001",
+                "missing",
+                "wall.shots.aim.instance",
+                "missing",
+            ),
         ] {
-            assert!(error.contains(required), "{error}");
+            let error = named(house, aimed).unwrap_err();
+            for required in [field, wrong, "name exactly one"] {
+                assert!(error.contains(required), "{error}");
+            }
         }
     }
 
@@ -996,7 +987,7 @@ mod tests {
             "(1e-22, 0.0, 0.0)",
         ] {
             let text = format!(
-                r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: {toward}))]))"#
+                r#"(wall: (house: "h", shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: {toward}))]))"#
             );
             let error = CapturePlan::parse(&text).unwrap_err().to_string();
             for required in ["wall.shots.aim.toward", "rescale"] {
@@ -1004,7 +995,7 @@ mod tests {
             }
         }
         let text = format!(
-            r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: (8.0, 0.0, 0.0)))]))"#
+            r#"(wall: (house: "h", shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: (8.0, 0.0, 0.0)))]))"#
         );
         let plan = CapturePlan::parse(&text).unwrap();
         assert_eq!(
@@ -1077,7 +1068,8 @@ mod tests {
     /// must be refused at admission before setup can panic.
     #[test]
     fn an_unknown_wall_round_is_refused() {
-        let text = r#"(wall: (shots: [Round(round: "missing capture round", at: 1.0)]))"#;
+        let text =
+            r#"(wall: (house: "h", shots: [Round(round: "missing capture round", at: 1.0)]))"#;
         assert!(
             CapturePlan::parse(text)
                 .unwrap_err()
@@ -1152,6 +1144,7 @@ mod tests {
                 impacts: [(x: 1.0, z: -2.0, round: "88mm_HE", surface: Substance("Wood"), at: 5.0)],
                 shot: (round: "88mm_HE", mode: 1, target: Ground, at: 6.0),
                 wall: (
+                    house: "house_0001",
                     shots: [
                         Round(round: "88mm_AP", at: 7.0),
                         Charge(kg: 2.0, core: "88mm_burst_core", at: 8.0),
@@ -1159,6 +1152,7 @@ mod tests {
                 ),
                 scene: (
                     sun_elevation_deg: 12.5,
+                    sky: "noon",
                     xray: false,
                     demo: TrackPrints(x: 70.0, z: -20.0, heading_deg: 90.0, at: 10.0, hold: Pivot),
                 ),
@@ -1226,6 +1220,7 @@ mod tests {
         assert_eq!(
             plan.wall,
             Some(Wall {
+                house: "house_0001".to_owned(),
                 shots: vec![
                     WallShot {
                         what: super::super::wall::What::round("88mm_AP", 0).unwrap(),
@@ -1245,13 +1240,13 @@ mod tests {
             plan.scene,
             Scene {
                 sun_elevation_deg: Some(12.5),
+                sky: Some("noon".to_owned()),
                 xray: false,
                 demo: Some(Demo::TrackPrints {
                     x: 70.0,
                     z: -20.0,
                     heading_deg: 90.0,
                     at: 10.0,
-                    steer: 1.0,
                     hold: Some(DemoHold::Pivot),
                 }),
             }
@@ -1278,12 +1273,15 @@ mod tests {
         assert!(plan.keys.is_empty());
         let scene = &plan.scene;
         assert!(scene.xray);
-        assert_eq!((scene.sun_elevation_deg, scene.demo), (None, None));
+        assert_eq!(
+            (scene.sun_elevation_deg, &scene.sky, scene.demo),
+            (None, &None, None)
+        );
         let scene = CapturePlan::parse("()").expect("an empty plan");
         assert_eq!(scene.frames, None);
     }
 
-    /// The board's capture recipes must preserve their requested UI geometry; invalid outside
+    /// A capture must preserve its requested UI geometry; invalid outside
     /// input fails at plan admission, rather than publishing a misleading or unusable image.
     #[test]
     fn capture_scale_is_explicit_and_refused_outside_its_domain() {
@@ -1305,32 +1303,6 @@ mod tests {
                     .unwrap_err()
                     .to_string()
                     .contains("scale_factor")
-            );
-        }
-    }
-
-    /// The wall plan selects an orbit bearing; undefined bases are refused before play.
-    #[test]
-    fn wall_capture_uses_an_admitted_orbit_bearing() {
-        let plan = CapturePlan::parse(include_str!(
-            "../../scripts/capture/surroundings/w1d-wall.ron"
-        ))
-        .unwrap();
-        assert!(matches!(plan.frames.unwrap().camera, Camera::Orbit { .. }));
-        for direction in [
-            "(0.0,0.0,0.0)",
-            "(0.0,1.0,0.0)",
-            "(1e-30,1.0,0.0)",
-            "(NaN,0.0,1.0)",
-            "(inf,0.0,1.0)",
-        ] {
-            let text =
-                format!(r#"(frames: (out: "f.png", camera: Orbit(direction: {direction})))"#);
-            assert!(
-                CapturePlan::parse(&text)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("frames.camera.direction")
             );
         }
     }
@@ -1424,15 +1396,22 @@ mod tests {
                 r#"(shot: (round: "88mm_AP", target: Construction, at: -2.0))"#.to_owned(),
                 "shot.at",
             ),
-            ("(wall: (shots: []))".to_owned(), "wall.shots"),
             (
-                r#"(wall: (shots: [Charge(kg: 0.0, core: "88mm_burst_core", at: 1.0)]))"#
+                r#"(wall: (house: "h", shots: []))"#.to_owned(),
+                "wall.shots",
+            ),
+            (
+                r#"(wall: (house: "h", shots: [Charge(kg: 0.0, core: "88mm_burst_core", at: 1.0)]))"#
                     .to_owned(),
                 "wall.shots",
             ),
             (
-                "(wall: (shots: [Charge(kg: 1.0, at: 1.0)]))".to_owned(),
+                r#"(wall: (house: "h", shots: [Charge(kg: 1.0, at: 1.0)]))"#.to_owned(),
                 "core",
+            ),
+            (
+                r#"(wall: (shots: [Round(round: "88mm_AP", at: 1.0)]))"#.to_owned(),
+                "house",
             ),
             (
                 "(scene: (sun_elevation_deg: 90.0))".to_owned(),
@@ -1477,13 +1456,18 @@ mod tests {
         }
     }
 
-    /// THE WORKED EXAMPLE THE MODULE DOC NAMES IS A VALID PLAN: it is the grammar's one example
-    /// file, the one copied to write the next plan.
+    /// THE WORKED EXAMPLE THE MODULE DOC NAMES IS A VALID PLAN, at a house the shipped map places:
+    /// it is the grammar's one example file, the one copied to write the next plan.
     #[test]
-    fn the_example_plan_parses() {
+    fn the_example_plan_is_admitted() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/capture/example.ron");
         let plan = CapturePlan::load(&path).unwrap_or_else(|error| panic!("{error}"));
-        assert!(plan.frames.is_some() && plan.wall.is_some());
+        assert!(plan.frames.is_some());
+        let wall = plan.wall.expect("the example shoots at a wall");
+        assert_eq!(
+            wall.validate_targets(&crate::map::tests::shipped_manifest()),
+            Ok(())
+        );
     }
 
     /// The wood preview the owner judges is an admitted plan: every shot aimed by data; each aim

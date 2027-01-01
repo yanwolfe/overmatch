@@ -162,6 +162,12 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check numpy
           python3 scripts/lod/test_refusals.py
 
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone: every script
+      # that ends in `drawn.main`.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: for script in $(grep -l 'drawn\.main(' scripts/prop/*.py); do python3 "$script" --check || exit 1; done
+
       # Clippy's feature set, so the dependencies are compiled once for both lanes.
       - name: Tests
         if: matrix.task == 'tests'

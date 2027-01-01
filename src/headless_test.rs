@@ -3291,21 +3291,15 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
 #[test]
 fn shipped_map_constructions_use_complete_common_spawn_state() {
     use crate::construction::{Body, Element, breakage::Breakage};
-    use crate::map::Prototype;
     use avian3d::prelude::Collider;
     let mut app = booted_sim_on(Some(crate::terrain_grid::tests::shipped_grid()));
     let manifest = app.world().resource::<crate::map::MapManifest>();
     let mut expected = std::collections::BTreeMap::<String, (usize, usize)>::new();
     for instance in &manifest.instances {
-        match &manifest.prototypes[&instance.prototype] {
-            Prototype::Construction { asset } => {
-                let kind = manifest.constructions.get(asset).unwrap();
-                let count = expected.entry(asset.clone()).or_default();
-                count.0 += 1;
-                count.1 += kind.asset.elements.len();
-            }
-            Prototype::Block { .. } => {}
-        }
+        let kind = manifest.kind(instance);
+        let count = expected.entry(kind.asset.id.clone()).or_default();
+        count.0 += 1;
+        count.1 += kind.asset.elements.len();
     }
     let world = app.world_mut();
     let roots: Vec<_> = world
@@ -3400,15 +3394,13 @@ fn a_server_composition_builds_no_track_prints() {
 /// own `Friction`, else its body's, else `DefaultFriction`), to its material's row under
 /// `substances::PAIR_RULE`. The material is found by class, never by name: a ballistic volume's
 /// substance, a vehicle proxy's `colliders` entry, a rigid track collider's (a bump stop or a side
-/// plate) the sheet's `track.substance`, a graybox prototype's substance, the base ground type,
-/// or the map's boundary friction. A collider of no class, one falling back to Avian's default, or
-/// one under another rule (a frictionless `Min` or a `Max`, either of which makes a pair's value
+/// plate) the sheet's `track.substance`, the base ground type, or the map's boundary friction. A
+/// collider of no class, one falling back to Avian's default, or one under another rule (a
+/// frictionless `Min` or a `Max`, either of which makes a pair's value
 /// one side's) fails here, naming it.
 #[test]
 fn every_collider_carries_its_materials_friction_under_the_one_rule() {
     use crate::ballistics::BallisticVolume;
-    use crate::map::Prototype;
-    use crate::scatter::{MapInstance, ScatterProxy};
     use crate::substances::{PAIR_RULE, SubstanceRegistry};
     use avian3d::prelude::{
         Collider, ColliderOf, CollisionLayers, DefaultFriction, Friction, LayerMask,
@@ -3427,12 +3419,10 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
         Option<&ColliderOf>,
         Option<&BallisticVolume>,
         Option<&ChildOf>,
-        Has<ScatterProxy>,
-        Option<&MapInstance>,
     ), With<Collider>>();
     let rows: Vec<_> = colliders
         .iter(world)
-        .map(|(e, layers, own, of, volume, parent, scatter, instance)| {
+        .map(|(e, layers, own, of, volume, parent)| {
             (
                 e,
                 *layers,
@@ -3440,8 +3430,6 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
                 of.map(|of| of.body),
                 volume.map(|v| v.substance.clone()),
                 parent.map(ChildOf::parent),
-                scatter,
-                instance.map(|i| i.id.clone()),
             )
         })
         .collect();
@@ -3450,7 +3438,7 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
         kind_of(world, body.expect("a tank's collider belongs to its body")).sheet()
     };
     let mut checked = 0;
-    for (collider, layers, own, body, substance, parent, scatter, instance) in rows {
+    for (collider, layers, own, body, substance, parent) in rows {
         if layers.filters == LayerMask::NONE {
             continue;
         }
@@ -3460,13 +3448,6 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
         let name = world.get::<Name>(collider).map(|n| n.as_str().to_owned());
         let expected = if let Some(substance) = substance {
             registry.contact_friction(&substance).unwrap()
-        } else if scatter {
-            let id = instance.expect("a scatter proxy carries its instance");
-            let record = manifest.instances.iter().find(|i| i.id == id).unwrap();
-            match &manifest.prototypes[&record.prototype] {
-                Prototype::Block { substance, .. } => registry.contact_friction(substance).unwrap(),
-                other => panic!("a scatter proxy of {other:?}"),
-            }
         } else if world
             .get::<crate::track::contact::bump_stop::BumpStop>(collider)
             .is_some()

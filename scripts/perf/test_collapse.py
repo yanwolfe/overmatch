@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import errno
 import io
 import json
 import subprocess
@@ -13,6 +14,9 @@ import unittest
 from unittest.mock import patch
 
 import collapse
+import ground
+import proving
+from test_ground import land
 
 
 # Fixture: no piece records yet, a stats line's shape before any piece exists.
@@ -123,21 +127,6 @@ class CollapseTests(unittest.TestCase):
             self.assertIn("/fixture/artifacts", output.getvalue())
             self.assertNotIn("COMPLETE", output.getvalue())
 
-    def test_only_kernel_allocation_evidence_admits_two_vcpu(self):
-        # Fixture: a wide cpuset with a two-core quota is the hosted contract, not pool sizing.
-        line = "server: host available_parallelism=2 pools(compute/async_compute/io)=2/1/1 compute_policy=batch cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
-        self.assertEqual(collapse.allocation(line), line)
-        # A refusal puts nested parentheses and a slash before the quota's own `(a/b us)`.
-        refused = line.replace("compute_policy=batch", "compute_policy=refused on 2/2 (Operation not permitted (os error 1))")
-        self.assertEqual(collapse.allocation(refused), refused)
-        for bad in ["", line + "\n" + line, line.replace("200000", "100000"),
-                    line.replace("available_parallelism=2", "available_parallelism=10"),
-                    line.replace("2.00 cpus (200000/100000 us)", "unknown"),
-                    line.replace("cpuset=0-15", "cpuset=0")]:
-            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, "allocation"):
-                collapse.allocation(bad)
-        self.assertIn("UNPRICED LOCAL REHEARSAL", collapse.allocation(line.replace("available_parallelism=2", "available_parallelism=10"), rehearsal=True))
-
     def match_fixture(self):
         # Fixture: two unequal server periods, with a real link and actual ledger outcomes.
         recipe = dict(tanks=2, events=[dict(at_s=0.5, instances=["a", "b"])])
@@ -158,65 +147,66 @@ class CollapseTests(unittest.TestCase):
                                   ticks=[tick_fixture(2, 2)], sends=[])
         return recipe, [row, second]
 
-    def run_hosted_batches(self, statuses, *, complete=True, complete_after=2, exit_client=False, slow_server=False, unfair=None):
-        # Fixture: server timestamps cover three seconds, fetched tens of seconds later.
+    def play_match(self, *, complete=True, exit_client=False, slow_server=False, unfair=None):
+        # Fixture: a server whose log carries each period as its clock passes it, and one client.
         recipe, rows = self.match_fixture()
         if slow_server:
             rows[1]["ticks"] -= 10
         if unfair == "link":
             rows[1]["send_clients"] = []
-        host = "server: host available_parallelism=2 cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
-        clock, polls, children, timeouts = [0.0], [], [], []
-        args = SimpleNamespace(target="192.0.2.1:5888", deployment="fixture", tanks=2,
-                               clients=1, duration=3, startup_grace=7 * collapse.HOSTED_LOG_POLL_S, rehearsal=False,
-                               bin=Path("/fixture/bin"), replication_trace=False)
-        class Client:
+        clock, children = [0.0], []
+        args = SimpleNamespace(tanks=2, clients=1, duration=3, startup_grace=5, bin=Path("/fixture/bin"))
+        class Child:
             killed = False
-            def poll(self):
-                return 1 if exit_client and clock[0] >= 1 else None
             def kill(self):
                 self.killed = True
             def wait(self):
                 return 0
-        def spawn(*args, **kwargs):
-            kwargs["stdout"].write("client: connected (entity fixture)\nharness: released frame_s=0.000\n")
+        class Server(Child):
+            def __init__(self, log):
+                self.log, self.due = log, rows if complete else rows[:1]
+                log.write("server: build: OVERMATCH rev=1 map=00000000000000aa\nserver: host available_parallelism=2\n")
+                log.flush()
+            def poll(self):
+                while self.due and clock[0] >= self.due[0]["loadtest"]["elapsed_s"]:
+                    self.log.write("server_stats " + json.dumps(self.due[0]) + "\n")
+                    self.log.flush()
+                    self.due = self.due[1:]
+                return None
+        class Client(Child):
+            def poll(self):
+                return 1 if exit_client and clock[0] >= 1 else None
+        def spawn(command, **kwargs):
+            log = kwargs["stdout"]
+            if command[0].endswith("overmatch-server"):
+                children.append(Server(log))
+                return children[-1]
+            log.write("client: connected (entity fixture)\nharness: released frame_s=0.000\n")
+            log.flush()
             frame_path = Path(kwargs["env"]["SPIKE_FRAME_COST"])
             frame_hz = 25 if unfair == "client" else 100
             frame_path.with_name(frame_path.stem + ".client.jsonl").write_text(json.dumps(dict(k="meta", tick_hz=64)) + "\n" + "".join(
                 json.dumps(dict(t=i / frame_hz, frame_ms=1000 / frame_hz)) + "\n"
                 for i in range(3 * frame_hz + 1)))
-            kwargs["stdout"].flush()
-            child = Client()
-            children.append(child)
-            return child
-        def fetch(command, **kwargs):
-            polls.append(clock[0])
-            timeouts.append(kwargs["timeout"])
-            code = statuses[min(len(polls) - 1, len(statuses) - 1)]
-            if code:
-                raise subprocess.CalledProcessError(code, command)
-            text = host
-            if len(polls) > 1:
-                batch = rows if complete and len(polls) >= complete_after else rows[:1]
-                text += "\n" + "\n".join("server_stats " + json.dumps(r) for r in batch)
-            Path(command[-1]).write_text(text)
-            return subprocess.CompletedProcess(command, 0)
+            children.append(Client())
+            return children[-1]
         def sleep(seconds):
             clock[0] = round(clock[0] + seconds, 6)
-        with tempfile.TemporaryDirectory() as directory, \
+        with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
              patch("collapse.subprocess.Popen", side_effect=spawn), \
-             patch("collapse.subprocess.run", side_effect=fetch), \
              patch("collapse.time.monotonic", side_effect=lambda: clock[0]), \
              patch("collapse.time.sleep", side_effect=sleep), \
              contextlib.redirect_stdout(io.StringIO()) as output, \
              contextlib.redirect_stderr(io.StringIO()) as errors:
             try:
-                collapse.run_match(args, Path(directory), recipe)
+                collapse.run_match(args, Path(directory), recipe, Path("/fixture/assets"))
                 self.assertEqual(json.loads((Path(directory) / "rows.json").read_text()), rows)
                 self.assertEqual(json.loads((Path(directory) / "tick-attribution.json").read_text())["ticks"],
                                  [t for r in rows for t in r["loadtest"]["ticks"]])
                 self.assertIn("COMPLETE:", output.getvalue())
-                verdict = json.loads((Path(directory) / "counts.json").read_text())["capacity"]
+                counts = json.loads((Path(directory) / "counts.json").read_text())
+                self.assertEqual(counts["map_digest"], "00000000000000aa", "a count is of one map alone")
+                verdict = counts["capacity"]
                 self.assertTrue(verdict["valid"])
                 self.assertEqual(verdict["server_over_budget"], slow_server)
                 self.assertEqual(verdict["capacity_supported"], not slow_server)
@@ -224,71 +214,42 @@ class CollapseTests(unittest.TestCase):
             finally:
                 self.assertTrue(all(c.killed or c.poll() is not None for c in children))
                 counts_path = Path(directory) / "counts.json"
-                self.hosted_counts = json.loads(counts_path.read_text()) if counts_path.exists() else None
-                self.hosted_output = output.getvalue()
-                self.hosted_polls, self.hosted_clock = polls, clock[0]
-                self.hosted_errors = errors.getvalue()
-                self.hosted_timeouts = timeouts
-                self.hosted_deadline = (2 * args.startup_grace + args.duration
-                                        if children else args.startup_grace)
-        return rows
+                self.counts = json.loads(counts_path.read_text()) if counts_path.exists() else None
+                self.output, self.errors, self.clock = output.getvalue(), errors.getvalue(), clock[0]
+                self.deadline = 2 * args.startup_grace + args.duration
 
     def test_observed_slow_server_completes_and_saves_valid_counts(self):
         # The count-study consumer must retain a fair overloaded workload, including its rate.
-        self.run_hosted_batches([0], slow_server=True)
-        self.assertNotIn("INVALID", self.hosted_errors)
+        self.play_match(slow_server=True)
+        self.assertNotIn("INVALID", self.errors)
 
     def test_unfair_client_or_link_retains_counts_and_refuses_completion(self):
         # Workload comparisons need the refusal and its evidence even when server rate is healthy.
         for unfair in ("client", "link"):
             with self.subTest(unfair=unfair), self.assertRaisesRegex(RuntimeError, "INVALID RUN"):
-                self.run_hosted_batches([0], unfair=unfair)
-            self.assertFalse(self.hosted_counts["capacity"]["valid"])
-            self.assertFalse(self.hosted_counts["capacity"]["server_over_budget"])
-            self.assertNotIn("COMPLETE:", self.hosted_output)
-            self.assertIn("MATCH RUN INVALID", self.hosted_errors)
+                self.play_match(unfair=unfair)
+            self.assertFalse(self.counts["capacity"]["valid"])
+            self.assertFalse(self.counts["capacity"]["server_over_budget"])
+            self.assertNotIn("COMPLETE:", self.output)
+            self.assertIn("RUN INVALID", self.errors)
 
-    def test_hosted_batched_delivery_closes_on_server_time(self):
-        rows = self.run_hosted_batches([0], complete_after=3)
-        self.assertEqual(len(self.hosted_polls), 3, "a delayed prefix cannot close the window")
-        for previous, current in zip(self.hosted_polls, self.hosted_polls[1:]):
-            self.assertGreaterEqual(current - previous, collapse.HOSTED_LOG_POLL_S)
-        self.assertEqual(rows[-1]["loadtest"]["elapsed_s"], 3.1)
-        self.assertGreater(self.hosted_clock, rows[-1]["loadtest"]["elapsed_s"])
+    def test_a_port_the_system_withholds_is_no_other_run(self):
+        # `proving.py` waits while the port is taken: a refusal of another kind would keep it waiting for ever.
+        with patch("socket.socket") as socket:
+            bind = socket.return_value.__enter__.return_value.bind
+            bind.side_effect = OSError(errno.EADDRINUSE, "in use")
+            self.assertFalse(collapse.port_free())
+            bind.side_effect = PermissionError(errno.EPERM, "not permitted")
+            with self.assertRaises(PermissionError):
+                collapse.port_free()
 
-    def test_hosted_rate_limit_backs_off_then_completes(self):
-        for statuses in ([0, 75, 0], [75, 0], [0, 75, 0, 75, 0]):
-            with self.subTest(statuses=statuses):
-                self.run_hosted_batches(statuses, complete_after=len(statuses))
-                for limited, status in enumerate(statuses):
-                    if status == 75:
-                        self.assertGreaterEqual(self.hosted_polls[limited + 1] - self.hosted_polls[limited], 2 * collapse.HOSTED_LOG_POLL_S)
-                self.assertIn("rate limited", self.hosted_errors)
-                self.assertNotIn("MATCH RUN INVALID", self.hosted_errors)
-
-    def test_hosted_incomplete_batch_and_repeated_rate_limits_keep_deadline(self):
-        for statuses in ([0], [0, 75], [75]):
-            with self.subTest(statuses=statuses), self.assertRaisesRegex(RuntimeError, "deadline"):
-                self.run_hosted_batches(statuses, complete=False)
-            self.assertEqual(self.hosted_clock, self.hosted_deadline)
-            self.assertTrue(all(0 < timeout <= self.hosted_deadline - polled
-                                for polled, timeout in zip(self.hosted_polls, self.hosted_timeouts)))
-        cadence = collapse.HOSTED_LOG_POLL_S
-        intervals = [current - previous for previous, current in zip(self.hosted_polls, self.hosted_polls[1:])]
-        self.assertEqual(intervals, [2 * cadence, 4 * cadence])
-        self.assertTrue(all(current > previous for previous, current in zip(intervals, intervals[1:])),
-                        "repeated 429s must increase the retry interval")
-
-    def test_hosted_other_log_errors_fail_fast(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.run_hosted_batches([0, 1, 0])
-        self.assertEqual(len(self.hosted_polls), 2)
-
-    def test_hosted_client_exit_is_seen_between_log_polls(self):
+    def test_a_match_that_never_closes_its_window_ends_at_the_deadline_and_a_dead_client_at_once(self):
+        with self.assertRaisesRegex(RuntimeError, "deadline"):
+            self.play_match(complete=False)
+        self.assertGreaterEqual(self.clock, self.deadline)
         with self.assertRaisesRegex(RuntimeError, "client exited"):
-            self.run_hosted_batches([0], exit_client=True)
-        self.assertLess(self.hosted_clock, 2)
-        self.assertEqual(len(self.hosted_polls), 1)
+            self.play_match(exit_client=True)
+        self.assertLess(self.clock, 2)
 
     def test_missing_or_malformed_windows_and_mismatched_recipe_refuse(self):
         recipe, rows = self.match_fixture()
@@ -348,116 +309,27 @@ class CollapseTests(unittest.TestCase):
         self.assertIn("25.0/75.0", output.getvalue(), "ratios of percentiles are not a time share")
         self.assertIn("| 2 | 1 |", output.getvalue(), "a parted tank is priced beside the population it left")
 
-    def test_schedule_refuses_reused_ids_and_reordered_or_nonfinite_times(self):
+    def test_a_schedule_brings_its_houses_and_names_them_to_the_recorder(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "schedule.json"
-            good = dict(events=[dict(at_s=1, instances=["a", "b"])])
-            path.write_text(json.dumps(good))
-            self.assertEqual(collapse.recipe_for(path, 30), dict(tanks=30, **good))
-            for events in [[dict(at_s=1, instances=["a", "a"])],
-                           [dict(at_s=float("nan"), instances=["a"])],
-                           [dict(at_s=1, instances=["a"]), dict(at_s=0, instances=["b"])],
-                           [dict(at_s=1, instances=["a"]), dict(at_s=2, instances=["a"])]]:
-                path.write_text(json.dumps(dict(events=events)))
-                with self.assertRaises(ValueError):
-                    collapse.recipe_for(path, 30)
-
-    def test_speed_uses_simulated_time_over_wall_time(self):
-        # Fixture: unequal wall periods prevent a mean-of-Hz implementation passing.
-        rows = [dict(ticks=32, budget_us=15625, period_s=1),
-                dict(ticks=64, budget_us=15625, period_s=4)]
-        self.assertEqual(collapse.speed(rows), 0.3)
-
-    def test_worst_window_requires_sustained_time_not_one_slow_period(self):
-        # Fixture: one stopped period in five is 0.8x sustained, never a 0x window.
-        rows = [dict(wall_s=i + 1, bursts=0, debris=dict(live=0, sleeping=0),
-                     ticks=0 if i == 2 else 64, budget_us=15625, period_s=1,
-                     tick_us=None, physics_us=None, send_us=None, rss_mb=None)
-                for i in range(5)]
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            collapse.report(rows)
-        self.assertIn("Worst sustained speed: 0.800x at 0.0–5.0 s", output.getvalue())
-
-    def run_clocked_server(self, stall_after):
-        # Fixture: completed one-second stats, then either a live stall or normal delivery.
-        clock = [0.0]
-        class Server:
-            killed = False
-            last = 0
-            def poll(self):
-                second = int(clock[0])
-                if second > self.last and (stall_after is None or second <= stall_after):
-                    row = dict(ticks=64, budget_us=15625, period_s=1,
-                               debris=dict(live=0, sleeping=0), tick_us=None,
-                               physics_us=None, send_us=None, rss_mb=None)
-                    self.log.write("server_stats " + json.dumps(row) + "\n")
-                    self.log.flush()
-                    self.last = second
-                return None
-            def kill(self):
-                self.killed = True
-            def wait(self):
-                return 0
-        server = Server()
-        def spawn(*args, **kwargs):
-            server.log = kwargs["stdout"]
-            return server
-        def sleep(seconds):
-            clock[0] = round(clock[0] + seconds, 6)
-        args = SimpleNamespace(duration=10, bursts=3, period=1, sample=False)
-        with tempfile.TemporaryDirectory() as directory, \
-             patch("collapse.subprocess.Popen", side_effect=spawn), \
-             patch("collapse.time.monotonic", side_effect=lambda: clock[0]), \
-             patch("collapse.time.sleep", side_effect=sleep), patch("socket.socket"):
-            try:
-                collapse.run(args, Path(directory))
-                return json.loads((Path(directory) / "rows.json").read_text())
-            finally:
-                self.assertTrue(server.killed, "the runner must reap even an alive stalled server")
-
-    def test_trailing_stall_cannot_report_healthy_earlier_stats(self):
-        # Operators must see an incomplete run when a live stall outlasts the deadline.
-        output, errors = io.StringIO(), io.StringIO()
-        for last in [5, 8]:
-            with self.subTest(last=last), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-                with self.assertRaisesRegex(RuntimeError, "UNMEASURED TRAILING INTERVAL"):
-                    self.run_clocked_server(stall_after=last)
-        self.assertNotIn("Completed", output.getvalue())
-        self.assertNotIn("Worst sustained speed", output.getvalue())
-        self.assertIn("COLLAPSE RUN FAILED", errors.getvalue())
-
-    def test_normal_periodic_stats_complete_the_run(self):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            rows = self.run_clocked_server(stall_after=None)
-        self.assertIn("Completed", output.getvalue())
-        self.assertEqual(rows[-1]["wall_s"], 10, "drain stats arriving at the deadline")
-
-    def test_early_exit_is_failure_and_prints_the_servers_message(self):
-        class Server:
-            returncode = 101
-            def poll(self):
-                return self.returncode
-
-        def spawn(*args, **kwargs):
-            kwargs["stdout"].write("thread main panicked: fixture invariant failed\n")
-            kwargs["stdout"].write("backtrace fixture\n" * 100)
-            kwargs["stdout"].flush()
-            return Server()
-
-        args = SimpleNamespace(duration=10, bursts=3, period=1, sample=False)
-        with tempfile.TemporaryDirectory() as directory, patch("collapse.subprocess.Popen", side_effect=spawn):
-            errors = io.StringIO()
-            with contextlib.redirect_stderr(errors), self.assertRaisesRegex(RuntimeError, "EXITED EARLY"):
-                collapse.run(args, Path(directory))
-            self.assertIn("COLLAPSE RUN FAILED", errors.getvalue())
-            self.assertIn("fixture invariant failed", errors.getvalue())
+            path, stage = Path(directory) / "schedule.json", ground.Stage(land(Path(directory)))
+            path.write_text(json.dumps(dict(events=[dict(at_s=1, kind="hut", count=2)])))
+            recipe = collapse.recipe_for(path, 30, stage)
+            self.assertEqual(recipe, dict(tanks=30, events=[dict(at_s=1, instances=[house[0] for house in stage.houses])]))
+            self.assertEqual(len(stage.houses), 2)
+            for bad in [dict(events=[]), dict(events=[dict(at_s=1, instances=["a"])]), dict(events={"a": 1}), []]:
+                path.write_text(json.dumps(bad))
+                with self.assertRaisesRegex(ValueError, f"^{path}: "):
+                    collapse.recipe_for(path, 30, stage)
+            path.write_text("{")
+            with self.assertRaisesRegex(ValueError, f"^{path}: .*line 1"):
+                collapse.recipe_for(path, 30, stage)
 
 
 class RamTests(unittest.TestCase):
     def fixture(self):
         # Fixture: unequal sends expose percentile-of-percentile bugs.
-        recipe = collapse.ram_recipes(collapse.ROOT / "scripts/perf/ram.json", "governed")["governed"]
+        words = collapse.ram_pass(collapse.ROOT / "scripts/perf/ram.json")
+        recipe = dict(instance="a", heading_deg=0, contact=words["contacts"]["governed"], approach_s=45, deadline_s=10)
         ticks = [tick_fixture(i, 1) for i in range(1, 5)]
         # Fixture hull: at rest on the approach row, then slowed, stopped and driven on.
         for tick, forward, along in zip(ticks, [0, 6, -1, 2], [0, 5, 6, 12]):
@@ -474,27 +346,30 @@ class RamTests(unittest.TestCase):
     def text(self, ram):
         return "server_stats " + json.dumps(dict(ram=ram))
 
-    def test_replication_histograms_keep_oversized_mutations_separate_from_transport(self):
-        # Fixture: identical envelopes to different clients are both traffic; bins drain once.
-        text = "\n".join([
-            "TRACE send_server_packets: sending 28 bytes on channel_idx=1 to a",
-            "TRACE send_server_packets: sending 28 bytes on channel_idx=1 to b",
-            "TRACE send_server_packets: sending 200000 bytes on channel_idx=1 to a",
-            "TRACE send_server_packets: sending 52 bytes on channel_idx=0 to a",
-            'server_stats {"loadtest":{"sequence":1}}',
-            'server_stats {"loadtest":{"sequence":2}}',
-        ])
-        rows = collapse.replication_windows(text)
-        self.assertEqual(rows[0]["channels"]["1"],
-                         dict(messages=3, bytes=200056, sizes={28: 2, 200000: 1}))
-        self.assertEqual(rows[0]["channels"]["0"]["bytes"], 52)
-        self.assertEqual(rows[1]["channels"], {})
-        with self.assertRaisesRegex(RuntimeError, "byte trace missing"):
-            collapse.replication_windows('server_stats {"loadtest":{"sequence":1}}')
-        with self.assertRaisesRegex(RuntimeError, "line 1.*malformed replication"):
-            collapse.replication_windows(text.replace("sending 28 bytes", "sending malformed bytes", 1))
-        with self.assertRaisesRegex(RuntimeError, "replication window"):
-            collapse.replication_windows(text.replace('"sequence":2', '"sequence":3'))
+    def test_the_server_is_handed_one_sky(self):
+        """Two local runs are filmed and priced under one light: a server with no plan draws its first
+        Battle's sky by lot. `debris-lab compare` relies on it. Mutant: either runner without the plan."""
+        class Gone:
+            def poll(self):
+                return 1
+            def wait(self):
+                return 1
+
+        servers = []
+        def spawn(command, **kwargs):
+            servers.append(kwargs["env"])
+            return Gone()
+
+        ram, _ = self.fixture()
+        args = SimpleNamespace(tanks=1, clients=1, duration=3, startup_grace=1, bin=Path("/fixture/bin"), clip=None)
+        match = dict(tanks=1, events=[dict(at_s=0.5, instances=["a"])])
+        for runner, recipe in [(collapse.run_match, match), (collapse.run_ram, ram)]:
+            with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
+                 patch("collapse.subprocess.Popen", side_effect=spawn), \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "startup line"):
+                runner(args, Path(directory), recipe, Path("/fixture/assets"))
+        self.assertEqual([(server["OVERMATCH_CAPTURE"], server["BEVY_ASSET_ROOT"]) for server in servers],
+                         [(str(collapse.ONE_SKY), "/fixture/assets")] * 2)
 
     def test_match_trace_uses_shared_validation_and_attributes_each_overrun(self):
         # Fixture: one wave straddles stats lines; the reader must retain exact tick identity.
@@ -715,16 +590,15 @@ class RamTests(unittest.TestCase):
             with self.subTest(tick=bad), self.assertRaisesRegex(RuntimeError, "impact.tick"):
                 collapse.ram_summary(self.text(changed), recipe)
 
-    def test_local_log_reader_parses_only_new_snapshots(self):
+    def test_the_log_is_read_again_only_once_it_has_grown(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "server.log"
-            reader = collapse.ServerLogs(path, None)
-            self.assertEqual(reader.snapshot(100), "")
+            read = collapse.log_reader(path)
             path.write_text("first")
-            self.assertEqual(reader.snapshot(100), "first")
-            self.assertIsNone(reader.snapshot(100))
-            path.write_text("second snapshot")
-            self.assertEqual(reader.snapshot(100), "second snapshot")
+            self.assertEqual(read(), "first")
+            self.assertIsNone(read())
+            path.write_text("second read")
+            self.assertEqual(read(), "second read")
 
     def test_a_contact_over_its_admitted_speeds_refuses_the_run(self):
         # A pass named for a held speed must have met its instance at that speed: over the
@@ -740,32 +614,66 @@ class RamTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "admitted speeds"):
                         collapse.ram_summary(self.text(changed), recipe)
 
-    def test_a_pass_makes_one_server_recipe_per_named_contact(self):
-        # The server admits one contact a run (src/net/ram.rs, Recipe): each recipe is the pass's
-        # route fields with one of its contacts, and --contact selects by name.
-        path = collapse.ROOT / "scripts/perf/ram.json"
-        authored = json.loads(path.read_text())
-        recipes = collapse.ram_recipes(path)
-        self.assertEqual(list(recipes), list(authored["contacts"]))
-        for name, recipe in recipes.items():
-            self.assertEqual(recipe, dict({k: v for k, v in authored.items() if k != "contacts"}, contact=authored["contacts"][name]))
-            self.assertEqual(collapse.ram_recipes(path, name), {name: recipe})
-        with self.assertRaisesRegex(ValueError, "no contact named"):
-            collapse.ram_recipes(path, "absent")
+    def test_a_pass_makes_one_server_recipe_per_named_contact_all_of_one_house(self):
+        # The server admits one contact a run (src/net/ram.rs, Recipe), and refuses an unknown field.
+        # Every contact meets the same house from the same side, so their readings compare.
+        words = dict(collapse.ram_pass(collapse.ROOT / "scripts/perf/ram.json"), kind="hut", heading_deg=90, side_m=1)
+        with tempfile.TemporaryDirectory() as directory:
+            drawn = land(Path(directory))
+            stage = ground.Stage(drawn)
+            recipes = collapse.ram_recipes(words, stage)
+            self.assertEqual(list(recipes), list(words["contacts"]))
+            (house, kind, _, _, turned), = stage.houses
+            for name, recipe in recipes.items():
+                self.assertEqual(recipe, dict(
+                    instance=house, heading_deg=recipe["heading_deg"], lateral_m=1, contact=words["contacts"][name],
+                    **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")}))
+                self.assertEqual((recipe["heading_deg"] - turned) % 360, 90, "the heading is the house's own")
+
+    def test_a_plan_that_needs_more_ground_than_is_kept_is_refused(self):
+        # Past the kept ground stand the map's own houses and slopes, and the reading would be theirs. A tank
+        # faster than the last one asks for more on both sides of the construction.
+        for field, kept in (("runup_m", collapse.KEPT_BEFORE_M), ("governed_m_s", collapse.KEPT_PAST_M_S)):
+            recipe, ram = self.fixture()
+            ram["plan"][field] = kept
+            self.assertIsNotNone(collapse.ram_summary(self.text(ram), recipe))
+            ram["plan"][field] = kept + 0.1
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "is kept for .* raise KEPT_"):
+                collapse.ram_summary(self.text(ram), recipe)
 
     def test_ram_pass_refuses_typos_and_invalid_operator_domains(self):
-        authored = json.loads((collapse.ROOT / "scripts/perf/ram.json").read_text())
+        # A pass that states a shared field again would leave its readings beside no other's.
         held = dict(speed_m_s=2, within_m_s=0.5, runup_margin=2)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "ram.json"
-            for key, bad in [("typo", 1), ("instance", ""), ("settle_s", 0), ("deadline_s", -1), ("heading_deg", True),
-                             ("lateral_m", "1"), ("contacts", {}), ("contacts", {"Slow": {"Held": held}}),
-                             ("contacts", {"slow": {"Coast": held}}), ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
-                             ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
-                             ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1, at_most_m_s=1)}})]:
-                path.write_text(json.dumps(dict(authored, **{key: bad})))
-                with self.subTest(field=key, bad=bad), self.assertRaises(ValueError):
-                    collapse.ram_recipes(path)
+            path, shared = (Path(directory) / name for name in ("ram.json", "every-ram.json"))
+            for file, authored, bads in (
+                    (path, collapse.ROOT / "scripts/perf/ram.json",
+                     [("typo", 1), ("kind", ""), ("heading_deg", True), ("side_m", "1"), ("settle_s", 2)]),
+                    (shared, collapse.EVERY_RAM,
+                     [("typo", 1), ("side_m", 0), ("settle_s", 0), ("deadline_s", -1), ("contacts", {}),
+                      ("contacts", {"Slow": {"Held": held}}), ("contacts", {"slow": {"Coast": held}}),
+                      ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
+                      ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
+                      ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1)}})])):
+                for key, bad in bads:
+                    path.write_text((collapse.ROOT / "scripts/perf/ram.json").read_text())
+                    shared.write_text(collapse.EVERY_RAM.read_text())
+                    with patch.object(collapse, "EVERY_RAM", shared):
+                        collapse.ram_pass(path)
+                        file.write_text(json.dumps(dict(json.loads(authored.read_text()), **{key: bad})))
+                        with self.subTest(file=file.name, field=key, bad=bad), self.assertRaisesRegex(ValueError, file.name):
+                            collapse.ram_pass(path)
+
+    def test_the_battery_holds_no_invalid_contact(self):
+        # A run writes its numbers before it is judged. Taken for a measurement, an invalid one's would stand
+        # in the table, and the contact would never be run again.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertIn("no result", proving.row("ram", "slow", folder, True))
+            for valid in (True, False):
+                (folder / "result.json").write_text(json.dumps(dict(capacity=dict(valid=valid))))
+                self.assertIs(proving.held(folder), valid)
+            self.assertIn("invalid", proving.row("ram", "slow", folder, True))
 
     def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
         # A runner takes line k for client k: any other line would hand a client another's tank or
@@ -787,13 +695,17 @@ class RamTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collapse.dealt_tank('(lineup: ["a", "b"])', 0)
 
-    def test_every_shipped_ram_pass_parses(self):
-        # A shipped pass a typo made unreadable is found here, not at the head of a long battery.
-        passes = sorted((collapse.ROOT / "scripts/perf").glob("ram*.json"))
+    def test_every_shipped_pass_and_schedule_finds_its_ground_on_the_played_map(self):
+        # A typo, or a map with no such ground, is found here, not at the head of a long battery.
+        perf = collapse.ROOT / "scripts/perf"
+        passes = sorted(perf.glob("ram*.json"))
         self.assertTrue(passes)
         for path in passes:
             with self.subTest(path=path.name):
-                self.assertTrue(collapse.ram_recipes(path))
+                self.assertTrue(collapse.ram_recipes(collapse.ram_pass(path), ground.Stage(ground.played())))
+        for name in ("rest-1.json", "match-collapse.json"):
+            with self.subTest(path=name):
+                self.assertTrue(collapse.recipe_for(perf / name, 30, ground.Stage(ground.played()))["events"])
 
 
 if __name__ == "__main__":

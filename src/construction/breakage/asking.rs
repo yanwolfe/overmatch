@@ -7,8 +7,11 @@
 //! the owner stands as last judged. The answer enters in the first tick after it ends, laid on what
 //! still stands ([`super::Judge::Answer`]). What it lets go is no change to ask about where the asking
 //! ended on a round that holds the rest.
+//!
+//! Untouched on its own ground it is asked until an answer says that its joints hold it. That hangs on the
+//! map alone, so every later Battle starts from it ([`Untouched`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bevy::log::{debug, error, warn};
@@ -20,6 +23,10 @@ use super::Live;
 use super::fracture::carry::{self, Answer, Forces, Gone};
 use crate::construction::ConstructionKind;
 
+/// What the joints of a construction bear untouched on its own ground, once an asking found that they hold
+/// it: one for all Battles ([`super::Sited`]).
+pub(super) type Untouched = Arc<OnceLock<Arc<Forces>>>;
+
 /// One placed owner's askings.
 #[derive(Default)]
 pub(super) struct Asking {
@@ -29,6 +36,8 @@ pub(super) struct Asking {
     /// What its last answer ended with, where the next asking starts; none before the first, which
     /// starts from its kind's.
     last: Option<Arc<Forces>>,
+    /// Where the answer about its untouched state goes; on level ground its kind's bake had it.
+    untouched: Untouched,
 }
 
 /// What an owner is to be asked about.
@@ -49,11 +58,15 @@ struct Out {
 }
 
 impl Asking {
-    /// Of an owner on its own ground, which no asking has read: its first tick asks.
-    pub(super) fn unasked() -> Self {
+    /// Of an owner untouched on its own ground: its first tick asks, unless an asking already `found`
+    /// that its joints hold it.
+    pub(super) fn untouched(found: &Untouched) -> Self {
+        let last = found.get().cloned();
         Self {
-            changed: Some(Since::Spawn),
-            ..Self::default()
+            changed: last.is_none().then_some(Since::Spawn),
+            out: None,
+            last,
+            untouched: found.clone(),
         }
     }
 
@@ -136,7 +149,11 @@ impl Asking {
             "construction {construction}: {count} blocks let go in {ms:.1} ms (since {changed:?}, answered \
              at tick {tick})"
         );
-        self.last = Some(Arc::new(forces));
+        let forces = Arc::new(forces);
+        if changed == Since::Spawn && gone.is_none() {
+            self.untouched.get_or_init(|| forces.clone());
+        }
+        self.last = Some(forces);
         gone
     }
 

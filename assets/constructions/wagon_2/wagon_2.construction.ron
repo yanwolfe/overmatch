@@ -1,0 +1,31 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/wagon_2.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "wagon_2",
+    format: 10,
+    foundation_y_m: -0.1,
+    materials: [
+        "Boarding",
+    ],
+    attachments: [
+        "resting",
+    ],
+    components: [
+        "wagon",
+    ],
+    elements: [
+        Element(name: "front", part: "front", component: 0, material: 0, surface_frame: Upright, hull: [(-0.74, -0.1, 0.0), (0.74, -0.1, 0.0), (0.74, -0.1, -1.42), (-0.74, -0.1, -1.42), (-0.62, 1.25, 0.0), (0.62, 1.25, 0.0), (0.62, 1.25, -1.5), (-0.62, 1.25, -1.5)], run: (0.0, 1.0), chunks: (0, 1)),
+        Element(name: "back", part: "back", component: 0, material: 0, surface_frame: Upright, hull: [(-0.74, -0.1, 1.5), (0.74, -0.1, 1.5), (0.74, -0.1, 0.0), (-0.74, -0.1, 0.0), (-0.62, 1.25, 1.5), (0.62, 1.25, 1.5), (0.62, 1.25, 0.0), (-0.62, 1.25, 0.0)], run: (0.0, 1.0), chunks: (1, 2)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(-0.74, -0.1, 0.0), (0.74, -0.1, 0.0), (0.74, -0.1, -1.42), (-0.74, -0.1, -1.42), (-0.62, 1.25, 0.0), (0.62, 1.25, 0.0), (0.62, 1.25, -1.5), (-0.62, 1.25, -1.5)], volume_m3: 2.6784, centroid: (0.0, 0.5613, -0.729594), mass_kg: 241.056),
+        Chunk(element: 1, material: 0, hull: [(-0.74, -0.1, 1.5), (0.74, -0.1, 1.5), (0.74, -0.1, 0.0), (-0.74, -0.1, 0.0), (-0.62, 1.25, 1.5), (0.62, 1.25, 1.5), (0.62, 1.25, 0.0), (-0.62, 1.25, 0.0)], volume_m3: 2.754, centroid: (0.0, 0.555147, 0.75), mass_kg: 247.86),
+    ],
+    joints: [
+        Joint(a: 0, b: 1, area_m2: 1.836, centroid: (0.0, 0.555147, 0.0), normal: (0.0, 0.0, 1.0), bond: Seam),
+    ],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 2.1016, centroid: (0.0, -0.1, -0.71)),
+        Anchor(chunk: 1, attachment: 0, area_m2: 2.22, centroid: (0.0, -0.1, 0.75)),
+    ],
+)

@@ -1050,6 +1050,12 @@ impl Gravity {
         }
     }
 
+    /// Whether its field and `other`'s are one, solved once.
+    #[cfg(test)]
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.field, &other.field)
+    }
+
     pub(crate) fn get(&mut self, structure: &Structure, state: &State) -> &[f64] {
         let signature = Signature::of(structure, state);
         if (self.cached.as_ref()).is_none_or(|(old, _)| *old != signature) {
@@ -1180,8 +1186,8 @@ pub(crate) struct Assessment {
     /// Every push-only joint sliding at Coulomb friction. It slips until its face lifts or tips,
     /// or its part is released.
     pub(crate) slipping: BTreeMap<usize, Slip>,
-    /// An instance sited on uneven ground factors its own at every spawn, Battle boundaries
-    /// included.
+    /// An instance sited on uneven ground holds its own, factored once, as it is sited: for a map's,
+    /// while the map loads.
     pub(crate) designs: Designs,
     /// Chunks removed since the last hole solve: their neighbours' sets await it.
     removed: Vec<usize>,

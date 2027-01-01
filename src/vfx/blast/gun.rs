@@ -131,9 +131,9 @@ impl Blasts {
 }
 
 impl Blaster<'_> {
-    /// The dust a shot blows off the ground under its muzzle, which is dry: it sweeps the surface, where a
-    /// shell digs. The nearer the muzzle, in lengths of the shot, the more; so a machine gun's gas lifts
-    /// none.
+    /// The dust a shot blows off the ground under its muzzle, as damp as that lies: it sweeps the surface,
+    /// where a shell digs. The nearer the muzzle, in lengths of the shot, the more; so a machine gun's gas
+    /// lifts none.
     fn blow(
         &mut self,
         muzzle: Vec3,
@@ -155,15 +155,13 @@ impl Blaster<'_> {
         if near <= 0.0 {
             return;
         }
-        let soils = crate::terrain_blend::dust_sources(table, painted.ground_weights(muzzle.xz()));
+        let soils = crate::terrain_blend::dust_sources(table, &painted.wetness_at(muzzle.xz()));
         let gives: f32 = soils.iter().map(|(share, _)| share).sum();
         if gives <= 0.0 {
             return;
         }
         let soil: Vec3 = (soils.iter())
-            .map(|(share, srgb)| {
-                Color::srgb_from_array(*srgb).to_linear().to_vec3() * (share / gives)
-            })
+            .map(|(share, soil)| soil.bare.albedo * soil.albedo_gain() * (share / gives))
             .sum();
         let dust = soil * look.burst.lumps_shade;
         let foot = muzzle.xz() + along.xz().normalize_or_zero() * look.ring.ahead_m * size;
@@ -242,8 +240,8 @@ mod tests {
     fn field(erodibility: f32, colour_srgb: [f32; 3]) -> App {
         let mut table = GroundTypes::load_shipped();
         for ground in table.types.values_mut() {
-            ground.dust.erodibility = erodibility;
-            ground.dust.colour_srgb = colour_srgb;
+            ground.dust.erodibility.value = erodibility;
+            ground.dust.colour_srgb.value = colour_srgb;
         }
         let mut app = App::new();
         app.init_resource::<Blasts>()
@@ -447,6 +445,32 @@ mod tests {
         let (_, half) = ring(0.5, clay, gun).expect("half as readily");
         assert!((half / all - 0.5).abs() < 1e-4, "{half} of {all}");
         assert!(0.0 < all && all < 1.0, "from 2 m up: {all}");
+    }
+
+    /// Wet ground gives less dust, and darker, as the ground under the gun is drawn: half-soaked it gives half
+    /// of it, as bright as the albedo that damp leaves, and soaked none. Pale dust over dark wet soil would
+    /// read as another ground's. Mutants: a dust that knows nothing of the weather; one whose share or colour
+    /// alone does. FIXTURE DATA: a soil that keeps 0.4 of its albedo when soaked, so 0.7 of it half-soaked.
+    #[test]
+    fn wet_ground_gives_less_dust_and_darker() {
+        let ring = |wetness: f32| {
+            let mut app = field(1.0, [0.5; 3]);
+            let mut table = app.world_mut().resource_mut::<GroundTypes>();
+            for ground in table.types.values_mut() {
+                ground.dust.damp_albedo.value = 0.4;
+            }
+            app.insert_resource(PrintDepths::unpainted().damp(wetness));
+            fire(&mut app, shot(6.0e6, MuzzleShape::MuzzleBrake, 0));
+            (clouds(&app, &[Pour::Ring]).first()).map(|(ring, _)| (ring.soil, ring.thick))
+        };
+        let (dry, all) = ring(0.0).expect("dry ground gives dust");
+        let (damp, half) = ring(0.5).expect("half-soaked ground gives dust");
+        assert!((half / all - 0.5).abs() < 1e-4, "{half} of {all}");
+        assert!(
+            (damp / dry - 0.7).abs().max_element() < 1e-4,
+            "{damp} of {dry}"
+        );
+        assert_eq!(ring(1.0), None);
     }
 
     /// A shot that comes too late to be shown is not shown in part. The report, which reads the same bound,

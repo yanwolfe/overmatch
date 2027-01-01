@@ -89,8 +89,8 @@ track.
 ## 3. The visual library
 
 `assets/materials/visuals.ron`, view-only (the dedicated server never reads it). Maps live in
-`assets/materials/visuals/<visual>/<visual>_{nor_gl,diff,arm}.ktx2`, of which a visual that takes paint has
-the first alone; 1024², UASTC 4×4 + zstd with a full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
+`assets/materials/visuals/<visual>/<visual>_nor_gl.ktx2`: a visual that takes paint is its relief alone, for
+paint covers the rest of it; 1024², UASTC 4×4 + zstd with a full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
 outside the glb, the terrain's way, because the glb door accepts no texture outside the glTF slots,
 scout §1.4). Each folder's `cc.txt` names the source.
 
@@ -99,8 +99,10 @@ scout §1.4). Each folder's `cc.txt` names the source.
 | `rolled_steel` | ambientCG Metal046A | CC0 | 1.0 m ASSUMED | yes |
 | `cast_steel` | ambientCG Metal052C | CC0 | 0.5 m ASSUMED | yes |
 | `machined_steel` | ambientCG Metal009 | CC0 | 0.5 m ASSUMED | yes |
-| `brick` | Poly Haven brick_wall_006 (the constructions' wall pack, shared) | CC0 | 3.0 m MEASURED | no |
 | `track_steel`, `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
+
+The library also states what the constructions wear, each a `Layer` of arrays of their own
+(`construction_surface`), and no tank may wear one.
 
 **A finish** has no picture: a colour and two factors, and over them a grain, a second colour on a
 share of the surface and a relief, drawn from one noise texture that repeats in three directions
@@ -110,8 +112,7 @@ instead of patches, round a pith beside the piece, its fibres along the piece's 
 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
-whatever the number of tanks. A visual that takes paint is its normal map (≈ 1.3 MiB), for paint covers the
-rest of it (§7); one that does not has all three (≈ 4 MiB). The fixture tank wears three painted visuals
+whatever the number of tanks. The fixture tank wears three painted visuals
 (rolled, cast, machined): ≈ 4 MiB. The marks (§5) are four
 layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
@@ -288,8 +289,9 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **What a ground gives** is asked in one place, `terrain_blend::soil`, by the painted weights: its dry
   share its dust, as readily as a blast lifts it (`dust.erodibility`), and its wet share its mud, as well
   as it `sticks`. Nothing else in the dirt knows where the colour, the wetness or the sticking come from.
-  `holds_water` stands in for the match's weather. Wet mud is as dark as water makes its own soil
-  (`dust.damp_albedo`); the ground itself is drawn as its pack has it, however wet it lies.
+  How wet it lies is the season's, by its map's `surface.ron` (`lies_wet`): a track digs under what the day's
+  rain wets, which says how the ground is drawn. Wet mud is as dark as water makes its own soil
+  (`dust.damp_albedo`).
 - **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
   stands, how far it looks up, and how open its sky is (the contact shade's own pictures), all of it with the
   part at rest, so dirt stays on a gun that rises and a lid that opens. The belt is
@@ -342,7 +344,7 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
   metallic 0, the camouflage mixed over it by the pattern's coverage, the number over both, as matte
   as the paint, and the weather over all three (§5); the visual's relief still shows through.
-  A visual that does not: its own albedo, roughness and metallic. The tank's dirt (§6) lies over either.
+  A visual that does not: its own colour, roughness and metallic. The tank's dirt (§6) lies over either.
   The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.

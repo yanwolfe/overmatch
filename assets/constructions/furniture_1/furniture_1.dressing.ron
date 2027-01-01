@@ -1,0 +1,70 @@
+// Written by scripts/prop/furniture.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a house's furniture at the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "bentwood wood": (0.35, 0.169, 0.92),
+                    "chair wood": (1.42, 0.11, 0.62),
+                    "table wood": (1.52, 0.309, -0.85),
+                    "wardrobe wood": (-0.13, 0.18, -0.47),
+                },
+                far: [
+                    "bentwood wood",
+                    "chair wood",
+                    "table wood",
+                    "wardrobe wood",
+                ],
+            ),
+            (
+                visual: "farm_cloth",
+                foot_srgb: ((0.88, 0.83, 0.76), Taste("bedding and a coat near the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "wardrobe cloth": (-0.13, 0.18, -0.47),
+                },
+                far: [
+                    "wardrobe cloth",
+                ],
+            ),
+            (
+                visual: "chest_wood",
+                foot_srgb: ((0.8, 0.76, 0.7), Taste("a painted chest at the ground, splashed")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: chest": (-1.62, 0.242, 0.0),
+                    "chest: lid": (-1.62, 0.242, 0.0),
+                },
+                far: [
+                    "chest: chest",
+                    "chest: lid",
+                ],
+            ),
+            (
+                visual: "chest_cloth",
+                foot_srgb: ((0.78, 0.73, 0.66), Taste("bedding at the ground: wet through")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: linen": (-1.62, 0.242, 0.0),
+                    "chest: linen back": (-1.62, 0.242, 0.0),
+                    "chest: rug": (-1.62, 0.242, 0.0),
+                    "chest: towel": (-1.62, 0.242, 0.0),
+                    "bundle: bundle": (-0.92, 0.127, 0.75),
+                    "bundle: knot": (-0.92, 0.127, 0.75),
+                },
+                far: [
+                    "chest: linen",
+                    "chest: linen back",
+                    "chest: rug",
+                    "chest: towel",
+                    "bundle: bundle",
+                    "bundle: knot",
+                ],
+            ),
+        ],
+    ),
+)

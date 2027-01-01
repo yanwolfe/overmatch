@@ -1,0 +1,30 @@
+// Dusk: the sun half an hour from setting in a clear sky. It stands 5 degrees high and gives 11,500 lux, the
+// sky 5,380, which on level ground is five times the sun's. How a sky is set: `skies.ron`.
+(
+    sun_elevation_deg: (5.0, Taste("battlefield lighting: the hour; low enough that hills shade whole fields, and still over the horizon")),
+    sun_azimuth_deg: (200.0, Taste("battlefield lighting: the evening sun, a little north of west: across the land from the low sun after rain, and to the side of the same two teams")),
+    sun_illuminance_lux: (18700.0, Derived("127,500 exp(-0.21 / sin 5 deg) = 11,500 lux, a clear sky, over 0.61, the luminance of the colour below")),
+    sun_srgb: ((1.0, 0.76, 0.50), Taste("battlefield lighting: an evening sun's warmth")),
+    sky_intensity_cd_m2: (6150.0, Derived("800 + 15,500 sqrt(sin 5 deg) = 5,380 lux, over 0.87, the luminance of the sum of the colours below")),
+    sun_debug_distance_m: (100.0, Taste("battlefield lighting: sun debug distance m")),
+    zenith_linear: ((0.14, 0.20, 0.34), Taste("battlefield lighting: zenith linear; a deeper blue than by day")),
+    haze_linear: ((0.62, 0.54, 0.52), Taste("battlefield lighting: haze linear; a muted rose")),
+    glow_linear: ((1.0, 0.62, 0.34), Taste("battlefield lighting: glow linear; the sunset's side")),
+    glow_exponent: (6, Taste("battlefield lighting: glow exponent")),
+    glow_strength: (0.8, Taste("battlefield lighting: glow strength")),
+    climbs: (0.5, Taste("battlefield lighting: the haze's warmth stays low in the sky, as under a low sun")),
+    cloud: (
+        depth: (0.12, Taste("sky's cloud: a thin veil that a clear evening sky shows through")),
+        rolls: (0.8, Taste("sky's cloud: a little broader than it hangs high")),
+        long: (2.2, Taste("sky's cloud: rolls drawn out by the wind, not streaks")),
+        lies_deg: (37.0, Taste("sky's cloud: along a wind from the north-west")),
+        bends: (0.7, Taste("sky's cloud: enough that no roll is straight")),
+        bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
+        ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
+    ),
+    exposure_ev100: (11.0, Taste("battlefield lighting: exposure ev100; a third of a stop brighter than a light meter's 11.3 for level ground, log2(6,380 lux / 2.5)")),
+    contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
+    visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
+    ground_wetness: (0.75, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; a day's sun after the rain")),
+    snow_left: (0.36, Taste("last snow: how much of the winter's is left, 0 to 1; a warm day took some")),
+)

@@ -1,0 +1,5 @@
+The cloth on the farm wagons and among the household goods: canvas in two widths, a plaid sheet, sacking, coarse wool,
+ticking and linen. All our own work, woven thread by thread by a script.
+
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
+`scripts/encode-terrain-ktx2.sh farm_cloth_sheet`.

@@ -1,0 +1,27 @@
+// Written by scripts/prop/fences.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "constructions/wood_planks_grey/wood_planks_grey",
+        bark_foot_srgb: ((0.7, 0.66, 0.6), Taste("a stake at the ground: damp, with mud splashed on it")),
+        bark_top_srgb: ((1.0, 1.0, 1.0), Taste("split stakes: weathered grey, as their pack is")),
+        near: {
+            "post": Cut,
+            "bar 0": Hung((-1.4023, 0.615, 1.2374)),
+            "bar 1": Hung((-1.4023, 0.615, 1.2374)),
+            "bar 2": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 0": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 1": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 2": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 3": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 4": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 5": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 6": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 7": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 8": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 9": Hung((-1.4023, 0.615, 1.2374)),
+            "stake 10": Hung((-1.4023, 0.615, 1.2374)),
+        },
+        twigs: None,
+    ),
+)

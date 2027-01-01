@@ -114,12 +114,14 @@ fn nearest(from: Vec3, centres: impl Iterator<Item = Vec3>) -> Vec3 {
 }
 
 /// Named start spots on the shipped map, fixture data for the owner's hand-driving of the track
-/// prints (cosmetic terrain marks): `(name, x, z, heading°)`, each a stretch where one ground type's
-/// pack dominates the painted mask for 20–30 m along the heading (read off `terrain_masks.png`).
-const START_SPOTS: [(&str, f32, f32, f32); 3] = [
-    ("mud", 599.9, -599.9, 195.0),
-    ("sand", 302.5, 542.7, 315.0),
-    ("base", 70.0, -20.0, 90.0),
+/// prints (cosmetic terrain marks): `(ground type, x, z, heading°)`, each a stretch where that
+/// ground's pack dominates the painted mask for 60 m along the heading (read off
+/// `terrain_masks.png`), clear of every construction and of standing water.
+const START_SPOTS: [(&str, f32, f32, f32); 4] = [
+    ("mud", -439.0, 89.0, 0.0),
+    ("black earth", 290.0, -410.0, 135.0),
+    ("loess", -285.0, -269.0, 340.0),
+    ("turf", 300.0, 130.0, 0.0),
 ];
 
 /// The dev start lever, `OVERMATCH_START=<x>,<z>[,<heading°>]` or `OVERMATCH_START=<spot>` (one of
@@ -418,20 +420,20 @@ pub fn client_plugin(app: &mut App) {
 /// The local duel's two spawn POINTS — horizontal only (XZ), like every spawn definition in the
 /// game; their Y is sampled from the live surface at spawn time (`terrain_grid::spawn_pos`). An
 /// authored Y holds for one world only: a fixed `y = 2.0`, true of the flat slab, starts both tanks
-/// ~116 m inside the heightmap world's hill (79 m at the 1000 m scale).
+/// inside the hill the shipped map has there.
 pub(crate) const DUEL_SPAWN_XZ: [Vec2; 2] = [Vec2::new(10.0, 5.0), Vec2::new(10.0, -12.0)];
 
 /// Where the duel stands under the FAR probe placement (`OVERMATCH_PROBE_FAR` — see
 /// [`spawn_probe_tanks`]). Tank A's point; tank B keeps its 17 m offset behind it, so the duel's
 /// own geometry (and the camera's relationship to it) is the one it always has.
 ///
-/// MEASURED off the shipped heightmap, not chosen by eye: the footprint relief under both duel
-/// points is 0.22 m / 0.29 m (a 10 m square), the flattest pad on
-/// the map that has a matching flat block 600 m down +Z, and the ground between the two rises
-/// nowhere above the sight line — so the probe block is actually IN FRAME rather than behind a
-/// crest. Flat matters for the same reason it did for the near band: parked tanks on a grade slide,
-/// and a sliding scene measures contact resolution instead of the thing under test.
-const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-410.0, -440.0);
+/// MEASURED off the shipped heightmap and placement, not chosen by eye: the ground under both duel
+/// points varies by 0.12 m (a 10 m square), the probe block 600 m down +Z stands on slopes of at
+/// most 4.8°, and between the two no ground and next to no tree rises above the sight line — so the
+/// probe block is actually IN FRAME rather than behind a crest or a row of trees. Flat matters
+/// because parked tanks on a steep grade slide, and a sliding scene measures contact resolution
+/// instead of the thing under test.
+const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-440.0, -440.0);
 
 /// Where the FAR grid's near edge sits, world z. Same units and same meaning as
 /// [`PROBE_GRID_NEAR_Z`]: an absolute world coordinate, not an offset from the duel.
@@ -594,11 +596,10 @@ fn spawn_tank_when_loaded(
 /// in the cascade volume. (Tank B, at z = −12, is behind the camera and always was.) The far
 /// placement keeps every one of those properties and only moves the scene: [`PROBE_FAR_NEAR_Z`].
 ///
-/// 48 m rather than "just past the duel" because the ground between z ≈ 5 and z ≈ 30 falls at ~40°:
-/// tanks parked there SLIDE (measured — the first layout drifted 6..13 m downhill during a capture,
-/// which is both a moving scene and a pile of contact work). z ≈ 46..100 is the valley floor under
-/// that slope, flat to a couple of metres across the whole block, and still ~65..115 m from the
-/// camera — inside the 150 m cascade envelope with room to spare.
+/// 48 m rather than "just past the duel" because the ground falls at 5° to 6° from the duel to
+/// z ≈ 44 and levels out beyond: most of the block stands on under 3°, all of it on under 7°
+/// (MEASURED off the shipped heightmap), and it is still ~55..90 m from the camera, inside the
+/// 150 m cascade envelope with room to spare.
 const PROBE_GRID_NEAR_Z: f32 = 48.0;
 
 /// Columns in the block. Fixed rather than square-rooted so the grid keeps the same shape at every

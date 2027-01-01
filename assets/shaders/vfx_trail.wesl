@@ -13,19 +13,20 @@
 //
 // Fragment recipe (Klemen Lozar's smoke-breakup shape): a soft across-strip profile modulated by
 // two scrolling octaves of tileable noise gives the density signal; the erosion threshold rises
-// with point age so the tail dissolves with detail; a gradient LUT (X = signal, Y = age) colors it.
+// with point age so the tail dissolves with detail; a gradient LUT (X = signal, Y = age) holds its albedo.
 // ONE material instance is shared by every live trail — time comes from the view globals, ages from
 // the vertices, so nothing here is per-instance.
 
 import bevy_pbr::render::forward_io::VertexOutput;
-import bevy_pbr::render::mesh_view_bindings::globals;
+import bevy_pbr::render::mesh_view_bindings::{globals, view};
 
 struct TrailParams {
     // x: noise scale along the trail (1/m), y: noise scroll speed (tiles/s), z: erosion sharpness,
     // w: overall alpha multiplier.
     shape: vec4<f32>,
     // x: emissive boost at LUT heat 1.0, y: erosion floor at age 0 (fresh trail is already this
-    // eroded, so it never reads as a solid tube), z/w: reserved.
+    // eroded, so it never reads as a solid tube), z: what smoke of albedo 1 gives off in the match's
+    // light, cd/m2, w: reserved.
     glow: vec4<f32>,
 }
 
@@ -61,7 +62,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let erosion = params.glow.y + (1.0 - params.glow.y) * age;
     let alpha = clamp((signal - erosion) * params.shape.z, 0.0, 1.0);
     let g = textureSample(lut_texture, lut_sampler, vec2(signal, age));
-    let rgb = g.rgb * (1.0 + g.a * params.glow.x);
+    let rgb = g.rgb * (params.glow.z * view.exposure + g.a * params.glow.x);
     // color.a folds in the CPU-baked head-fade (soft muzzle-end birth seam) and the view-parallel
     // dim (edge-on segments fade), on top of the noise erosion and the material alpha.
     return vec4(rgb, alpha * params.shape.w * in.color.a);

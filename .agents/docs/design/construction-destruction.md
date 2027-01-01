@@ -385,11 +385,15 @@ A moving group's landings crumble it (`debris::crumble`), from the solver's tran
 Round and field impulse laws retain their own fracture-work and launch accounts.
 
 **Trees are constructions by the same laws.**
-The prop generator authors one convex trunk element. The common cutter's grain-stretched
-pattern alone partitions its interior into chunks; source mesh rings introduce no internal
-break plane. Species data selects the shape, material, pattern, ground attachment and colours.
-`assets/trees/` holds generator inputs and inspection artifacts; the placed game reads
-`assets/constructions/` geometry and dressing through the common construction library.
+A grown limb is a component of lengths, each one convex element, that meet on the planes its bends
+lie on and share one grain. So it can part on planes of two kinds, each a bond of green wood over its
+area: those the common cutter's grain-stretched pattern cuts a length into chunks by, long along the
+grain, and those of its bends, across it, which its shape chose and not the pattern. The view tears the
+second kind (*Torn*, below). A tree's own data states its shape, material, pattern, ground attachment and colours.
+`assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names, and the colour of its
+wood where it breaks; the placed game reads
+`assets/constructions/` geometry through the common construction library, and a client its dressing and the
+shapes it is drawn in (`src/construction/drawn.rs`) beside it.
 
 Green-wood density, strength and separation energy live in `assets/materials/materials.ron`.
 Density sets occupied mass and inertia; no dry-timber density substitutes for the green wood.
@@ -400,7 +404,8 @@ footprint's tensile hold is `C m / S₀ − m g / A₀`, so the Navier law opens
 under its own weight. Zero separation work is a StandIn for a rigid-plastic release until a
 source supplies that work fact; a blow still pays the lift over its hinge.
 
-`construction::spawn` builds complete state synchronously from admitted data. Common wear,
+`construction::sited` builds complete state from admitted data while the map loads, and
+`construction::stand` puts it up at every Battle. Common wear,
 cracking, contacts, connectivity and launch govern the trunk's chunks and every later split.
 No HP pool, segment grid, tree schedule or cut-range ownership supplements those laws.
 Wood exterior and foliage belong to the common dressing and follow their owning chunks.
@@ -441,7 +446,12 @@ member's thickness, its hull's least width across the grain; across the grain th
 lattice one thickness wide, and along it the tear varies, and fades away from the break and toward
 any end its grain crosses, square or oblique (a rafter's plumb cut), over eight amplitudes
 (`Resolution`), which keeps any length along the grain over half itself (DERIVED). A lengthwise
-split, such as a trunk's shards, draws bare. The load gate (`view::refuse_folds`) proves every face
+split, such as a trunk's shards, draws bare. A limb drawn in its own bark (`construction::view::wood`)
+is no hull whose matter could move, so where two of its lengths part the cut itself tears: over a
+lattice of splinters `splinter_m` thick (`Taste`; by the limb's own thickness a trunk would tear by
+metres) it runs where the same field takes its plane, flat between the lattice's corners. Planes thus
+cut bark and wood alike, the standing half and the piece share one outline, and no silhouette moves.
+The load gate (`view::refuse_folds`) proves every face
 of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give
 it, a point none of them reaches staying put, so no drawn outline folds. A point apart from an edge
 across their largest shift stays clear of it: that certificate passes a torn face, all of whose
@@ -616,8 +626,8 @@ it into two nodes) reaches an interface only through the joint area that remains
 factor. MEASURED (`parts::tests`, the shipped data): house_1 has 43 parts, one per element (none
 split at grade; one fixed), 111 interfaces (24 push-only, 18 to the ground), 168 bonded and 30
 push-only joints crossing them, 252 unknowns and 5,526 factor entries; its factorization costs
-255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing). fir_1 is
-one part on one root-plate interface, 6 unknowns. The shipped map places 74 houses and 635 firs.
+255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing).
+Hreblyn places 56 houses and 568 trees among its 976 constructions.
 
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
 convex overlap of its authored chunk faces; the load gate reconstructs that overlap and refuses an
@@ -755,8 +765,9 @@ chunk. Its attachments are no edge: their force in the rigid part field is the c
 heavily cracked set can be a mechanism: the joints its free motion moves part (`Slide`, as at part
 scale), every event on it reports them, and the rest is factored again. Each set as built is
 factored once at load (`Assessment::designs`, one kernel a set), shared by the instances on the
-ground it was built on; an instance sited on uneven ground factors its own at every spawn, Battle
-boundaries included (#433 holds the structural fix). A set is factored again only when it no longer
+ground it was built on; an instance on uneven ground factors its own once, while the map loads
+(`scatter::ScatterScene`), and every Battle starts from it; that its joints hold it untouched is found in
+the first and serves the rest (`breakage::asking`). A set is factored again only when it no longer
 matches its design (`Kernel::current`: other chunks, or a joint cracked or parted), and it runs only
 on events through one entry, `Kernel::hold(structure, loads)`: per chunk, the loads beside gravity
 (the forces its attachments hand it, contacts, presses), returning each joint's carried wrench, the
@@ -1062,7 +1073,8 @@ landing: a chunk the narrow phase has not reached (its band is 20 mm), or whose 
 left parting, reads as one the joints stopped. MEASURED on hosted runs, 324 panel drops from 0.05 to
 3 m, untilted and at 1 and 2 mrad, each at four places in the step: with the joints' part 12,486 of
 14,259 cracks came from landings with a chunk no point showed, and 5,116 from landings that spent
-more than the contact's share. A level panel first shown on 2 of its 21 chunks, the rest 20 to 24 mm
+more than the contact's share. (Of the walls these tables name,
+`wall_brick_long`, `wall_brick_double` and `wall_brick_corner` no longer ship.) A level panel first shown on 2 of its 21 chunks, the rest 20 to 24 mm
 clear, broke wholly from 0.05 m. Fragments at the four places, untilted:
 
 | drop | with the joints' part | contact's share alone (the law) |
@@ -1085,7 +1097,7 @@ Open limits:
 - **The stop's cost on a fine wall.** Solved in the bodies' freedoms, a landing of 2,772 points, 693
   blocks on three loose bodies, takes 6 ms for the whole group's stop and its chunks' own; solved
   in the points' it took 3.2 s (MEASURED, hosted runner). `wall_brick_fine`'s largest component,
-  3,181 points, would take about 7 ms (DERIVED), a quarter of a tick; the map places one such wall.
+  3,181 points, would take about 7 ms (DERIVED), a quarter of a tick.
   Of 14,248 landings on 20 hosted drives the dearest, 426 points on 16 moving bodies, took 26 ms
   (157 in the points' freedoms); one of under ten points takes 52 µs (14) (MEASURED).
 
@@ -1196,7 +1208,7 @@ Avian 0.8 takes every pair between resting bodies out of the narrow phase, touch
 Its price is one step (31 ms, DERIVED from the 32 Hz tick) in two places, and is accepted: a struck piece meets a resting neighbour it did not touch in the step after its wake, and a burst's or a field's push moves a resting piece one step later than an awake one, because Avian reads the velocity written to a sleeper after the solver (`wake_on_changed`).
 No cap applies until a resting piece's per-tick cost is measured.
 
-What limits the piece count (DERIVED from `src/construction/breakage.rs`): every surviving chunk belongs to exactly one body; splitting partitions that ownership, so live construction bodies never exceed the map's breakable chunks. Splits retain historical pose carriers for the delayed presentation cursor and late joiners; DERIVED carrier bound is `2N - 1` for `N > 0` breakable chunks, since every retirement either partitions a group or removes at least one chunk. Nothing else caps live bodies or carriers. The live-body bound is `N`, summed over every admitted map placement, including wood constructions; neither bound forecasts how many chunks a drive releases. The risk this decision brought, an awake pile held by a tank's island (below), is priced by `scripts/perf/pile_park.py`: MEASURED on the local Mac as the mean server tick over 30 s with one tank parked, 3,824 µs on a felled house's pile against 1,326 on flat ground and 1,269 for the same rubble with no tank while a spring contact kept the tank awake; 1,309, 973 and 986 once a tank at rest sleeps whatever carries it (ADR-0041), the tank asleep through the whole window in every run. Its drivetrain stepping while the hull rests prices within rerun noise (MEASURED, that build alternated with the one before it, before-after-after-before, each run pile, flat, flat, pile, the tank asleep at every window tick): a mean tick of 1,260 µs on the pile against 1,266 and 1,011 on flat ground against 926, while the earlier build's own flat runs that evening spanned 835 to 1,123 µs; the driving phase that holds the step rose 2 to 7 µs. Those builds kept a sleeping pile's non-touching pairs in the narrow phase, which was the pile's remaining 336 µs.
+What limits the piece count (DERIVED from `src/construction/breakage.rs`): every surviving chunk belongs to exactly one body; splitting partitions that ownership, so live construction bodies never exceed the map's breakable chunks. Splits retain historical pose carriers for the delayed presentation cursor and late joiners; DERIVED carrier bound is `2N - 1` for `N > 0` breakable chunks, since every retirement either partitions a group or removes at least one chunk. Nothing else caps live bodies or carriers. The live-body bound is `N`, summed over every admitted map placement, including wood constructions; neither bound forecasts how many chunks a drive releases. The risk this decision brought, an awake pile held by a tank's island (below), is priced on the hosted allocation by the parked drives (`scripts/aws/drive/house-and-hall-park.json`, `e3-park-on.json`). MEASURED before them on the local Mac as the mean server tick over 30 s with one tank parked, 3,824 µs on a felled house's pile against 1,326 on flat ground and 1,269 for the same rubble with no tank while a spring contact kept the tank awake; 1,309, 973 and 986 once a tank at rest sleeps whatever carries it (ADR-0041), the tank asleep through the whole window in every run. Its drivetrain stepping while the hull rests prices within rerun noise (MEASURED, that build alternated with the one before it, before-after-after-before, each run pile, flat, flat, pile, the tank asleep at every window tick): a mean tick of 1,260 µs on the pile against 1,266 and 1,011 on flat ground against 926, while the earlier build's own flat runs that evening spanned 835 to 1,123 µs; the driving phase that holds the step rose 2 to 7 µs. Those builds kept a sleeping pile's non-touching pairs in the narrow phase, which was the pile's remaining 336 µs.
 
 An island sleeps whole, so every piece connected to an awake body through touching pieces stays awake. A driven tank is one; a tank at rest sleeps with its pile whatever carries it (ADR-0041). MEASURED as counts over 10 s on a fixture lattice of 54 cubes, 0.4 m, 2 cm apart, beside a 3 × 2 × 6 m box with sleeping disabled standing in for a tank (not a hull), by a harness that is not committed: six pieces thrown at the box kept 36 of 54 awake; pressed against it, 15 touching kept 18 awake. With a body free to sleep in the box's place, all 54 slept.
 

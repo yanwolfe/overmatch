@@ -1,0 +1,37 @@
+// Written by scripts/prop/fences.py, with this prop's dressing. Change that script and run it again.
+Construction(
+    id: "wattle_2",
+    foundation_y_m: -0.45,
+    foundation_attachment: "staked_in_mud",
+    pieces: [
+        (
+            name: "web",
+            part: "web",
+            component: "web",
+            material: "Wood",
+            surface_frame: Grain((0.0, 0.0, 1.0)),
+            run: (0.0, 1.0),
+            corners: [
+                (-0.015, -0.45, -1.245),
+                (-0.015, -0.45, 1.245),
+                (0.015, -0.45, 1.245),
+                (0.015, -0.45, -1.245),
+                (-0.015, 1.2, -1.245),
+                (-0.015, 0.62, 1.245),
+                (0.015, 0.62, 1.245),
+                (0.015, 1.2, -1.245),
+            ],
+            faces: [
+                [3, 2, 1, 0],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ],
+            pattern: Lengths((pitch_m: (2.49, Resolution("a panel goes down whole and lies flat under a track")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
+        ),
+    ],
+    joins: [
+    ],
+)

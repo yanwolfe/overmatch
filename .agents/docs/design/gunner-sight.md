@@ -84,7 +84,7 @@ range is set. Two simpler lines strike the mark out falsely. The drawn bore rock
 shot: over level ground a quarter of a degree ends it well short of an aim 300 m off, with 300 m set
 (DERIVED, a muzzle 2.2 m up). The straight line to the place holds still, but runs low: for 8 % of the
 places 500 to 900 m off that the camera sees it meets a rise the round flies over, the signs' arc for
-under 1 % (MEASURED on the shipped map's ground, 2,164 places).
+under 1 % (MEASURED 2026-12-27 on the ground of the map before Hreblyn, 2,164 places).
 
 A held aim is seen on the mark's own line, so a crest that hides it from the lens too does not strike
 the mark out while the player looks round.

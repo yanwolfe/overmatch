@@ -38,6 +38,7 @@ use bevy::shader::ShaderRef;
 use bevy::transform::TransformSystems;
 
 use crate::render_policy::VisualScope;
+use crate::sky::GroundLight;
 use crate::view::PlayerView;
 use crate::warm_up;
 
@@ -73,7 +74,7 @@ pub(super) fn plugin(app: &mut App) {
 /// The per-sprite lane block `vfx_billboard.wesl` reads, one lane-table entry per sprite. Three
 /// `Vec4`s, CPU-packed (see the shader for the lane map) — kept dumb so the WGSL and this struct
 /// can be compared at a glance.
-#[derive(ShaderType, Debug, Clone, Default)]
+#[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct VfxParams {
     /// x: current flipbook frame (resolved CPU-side by [`flipbook_frame`]), y: atlas cols,
     /// z: atlas rows, w: unused.
@@ -83,7 +84,7 @@ pub(crate) struct VfxParams {
     /// x: emissive boost at LUT heat 1.0, y: blend flag (`vfx_billboard.wesl`'s fragment output),
     /// `1.0` = additive glow (`AlphaMode::Add`), `0.0` = alpha-over mass (`AlphaMode::Blend`).
     /// z: soft-particle fade depth in metres ([`soft_particle_depth`]), `0.0` = hard-edged.
-    /// w: reserved.
+    /// w: a mass's light ([`mass_luminance`]); a glow has none.
     pub glow: Vec4,
 }
 
@@ -105,6 +106,17 @@ fn lane_stride() -> usize {
 /// inside the band, which scales it out of existence.
 pub(crate) fn soft_particle_depth() -> f32 {
     super::look::impact().soft_particle_depth
+}
+
+/// What a mass of albedo one gives off in `light`, that on level ground, cd/m² in its strongest channel:
+/// the lane `vfx_billboard.wesl` reads out of `VfxParams::glow.w`. Its palette is [`lit`].
+pub(super) fn mass_luminance(light: GroundLight) -> f32 {
+    light.lux / std::f32::consts::PI
+}
+
+/// Linear `albedo` in the colour of `light`, that on level ground, as a mass's palette holds it.
+pub(super) fn lit(light: GroundLight, albedo: Vec3) -> LinearRgba {
+    LinearRgba::from_vec3(albedo * light.colour)
 }
 
 /// One FAMILY's flipbook + erosion + gradient-map billboard material (fragment:
@@ -158,7 +170,7 @@ pub(crate) struct BillboardLook {
 }
 
 /// The lane table and every family material made so far: one per distinct (atlas, LUT, alpha mode),
-/// made on its family's first sprite and kept for the session.
+/// made on its family's first sprite and kept while its sky lasts.
 #[derive(Resource)]
 pub(crate) struct BillboardFamilies {
     lanes: Handle<ShaderBuffer>,
@@ -181,6 +193,13 @@ impl FromWorld for BillboardFamilies {
             lanes: world.resource_mut::<Assets<ShaderBuffer>>().add(table),
             made: Vec::new(),
         }
+    }
+}
+
+impl BillboardFamilies {
+    /// Let go of every family, whose palettes hold a light that is over.
+    pub(super) fn retire(&mut self) {
+        self.made.clear();
     }
 }
 

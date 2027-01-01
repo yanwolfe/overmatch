@@ -2,7 +2,8 @@ import constants::MATERIAL_BIND_GROUP;
 
 // The contact shade (`src/contact_shade.rs`, which owns the tables and the texture): how much of the
 // sky's light the tanks leave to a point, and what that does to its light. One law for the ground,
-// the tanks' surfaces, their belts and the Garage's floor.
+// the tanks' surfaces, their belts and the Garage's floor; a prop's sheet, whose corners bring their own share
+// (`construction_surface.wesl`), takes `under_sky` alone.
 
 import bevy_pbr::render::pbr_lighting::perceptualRoughnessToRoughness;
 import bevy_pbr::render::pbr_types::PbrInput;

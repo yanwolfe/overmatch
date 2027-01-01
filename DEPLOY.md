@@ -31,13 +31,14 @@ client's whole tree:
 | `assets/maps/*/level.json`, `assets/maps/*/*.png` | `crate::map::parse`, the terrain height decode, and the handshake content digest. Every map: the heightmap's file name is inside `level.json`, so it cannot be resolved at packaging time. |
 | `assets/terrain/ground_types.ron` | Per-contact traction and rolling resistance, decoded with the map masks |
 | `assets/maps/*/prototypes.ron` | `crate::map::read_prototypes` and the content digest (`map::load` panics without it) |
-| `assets/constructions/**/*.construction.ron`, `*.dressing.ron` | `ConstructionLibrary::load` and the content digest: common geometry and owned dressing |
+| `assets/constructions/**/*.construction.ron` | `ConstructionLibrary::load` and the content digest |
 | `assets/<id>/<id>.sim.glb` | the bake's consumer contract, the `geometry_lod` trio fingerprint, and the track rig — the one geometry artifact the server reads (ADR-0035) |
 | `assets/<id>/<id>.lod.json` | `geometry_lod::load_certificate` (panics without it) |
 | `assets/<id>/<id>.tank.ron` | the spec sheet, through the `AssetServer` |
 
-The maps' `view/` (authored client sky and outland) and `derived/` (generated client products)
-stay out of the server payload. The 64 MB view glb, `shell/shell.glb`, the terrain KTX2, the vfx
+The maps' `view/` (authored client sky and outland) and `derived/` (generated client products), and
+what a construction wears, is drawn as and leaves when it is crushed (`*.dressing.ron`, `*.view.glb`,
+`*.halves.ron`), stay out of the server payload. The 64 MB view glb, `shell/shell.glb`, the terrain KTX2, the vfx
 atlases, the shaders and the fonts stay out: every one is loaded by a plugin the server does not
 mount, or behind the `!windows.is_empty()` branch a window-less server never takes. The shell model
 in particular belongs to `ballistics::view_plugin` — the server mounts `ballistics::sim_plugin`,

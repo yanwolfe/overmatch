@@ -1,10 +1,10 @@
 //! Map admission: root data in `assets/maps/<id>/`, published as one checked snapshot.
 //!
-//! ONE MAP IS ONE DIRECTORY. The exporter writes a single file per map carrying the terrain block
-//! (which heightmap, the square it hangs at, how its pixels decode to metres), the author's object
-//! placement, and the coordinate conventions the whole export was written in. Every asset it names
-//! resolves against its OWN directory, so a map moves as a directory and the systems that read it
-//! never learn an id.
+//! ONE MAP IS ONE DIRECTORY, which `scripts/map/build_map.py` writes from the map's drawing. Its
+//! manifest, `level.json`, carries the terrain block (which heightmap, the square it hangs at, how its
+//! pixels decode to metres), the placement of every object, and the coordinate conventions they are
+//! written in. Every asset it names resolves against its OWN directory, so a map moves as a directory and
+//! the systems that read it never learn an id.
 //!
 //! ONE PARSE. Simulation plugins initialize [`MapManifest`] from [`load`]; a terrain-only root
 //! admits it at Startup through [`crate::terrain_grid::decode_height_grid`]. The terrain decode
@@ -15,26 +15,18 @@
 //! and ceiling stand in for authored vertical bounds informed by logged escapes. Height and mask
 //! decoders still reread files; the R6 remainder and replacements live in
 //! `.agents/docs/design/map-surroundings.md`.
-//! PROVISIONAL: admission encloses the current square spawn limit; a polygon inset replaces it
-//! when the spawn picker supports irregular boundaries (#200).
 //!
-//! THE LIBRARY IS THE GAME'S, THE PLACEMENT IS THE MAP'S. What a prototype id the placement
-//! references MEANS to the game — a construction's box, a fir's size — is `prototypes.ron` beside the
-//! manifest ([`PROTOTYPES_FILE`], [`Prototype`]), keyed by the ids the placement uses. The
-//! manifest's own `prototypes` block is the author's export record (which glb, whether it shipped)
-//! and is rewritten on every export; it is read only for its keys, so the library is checked
-//! against every id the author declared, instanced or not.
+//! Which construction an id the placement uses stands for is `prototypes.ron` beside the manifest
+//! ([`PROTOTYPES_FILE`], [`MapManifest::kind`]).
 //!
 //! THE MAP IS A COMPATIBILITY TERM. Nothing here replicates — both peers derive their terrain and
 //! their scatter from these bytes — so which map a process loaded belongs in the connect-time
 //! handshake beside the wire manifest. [`content_digest`] is what it enters as.
 //!
-//! THE READER VERIFIES THE CONVENTIONS. The exporter declares handedness, up axis, units, transform
-//! space and quaternion order; [`CoordinateSystem::check`] refuses anything but the game's own —
-//! a manifest whose poses mean something else is present-but-broken, not absent. It also declares
-//! which way its heightmap's pixels run ([`HeightmapBlock::row_order`]), and THAT one is honoured
-//! rather than refused: the reader reverses a `-Z` image's rows once at decode, so the world stands
-//! the way the author placed their objects on it.
+//! THE READER VERIFIES THE CONVENTIONS. The manifest declares handedness, up axis, units, transform
+//! space, quaternion order and which way its images' pixels run; [`CoordinateSystem::check`] and
+//! [`ImageAxes::check`] refuse anything but the game's own: a manifest whose poses or pixels mean
+//! something else is present-but-broken, not absent.
 //!
 //! FAILURE LAW (ADR-0011). Every build loads a map: an absent manifest is refused at load, naming
 //! the path it looked at and the fix ([`read_manifest`]). Everything a present manifest declares
@@ -44,6 +36,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bevy::prelude::*;
 
@@ -51,11 +44,12 @@ mod play_area;
 
 pub(crate) use play_area::PlayArea;
 
-use crate::construction::ConstructionLibrary;
-use crate::terrain_grid::{RowOrder, TerrainExtent};
+use crate::assets::require_text;
+use crate::construction::{ConstructionKind, ConstructionLibrary};
+use crate::terrain_grid::TerrainExtent;
 
 /// The map every build loads: `assets/maps/<MAP_ID>/`.
-pub(crate) const MAP_ID: &str = "kalinovo";
+pub(crate) const MAP_ID: &str = "hreblyn";
 
 /// Directory holding one folder per map, relative to the resolved asset root
 /// (`crate::assets::asset_root`).
@@ -71,8 +65,9 @@ const BOUNDARY_FILE: &str = "boundary.ron";
 
 /// Map asset ownership (best practice): root files are authored inputs both binaries read,
 /// belonging in the content digest and server pack. `view/` holds authored client-only
-/// data; `derived/` holds generated client products (the UI map image). Neither client folder
-/// enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
+/// data; `derived/` holds generated client products (the UI map image, the roads' ruts, how
+/// much each ground covers, the ground's texture arrays [`crate::terrain_blend::PackMap`]). Neither client
+/// folder enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
 const DERIVED_DIR: &str = "derived";
 
 /// `<root>/maps/<id>` — the map's directory.
@@ -96,8 +91,11 @@ pub(crate) fn map_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{name}")
 }
 
+/// The repair of a file that the map's drawing decides.
+pub(crate) const DRAW_AGAIN: &str = "build the map's folder again with scripts/map/build_map.py";
+
 /// An asset-server path (`/`-separated, relative to the asset root) into the selected map's
-/// `derived/` folder — the view-only copies generated from the authored data.
+/// `derived/` folder — the view-only products generated for it.
 pub(crate) fn derived_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{DERIVED_DIR}/{name}")
 }
@@ -115,9 +113,6 @@ pub(crate) struct MapManifest {
     heightmap: String,
     /// The square the map hangs at and the metres its samples span.
     pub(crate) extent: TerrainExtent,
-    /// Which world direction the heightmap's rows increase toward, as declared — the decode's one
-    /// orientation input ([`crate::terrain_grid::grid_from_png`]).
-    pub(crate) rows: RowOrder,
     /// Surface-weight mask file name, as declared.
     masks: String,
     /// The mask image's declared side in texels, `[width, height]`. A SAMPLE SPACING, not a
@@ -128,11 +123,24 @@ pub(crate) struct MapManifest {
     pub(crate) spawn_points: SpawnPoints,
     /// Admitted placements in id order, with their peer-stable ordinals.
     pub(crate) instances: Vec<InstanceRecord>,
-    /// The game's library, keyed by the ids the placement uses. Every instance's prototype and
-    /// every id the author's block declares resolves here; [`parse`] checked it.
-    pub(crate) prototypes: BTreeMap<String, Prototype>,
-    /// Every construction asset a [`Prototype::Construction`] names, loaded and validated ([`load`]).
+    /// The construction asset (`assets/constructions/<asset>/`) that each prototype id stands for. Every
+    /// instance's id is here; [`parse`] checked it.
+    pub(crate) prototypes: BTreeMap<String, String>,
+    /// Every construction asset that `prototypes` names, loaded and validated ([`load`]).
     pub(crate) constructions: ConstructionLibrary,
+}
+
+impl MapManifest {
+    /// Stop before play where a start point leaves no room for a tank of `radius_m`.
+    pub(crate) fn admit_starts(&self, radius_m: f32) {
+        for (index, &point) in self.spawn_points.as_slice().iter().enumerate() {
+            assert!(
+                self.play_area.holds(point, radius_m),
+                "map: {} field spawn_points[{index}] — move the point {radius_m} m or more inside {BOUNDARY_FILE} field polygon, the room of the widest tank",
+                self.dir.join(LEVEL_FILE).display(),
+            );
+        }
+    }
 }
 
 impl FromWorld for MapManifest {
@@ -141,8 +149,9 @@ impl FromWorld for MapManifest {
     }
 }
 
-/// Authored XZ spawn points certified once at the map load edge. The private slice cannot be
-/// emptied or changed after validation; the server can always draw an index from it.
+/// Authored XZ spawn points. A load refuses one outside the play area, a starting server one without room
+/// for the widest tank ([`MapManifest::admit_starts`]). The private slice cannot be emptied or changed
+/// after the load; the server can always draw an index from it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpawnPoints(Box<[Vec2]>);
 
@@ -229,50 +238,11 @@ impl MapManifest {
     pub(crate) fn masks_asset(&self) -> String {
         map_asset(&self.masks)
     }
-}
 
-/// The unit cube's face lanes in +X, -X, +Z, -Z, +Y, -Y order, and the cube edge its top's
-/// tangent runs along.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BoxSurface {
-    pub(crate) faces: [crate::construction_surface::SurfaceLane; 6],
-    pub(crate) top_tangent: crate::construction_surface::BoxAxis,
-}
-
-/// What one prototype id resolves to (`prototypes.ron`, module doc). Metres at the authored size;
-/// placement supplies only position and rotation.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) enum Prototype {
-    /// A block: an axis-aligned box in the prototype's local frame, `min`/`max` corners around
-    /// the instance origin, of `substance` (a hard row of `materials.ron`, whose friction its
-    /// collider carries). A `min.y` below zero is a skirt that sinks into the surface.
-    Block {
-        min: [f32; 3],
-        max: [f32; 3],
-        substance: String,
-        surface: BoxSurface,
-    },
-    /// A construction of the destruction model ([`crate::construction`]): the asset
-    /// `assets/constructions/<asset>/<asset>.construction.ron`.
-    Construction { asset: String },
-}
-
-impl Prototype {
-    /// A graybox collider and spawn obstacle as a posed unit cube. Constructions own their geometry.
-    pub(crate) fn block(&self, pose: Isometry3d) -> Option<Transform> {
-        match self {
-            Self::Block { min, max, .. } => {
-                let (min, max) = (Vec3::from_array(*min), Vec3::from_array(*max));
-                Some(Transform {
-                    translation: Vec3::from(pose.translation) + pose.rotation * ((min + max) * 0.5),
-                    rotation: pose.rotation,
-                    scale: max - min,
-                })
-            }
-            Self::Construction { .. } => None,
-        }
+    /// The construction that `instance` of this map places.
+    pub(crate) fn kind(&self, instance: &InstanceRecord) -> &Arc<ConstructionKind> {
+        let asset = &self.prototypes[&instance.prototype];
+        (self.constructions.get(asset)).expect("load resolved every construction the library names")
     }
 }
 
@@ -332,7 +302,8 @@ struct ParsedInstance {
     id: String,
 }
 
-/// Export metadata is permitted, but placement scaling is refused before it can enter the map.
+/// A placement as the file says it. What else it says is refused by the placement's name: a scale above all,
+/// which would otherwise size nothing.
 #[derive(serde::Deserialize)]
 struct InstanceFields {
     prototype: String,
@@ -347,9 +318,9 @@ impl TryFrom<InstanceFields> for ParsedInstance {
     type Error = String;
 
     fn try_from(raw: InstanceFields) -> Result<Self, Self::Error> {
-        if raw.extra.contains_key("scale") {
+        if let Some(field) = raw.extra.keys().next() {
             return Err(format!(
-                "instance {:?} field scale is forbidden; remove the scale field and author a separate size variant in the construction asset",
+                "instance {:?} field {field} is not one the game reads; remove the {field} field (another size is a construction asset of its own)",
                 raw.id
             ));
         }
@@ -394,33 +365,31 @@ fn deserialize_instances<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// `level.json` as far as this crate reads it. Deliberately NOT `deny_unknown_fields`: the file
-/// also carries per-asset shipping state, which describes the author's export rather than the
-/// world we build.
+/// `level.json`.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LevelFile {
     coordinate_system: CoordinateSystem,
     terrain: TerrainBlock,
     spawn_points: Vec<[f32; 2]>,
     #[serde(deserialize_with = "deserialize_instances")]
     instances: Vec<InstanceRecord>,
-    /// The author's prototype registry, read for its KEYS only (module doc). An export may omit
-    /// the block.
-    #[serde(default)]
-    prototypes: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TerrainBlock {
     heightmap: HeightmapBlock,
     masks: MasksBlock,
 }
 
-/// The surface-weight masks a map paints its ground blend with — R = recesses, G = slopes,
-/// B = lowlands, independent linear weights. REQUIRED of every map, on the failure law's own
-/// terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
+/// The surface-weight masks a map paints its ground blend with: R, G and B are the independent
+/// linear weights of the surface's three layers, in their order
+/// ([`crate::terrain_surface::TerrainSurface::layers`]). REQUIRED of every map, on the failure law's
+/// own terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
 /// them describes a world this build cannot render.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MasksBlock {
     /// Mask file name, resolved against the manifest's own directory.
     asset: String,
@@ -428,34 +397,49 @@ struct MasksBlock {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HeightmapBlock {
     /// Heightmap file name, resolved against the manifest's own directory.
     asset: String,
     world_extent_xz: ExtentXz,
     /// Which world directions the image's columns and rows run in.
     image_axes: ImageAxes,
-    /// The corner pixels' world centres — a second, redundant statement of the same axes, which is
-    /// what makes it a cross-check. Optional: an exporter that omits it simply offers no second
-    /// opinion.
-    sample_centers_xz: Option<SampleCenters>,
     height_decode: HeightDecode,
 }
 
-/// The image's own axes, as the exporter declares them.
+/// The image's own axes, as declared.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ImageAxes {
     column_increases_toward: String,
     row_increases_toward: String,
 }
 
-/// The world XZ the corner pixels' centres sit at, as declared.
-#[derive(serde::Deserialize)]
-struct SampleCenters {
-    pixel_0_0: [f32; 2],
+impl ImageAxes {
+    /// Refuse any image but the one the decode walks ([`crate::terrain_grid::grid_from_png`]): its columns
+    /// run toward `+X` and its rows toward `+Z`. Any other would lie mirrored under the objects placed on
+    /// it.
+    fn check(&self, path: &Path) {
+        for (field, got, want) in [
+            (
+                "column_increases_toward",
+                &self.column_increases_toward,
+                "+X",
+            ),
+            ("row_increases_toward", &self.row_increases_toward, "+Z"),
+        ] {
+            assert!(
+                got == want,
+                "map: {} declares image_axes.{field} = {got:?}, the game reads {want:?}",
+                path.display(),
+            );
+        }
+    }
 }
 
 /// The world square, as `[X, Z]` corner pairs in metres.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExtentXz {
     minimum: [f32; 2],
     maximum: [f32; 2],
@@ -464,13 +448,15 @@ struct ExtentXz {
 /// `height_m = (u16 / 65535) * scale_m + offset_m` — the metre floor a full-scale-zero sample maps
 /// to, and the metres a full-scale sample adds on top.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HeightDecode {
     offset_m: f32,
     scale_m: f32,
 }
 
-/// The conventions the export was written in.
+/// The conventions the manifest is written in.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CoordinateSystem {
     handedness: String,
     up_axis: String,
@@ -500,53 +486,6 @@ impl CoordinateSystem {
                 path.display(),
             );
         }
-    }
-}
-
-impl HeightmapBlock {
-    /// The declared row direction, as the decode's own type.
-    ///
-    /// Columns are not a choice: the decode walks a row-major image with the column index as X, so
-    /// anything but `+X` describes a different image than the one that would be read. Rows ARE —
-    /// an exporter whose image origin sits at the `+Z` corner declares `-Z`, and
-    /// [`crate::terrain_grid::grid_from_png`] reverses the row order once at decode.
-    ///
-    /// [`SampleCenters`], when present, must agree: a manifest that contradicts itself is
-    /// present-but-broken (ADR-0011), because nothing here can know which of the two declarations
-    /// is the lie.
-    fn row_order(&self, path: &Path) -> RowOrder {
-        let ImageAxes {
-            column_increases_toward: columns,
-            row_increases_toward: declared_rows,
-        } = &self.image_axes;
-        assert!(
-            columns == "+X",
-            "map: {} declares image_axes.column_increases_toward = {columns:?}, the game reads \
-             \"+X\"",
-            path.display(),
-        );
-        let rows = match declared_rows.as_str() {
-            "+Z" => RowOrder::TowardPositiveZ,
-            "-Z" => RowOrder::TowardNegativeZ,
-            other => panic!(
-                "map: {} declares image_axes.row_increases_toward = {other:?}, the game reads \
-                 \"+Z\" or \"-Z\"",
-                path.display(),
-            ),
-        };
-        if let Some(centers) = &self.sample_centers_xz {
-            let [x, z] = centers.pixel_0_0;
-            // Pixel (0, 0) is the first column of the first row: on the `-X` side because columns
-            // run toward `+X`, and on the far side of whichever way the rows run.
-            let z_agrees = (z > 0.0) == (rows == RowOrder::TowardNegativeZ);
-            assert!(
-                x < 0.0 && z_agrees,
-                "map: {} declares sample_centers_xz.pixel_0_0 = [{x}, {z}], which is not the \
-                 corner image_axes ({columns} columns, {declared_rows} rows) puts it in",
-                path.display(),
-            );
-        }
-        rows
     }
 }
 
@@ -590,12 +529,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     let text = read_manifest(&path);
     let library = read_prototypes(root);
     let boundary_path = path.with_file_name(BOUNDARY_FILE);
-    let boundary = std::fs::read_to_string(&boundary_path).unwrap_or_else(|err| {
-        panic!(
-            "map: {} field boundary: {err} — restore the required boundary.ron",
-            boundary_path.display()
-        )
-    });
+    let boundary = require_text(&boundary_path, "restore the map's boundary");
     let parsed = parse(&text, &library, &path);
     let read = |field: &str, name: &str| {
         let file = parsed.dir.join(name);
@@ -612,7 +546,11 @@ pub(crate) fn load(root: &Path) -> MapManifest {
         &parsed.level.terrain.heightmap.asset,
     );
     let masks = read("terrain.masks.asset", &parsed.level.terrain.masks.asset);
-    let constructions = ConstructionLibrary::load(root, construction_assets(&parsed.prototypes));
+    let constructions =
+        ConstructionLibrary::load(root, parsed.prototypes.values().map(String::as_str));
+    let (surface, _) = crate::terrain_surface::read(root);
+    let (skies, _) = crate::sky::listed::read(root);
+    let (ponds, _) = crate::ponds::written(root);
     let play_area = PlayArea::checked(&boundary, parsed.extent, &boundary_path);
     parsed.check_play_area(&play_area, &constructions, &path);
     let mut files = vec![
@@ -621,6 +559,9 @@ pub(crate) fn load(root: &Path) -> MapManifest {
         boundary.as_bytes(),
         heightmap.as_slice(),
         masks.as_slice(),
+        surface.as_bytes(),
+        skies.as_bytes(),
+        ponds.as_bytes(),
     ];
     files.extend(constructions.texts());
     let digest = digest_of(&files);
@@ -630,9 +571,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
 /// The selected map's prototype library text. Only read beside a manifest that exists, so there is
 /// no absence to tolerate: any failure is present-but-broken and panics naming the path.
 fn read_prototypes(root: &Path) -> String {
-    let path = prototypes_path(root);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("map: {} cannot be read: {err}", path.display()))
+    require_text(&prototypes_path(root), DRAW_AGAIN)
 }
 
 /// The manifest's text. Both failures panic naming the path (ADR-0011): an ABSENT manifest says
@@ -658,13 +597,6 @@ pub(crate) fn content_digest(root: &Path) -> u64 {
     load(root).digest
 }
 
-fn construction_assets(prototypes: &BTreeMap<String, Prototype>) -> impl Iterator<Item = &str> {
-    prototypes.values().filter_map(|prototype| match prototype {
-        Prototype::Construction { asset } => Some(asset.as_str()),
-        Prototype::Block { .. } => None,
-    })
-}
-
 /// The fold itself, pure: [`crate::fingerprint`]'s FNV-1a, byte-driven and integer-only, so every
 /// platform folds the same map to the same digest. Each file's LENGTH is folded before its bytes,
 /// so no two different sets of files can shift bytes across a boundary into the same digest.
@@ -679,41 +611,6 @@ fn digest_of(files: &[&[u8]]) -> u64 {
     )
 }
 
-/// Refuse a graybox prototype that describes no collider, naming the library file, the id, the
-/// field and the fix: a box whose corners are not finite and ordered on every axis, or whose
-/// substance states no friction (its collider carries the substance's, `scatter`).
-/// `ConstructionLibrary::load` checks each construction's asset.
-fn check_prototype(id: &str, prototype: &Prototype, library: &Path) {
-    let substance = match prototype {
-        Prototype::Block {
-            min,
-            max,
-            substance,
-            surface: _,
-        } => {
-            for axis in 0..3 {
-                assert!(
-                    min[axis].is_finite() && max[axis].is_finite() && min[axis] < max[axis],
-                    "map: {} prototype {id:?}: `min` {min:?} / `max` {max:?} is no box on axis \
-                     {axis} — state finite corners with min < max on every axis",
-                    library.display(),
-                );
-            }
-            substance
-        }
-        Prototype::Construction { .. } => return,
-    };
-    if let Err(err) =
-        crate::substances::SubstanceRegistry::shipped_static().contact_friction(substance)
-    {
-        panic!(
-            "map: {} prototype {id:?}: `substance`: {err} — name a hard row of materials.ron \
-             that states its friction",
-            library.display(),
-        );
-    }
-}
-
 /// Parse and check one manifest's text against its prototype library's text. `path` is where the
 /// manifest came from — both the directory every asset name resolves against and the name every
 /// refusal carries.
@@ -721,33 +618,23 @@ fn parse(text: &str, library: &str, path: &Path) -> ParsedMap {
     let mut level: LevelFile = serde_json::from_str(text)
         .unwrap_or_else(|err| panic!("map: {} failed to parse: {err}", path.display()));
     level.coordinate_system.check(path);
-    let prototypes: BTreeMap<String, Prototype> = ron::from_str(library).unwrap_or_else(|err| {
+    let prototypes: BTreeMap<String, String> = ron::from_str(library).unwrap_or_else(|err| {
         panic!(
             "map: {} failed to parse: {err}",
             path.with_file_name(PROTOTYPES_FILE).display()
         )
     });
-    let library_path = path.with_file_name(PROTOTYPES_FILE);
-    for (id, prototype) in &prototypes {
-        check_prototype(id, prototype, &library_path);
-    }
-    // Every id the placement uses AND every id the author declared must resolve (ADR-0011): a
-    // prototype with no instances today is one the next export may place.
-    for id in level
-        .instances
-        .iter()
-        .map(|instance| instance.prototype.as_str())
-        .chain(level.prototypes.keys().map(String::as_str))
-    {
+    for instance in &level.instances {
         assert!(
-            prototypes.contains_key(id),
-            "map: {} references prototype {id:?}, which {PROTOTYPES_FILE} does not carry",
+            prototypes.contains_key(&instance.prototype),
+            "map: {} references prototype {:?}, which {PROTOTYPES_FILE} does not carry",
             path.display(),
+            instance.prototype,
         );
     }
     let heightmap = &level.terrain.heightmap;
     let side_m = heightmap.world_extent_xz.side_m(path);
-    let rows = heightmap.row_order(path);
+    heightmap.image_axes.check(path);
     let (offset_m, scale_m) = (
         heightmap.height_decode.offset_m,
         heightmap.height_decode.scale_m,
@@ -781,7 +668,6 @@ fn parse(text: &str, library: &str, path: &Path) -> ParsedMap {
             height_offset_m: offset_m,
             height_span_m: scale_m,
         },
-        rows,
         spawn_points,
         prototypes,
         level,
@@ -792,9 +678,8 @@ fn parse(text: &str, library: &str, path: &Path) -> ParsedMap {
 struct ParsedMap {
     dir: PathBuf,
     extent: TerrainExtent,
-    rows: RowOrder,
     spawn_points: SpawnPoints,
-    prototypes: BTreeMap<String, Prototype>,
+    prototypes: BTreeMap<String, String>,
     level: LevelFile,
 }
 
@@ -807,31 +692,12 @@ impl ParsedMap {
                 path.display(),
             );
         }
-        let limit = crate::spawn_limit(self.extent.half_extent());
-        assert!(
-            area.contains_points(&[
-                [-limit, -limit],
-                [limit, -limit],
-                [limit, limit],
-                [-limit, limit]
-            ]),
-            "map: {} field polygon — enclose the entire spawn-limit square declared by assets/ui/spawn_map.ron field limit_fraction, or reduce that fraction",
-            path.with_file_name(BOUNDARY_FILE).display(),
-        );
         for instance in &self.level.instances {
             // Scatter replaces stale authored Y with terrain height; projected bounds use zero.
             let pose = instance.pose.at_height(0.0);
-            let bounds = match &self.prototypes[&instance.prototype] {
-                Prototype::Construction { asset } => crate::construction::footprint(
-                    constructions
-                        .get(asset)
-                        .expect("load resolved every construction before admission"),
-                    pose,
-                ),
-                prototype @ Prototype::Block { .. } => prototype
-                    .block(pose)
-                    .expect("a block prototype supplies its unit-cube transform"),
-            };
+            let kind = (constructions.get(&self.prototypes[&instance.prototype]))
+                .expect("load resolved every construction before admission");
+            let bounds = crate::construction::footprint(kind, pose);
             let mut points = Vec::with_capacity(8);
             // A footprint is the convex projection of all eight corners of the posed unit cube.
             for x in [-0.5, 0.5] {
@@ -861,7 +727,6 @@ impl ParsedMap {
             dir: self.dir,
             heightmap: self.level.terrain.heightmap.asset,
             extent: self.extent,
-            rows: self.rows,
             masks: self.level.terrain.masks.asset,
             masks_resolution: self.level.terrain.masks.resolution,
             spawn_points: self.spawn_points,
@@ -878,6 +743,7 @@ impl ParsedMap {
 // `pub(crate)` so every layer that asserts against the SHIPPED map reads it through the one loader.
 pub(crate) mod tests {
     use super::*;
+    use crate::construction::construction_file;
 
     fn parse(text: &str, library: &str, path: &Path) -> MapManifest {
         let parsed = super::parse(text, library, path);
@@ -903,18 +769,15 @@ pub(crate) mod tests {
     }
 
     /// A minimal manifest text: the terrain block a decode needs, the conventions the reader
-    /// checks, and no instances. `rows` is the declared row direction, and `pixel_0_0` the corner
-    /// centre that must agree with it.
-    fn manifest_text(half_m: f32, offset_m: f32, scale_m: f32, rows: &str) -> String {
-        let corner_z = if rows == "-Z" { half_m } else { -half_m };
+    /// checks, and no instances.
+    fn manifest_text(half_m: f32, offset_m: f32, scale_m: f32) -> String {
         format!(
             r#"{{"coordinate_system":{{"handedness":"right","up_axis":"+Y",
                "horizontal_axes":["+X","+Z"],"units":"meters","transform_space":"world",
                "rotation":"quaternion_xyzw"}},
                "terrain":{{"heightmap":{{"asset":"h.png",
                "world_extent_xz":{{"minimum":[{min},{min}],"maximum":[{half_m},{half_m}]}},
-               "image_axes":{{"column_increases_toward":"+X","row_increases_toward":"{rows}"}},
-               "sample_centers_xz":{{"pixel_0_0":[{min},{corner_z}]}},
+               "image_axes":{{"column_increases_toward":"+X","row_increases_toward":"+Z"}},
                "height_decode":{{"offset_m":{offset_m},"scale_m":{scale_m}}}}},
                "masks":{{"asset":"m.png","resolution":[4,4]}}}},
                "spawn_points":[[0,0]],"instances":[]}}"#,
@@ -922,11 +785,13 @@ pub(crate) mod tests {
         )
     }
 
-    /// The terrain block a decode test hangs its fixture PNG at, parsed through the real reader —
-    /// in the grid's own row direction, so a decode test that is not ABOUT orientation reads the
-    /// image as written.
+    /// The terrain block a decode test hangs its fixture PNG at, parsed through the real reader.
     pub(crate) fn fixture_manifest(half_m: f32, offset_m: f32, scale_m: f32) -> MapManifest {
-        fixture_manifest_with_rows(half_m, offset_m, scale_m, "+Z")
+        parse(
+            &manifest_text(half_m, offset_m, scale_m),
+            EMPTY_LIBRARY,
+            Path::new("fixture/level.json"),
+        )
     }
 
     /// The fixture's terrain, flat from 0 to 10 m of height, round a square play area `play_half_m`
@@ -979,58 +844,63 @@ pub(crate) mod tests {
         }
     }
 
-    /// The same fixture at a declared row direction — the orientation law's one input.
-    pub(crate) fn fixture_manifest_with_rows(
-        half_m: f32,
-        offset_m: f32,
-        scale_m: f32,
-        rows: &str,
-    ) -> MapManifest {
-        parse(
-            &manifest_text(half_m, offset_m, scale_m, rows),
-            EMPTY_LIBRARY,
-            Path::new("fixture/level.json"),
-        )
-    }
-
     /// A library with nothing in it — enough for a placement with no instances.
     const EMPTY_LIBRARY: &str = "{}";
 
-    pub(crate) fn fixture_box_surface() -> BoxSurface {
-        use crate::construction_surface::SurfaceLane::{Primary, Secondary};
-        BoxSurface {
-            faces: [Primary, Primary, Primary, Primary, Secondary, Primary],
-            top_tangent: crate::construction_surface::BoxAxis::Z,
-        }
+    /// A library of one kind and a placement of it: a pole, whose few pieces load at once.
+    const POLE_LIBRARY: &str = r#"{"pole": "pole_1"}"#;
+    const POLE_INSTANCE: &str = r#"{"prototype":"pole","translation":[0,0,0],
+        "rotation":[0,0,0,1],"id":"pole_0001"}"#;
+
+    /// Fixture: a map 1000 m across placing `instances` of `column`, a 1 m square, 3 m tall construction
+    /// (`construction::tests::column_construction`).
+    pub(crate) fn columns_manifest(instances: serde_json::Value) -> MapManifest {
+        use crate::construction::tests::{column_construction, library_of};
+        let mut manifest = fixture_manifest(
+            crate::terrain_grid::FIXTURE_EXTENT.half_extent(),
+            0.0,
+            100.0,
+        );
+        let kind = column_construction();
+        manifest.prototypes = BTreeMap::from([("column".to_owned(), kind.asset.id.clone())]);
+        manifest.constructions = library_of([kind]);
+        manifest.instances = fixture_records(instances);
+        manifest
     }
 
-    /// A single-construction library and a placement that uses it, for the resolution law.
-    const HOUSE_LIBRARY: &str = r#"{"house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#;
-    const HOUSE_INSTANCE: &str = r#"{"prototype":"house","translation":[0,0,0],
-        "rotation":[0,0,0,1],"id":"house_0001"}"#;
-
-    /// The game's environment destruction fixture: one graybox block and two common construction
-    /// kinds read from shipped assets, independent of the shipped map's population.
+    /// The game's environment destruction fixture: two common construction kinds read from shipped
+    /// assets, independent of the shipped map's population.
     pub(crate) fn construction_fixture_manifest() -> MapManifest {
+        construction_fixture_with("house_1")
+    }
+
+    /// The same with the shipped kind `brick` for its brick house.
+    pub(crate) fn construction_fixture_with(brick: &str) -> MapManifest {
+        construction_fixture_of("willow_1", brick)
+    }
+
+    /// The same of the shipped kinds `tree` and `brick`.
+    pub(crate) fn construction_fixture_of(tree: &str, brick: &str) -> MapManifest {
         const LIBRARY: &str = r#"{
-            "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z)),
-            "fir": Construction(asset: "fir_1"),
-            "brick": Construction(asset: "house_1"),
+            "tree": "TREE",
+            "brick": "BRICK",
         }"#;
-        const INSTANCES: &str = r#"{"prototype":"house","translation":[0,0,0],
-            "rotation":[0,0,0,1],"id":"house_0001"},
-            {"prototype":"fir","translation":[0,0,20],
-            "rotation":[0,0,0,1],"id":"fir_0001"},
+        const INSTANCES: &str = r#"{"prototype":"tree","translation":[0,0,20],
+            "rotation":[0,0,0,1],"id":"tree_0001"},
             {"prototype":"brick","translation":[0,0,-20],
             "rotation":[0,0,0,1],"id":"brick_0001"}"#;
-        let text = manifest_text(500.0, 0.0, 100.0, "+Z").replace(
+        let text = manifest_text(500.0, 0.0, 100.0).replace(
             r#""instances":[]"#,
             &format!(r#""instances":[{INSTANCES}]"#),
         );
-        let mut manifest = parse(&text, LIBRARY, Path::new("fixture/level.json"));
+        let library = (LIBRARY.replace("TREE", tree)).replace("BRICK", brick);
+        let mut manifest = parse(&text, &library, Path::new("fixture/level.json"));
         crate::construction::tests::compute_pool();
-        manifest.constructions =
-            ConstructionLibrary::load(&shipped_assets(), construction_assets(&manifest.prototypes));
+        manifest.constructions = ConstructionLibrary::load(
+            &shipped_assets(),
+            manifest.prototypes.values().map(String::as_str),
+        );
+        manifest.constructions.dress(&shipped_assets());
         manifest
     }
 
@@ -1044,23 +914,69 @@ pub(crate) mod tests {
             serde_json::Value::Null,
             serde_json::json!({"x": 1}),
         ] {
-            let mut record: serde_json::Value = serde_json::from_str(HOUSE_INSTANCE).unwrap();
+            let mut record: serde_json::Value = serde_json::from_str(POLE_INSTANCE).unwrap();
             record["scale"] = scale;
-            let text = manifest_text(500.0, 0.0, 100.0, "+Z")
+            let text = manifest_text(500.0, 0.0, 100.0)
                 .replace(r#""instances":[]"#, &format!(r#""instances":[{record}]"#));
             let refused = std::panic::catch_unwind(|| {
-                parse(&text, HOUSE_LIBRARY, Path::new("fixture/level.json"));
+                parse(&text, POLE_LIBRARY, Path::new("fixture/level.json"));
             })
             .expect_err("any scale field must fail before scatter");
             let reason = refused.downcast_ref::<String>().unwrap();
             for required in [
                 "fixture/level.json",
-                "house_0001",
+                "pole_0001",
                 "field scale",
                 "remove the scale field",
             ] {
                 assert!(reason.contains(required), "{reason}");
             }
+        }
+    }
+
+    /// THE MANIFEST SAYS ONLY WHAT IS READ. A key the game does not read is refused by its name wherever it
+    /// stands, or the map's author goes on believing that it does something. Mutants: any one block, or a
+    /// placement, that lets it by.
+    #[test]
+    fn a_key_the_game_does_not_read_is_refused_in_every_block() {
+        use serde_json::Value;
+        /// The pointer of every object in `value`, which stands at `at`.
+        fn objects(value: &Value, at: String, found: &mut Vec<String>) {
+            match value {
+                Value::Object(fields) => {
+                    for (name, field) in fields {
+                        objects(field, format!("{at}/{name}"), found);
+                    }
+                    found.push(at);
+                }
+                Value::Array(items) => {
+                    for (k, item) in items.iter().enumerate() {
+                        objects(item, format!("{at}/{k}"), found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let text = manifest_text(500.0, 0.0, 100.0).replace(
+            r#""instances":[]"#,
+            &format!(r#""instances":[{POLE_INSTANCE}]"#),
+        );
+        let manifest: Value = serde_json::from_str(&text).unwrap();
+        let mut blocks = Vec::new();
+        objects(&manifest, String::new(), &mut blocks);
+        for block in blocks {
+            let mut says_more = manifest.clone();
+            says_more.pointer_mut(&block).unwrap()["unread"] = Value::Null;
+            let says_more = says_more.to_string();
+            let refused = std::panic::catch_unwind(|| {
+                parse(&says_more, POLE_LIBRARY, Path::new("fixture/level.json"));
+            })
+            .expect_err(&block);
+            let reason = refused.downcast_ref::<String>().unwrap();
+            assert!(
+                reason.contains("fixture/level.json") && reason.contains("unread"),
+                "{block}: {reason}"
+            );
         }
     }
 
@@ -1084,7 +1000,7 @@ pub(crate) mod tests {
                 heightmap.display(),
             )
         });
-        let grid = crate::terrain_grid::grid_from_png(&bytes, manifest.extent, manifest.rows)
+        let grid = crate::terrain_grid::grid_from_png(&bytes, manifest.extent)
             .expect("the declared heightmap must pass the production terrain decoder");
         crate::scatter::clearance::check_with_authoring_margin(&manifest, &grid);
         assert!(
@@ -1098,7 +1014,7 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "fixture/level.json field spawn_points is empty")]
     fn a_map_with_no_spawn_points_is_refused_at_load() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z")
+        let text = manifest_text(750.0, 0.0, 50.0)
             .replace("\"spawn_points\":[[0,0]]", "\"spawn_points\":[]");
         parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
     }
@@ -1106,7 +1022,7 @@ pub(crate) mod tests {
     /// Missing or out-of-world placement is refused at the edge, before the server samples it.
     #[test]
     fn spawn_points_must_be_present_finite_and_inside_the_map() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z");
+        let text = manifest_text(750.0, 0.0, 50.0);
         for replacement in [
             "",
             "\"spawn_points\":[[750,0]],",
@@ -1125,7 +1041,7 @@ pub(crate) mod tests {
     }
 
     /// Decode the declared 8-bit RGB resolution, refusing LFS pointers. Channels are independent
-    /// linear weights: R = recesses, G = slopes, B = lowlands.
+    /// linear weights.
     #[test]
     fn shipped_terrain_masks_decode_as_declared() {
         let manifest = shipped_manifest();
@@ -1145,13 +1061,13 @@ pub(crate) mod tests {
         );
     }
 
-    /// The exporter declares the conventions, the reader verifies them: a manifest written in
+    /// The manifest declares its conventions, the reader verifies them: one written in
     /// another frame is present-but-broken, never quietly loaded.
     #[test]
     #[should_panic(expected = "declares coordinate_system.up_axis = \"+Z\"")]
     fn a_foreign_coordinate_system_panics() {
         let text =
-            manifest_text(750.0, 0.0, 50.0, "+Z").replace(r#""up_axis":"+Y""#, r#""up_axis":"+Z""#);
+            manifest_text(750.0, 0.0, 50.0).replace(r#""up_axis":"+Y""#, r#""up_axis":"+Z""#);
         parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
     }
 
@@ -1160,8 +1076,7 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "declares coordinate_system.rotation")]
     fn a_foreign_quaternion_order_panics() {
-        let text =
-            manifest_text(750.0, 0.0, 50.0, "+Z").replace("quaternion_xyzw", "quaternion_wxyz");
+        let text = manifest_text(750.0, 0.0, 50.0).replace("quaternion_xyzw", "quaternion_wxyz");
         parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
     }
 
@@ -1171,7 +1086,7 @@ pub(crate) mod tests {
     #[should_panic(expected = "centred on the origin")]
     fn an_off_centre_extent_panics() {
         // Still a 1 500 m square, shifted 250 m along +X.
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace(
+        let text = manifest_text(750.0, 0.0, 50.0).replace(
             r#""minimum":[-750,-750],"maximum":[750,750]"#,
             r#""minimum":[-500,-750],"maximum":[1000,750]"#,
         );
@@ -1182,7 +1097,7 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "the world is a square")]
     fn a_non_square_extent_panics() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace("[750,750]", "[750,500]");
+        let text = manifest_text(750.0, 0.0, 50.0).replace("[750,750]", "[750,500]");
         parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
     }
 
@@ -1190,83 +1105,13 @@ pub(crate) mod tests {
     /// not carry is present-but-broken, refused at parse rather than at spawn. Dropping the check
     /// would let a placement load and panic later, in `scatter`, with the terrain already built.
     #[test]
-    #[should_panic(
-        expected = "references prototype \"house\", which prototypes.ron does not carry"
-    )]
+    #[should_panic(expected = "references prototype \"pole\", which prototypes.ron does not carry")]
     fn an_instance_outside_the_library_panics() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace(
+        let text = manifest_text(750.0, 0.0, 50.0).replace(
             r#""instances":[]"#,
-            &format!(r#""instances":[{HOUSE_INSTANCE}]"#),
+            &format!(r#""instances":[{POLE_INSTANCE}]"#),
         );
         parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
-    }
-
-    /// The author's own registry is checked too, instanced or not: an id declared there is one the
-    /// next export may place, and the library must already answer for it.
-    #[test]
-    #[should_panic(expected = "references prototype \"barn\"")]
-    fn a_declared_but_uninstanced_prototype_outside_the_library_panics() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace(
-            r#""instances":[]"#,
-            r#""prototypes":{"barn":{"asset":"barn.glb","included":false}},"instances":[]"#,
-        );
-        parse(&text, HOUSE_LIBRARY, Path::new("fixture/level.json"));
-    }
-
-    /// A graybox prototype that describes no collider is refused when the library is read, naming
-    /// the library file, the id and the field: `scatter` builds the box and its
-    /// friction from these with no check of its own. Mutant: dropping any arm of `check_prototype`
-    /// loads its case. FIXTURE DATA: the dimensions are round and stand for no construction.
-    #[test]
-    fn a_graybox_prototype_that_describes_no_collider_is_refused_at_parse() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z");
-        for (library, field) in [
-            (
-                r#"{"p": Block(min: (1.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
-                "`min`",
-            ),
-            (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, NaN, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
-                "`min`",
-            ),
-            (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Nope", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
-                "`substance`",
-            ),
-        ] {
-            let refusal =
-                std::panic::catch_unwind(|| parse(&text, library, Path::new("fixture/level.json")))
-                    .expect_err(library);
-            let message = refusal
-                .downcast_ref::<String>()
-                .expect("a formatted refusal");
-            assert!(
-                message.contains("prototypes.ron")
-                    && message.contains("\"p\"")
-                    && message.contains(field),
-                "{library}: {message}"
-            );
-        }
-    }
-
-    /// A resolved instance reaches the manifest with its library entry beside it — the one
-    /// coupling `scatter` builds a body from.
-    #[test]
-    fn an_instance_resolves_to_its_library_entry() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace(
-            r#""instances":[]"#,
-            &format!(r#""instances":[{HOUSE_INSTANCE}]"#),
-        );
-        let manifest = parse(&text, HOUSE_LIBRARY, Path::new("fixture/level.json"));
-        assert_eq!(
-            manifest.prototypes[&manifest.instances[0].prototype],
-            Prototype::Block {
-                min: [-1.0, -0.5, -1.0],
-                max: [1.0, 2.0, 1.0],
-                substance: "Brick".to_owned(),
-                surface: fixture_box_surface(),
-            },
-        );
     }
 
     /// The extent and the decode reach [`TerrainExtent`] as declared — the values every consumer's
@@ -1340,8 +1185,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Peers derive construction geometry and dressing from the same admitted bytes. Omitting
-    /// either file from the compatibility term would admit a different collision or foliage view.
+    /// Peers derive construction geometry from the same admitted bytes. Omitting a construction's file from
+    /// the compatibility term would admit a different collision.
     #[test]
     fn the_digest_folds_every_admitted_construction_file() {
         let root = shipped_assets();
@@ -1352,26 +1197,25 @@ pub(crate) mod tests {
         let heightmap = std::fs::read(manifest.heightmap_path()).unwrap();
         let boundary = std::fs::read(path.with_file_name(BOUNDARY_FILE)).unwrap();
         let masks = std::fs::read(manifest.dir.join(&manifest.masks)).unwrap();
+        let (surface, _) = crate::terrain_surface::read(&root);
+        let (skies, _) = crate::sky::listed::read(&root);
+        let (ponds, _) = crate::ponds::written(&root);
         let mut files = vec![
             text.as_bytes(),
             library.as_bytes(),
             boundary.as_slice(),
             heightmap.as_slice(),
             masks.as_slice(),
+            surface.as_bytes(),
+            skies.as_bytes(),
+            ponds.as_bytes(),
         ];
-        let assets: std::collections::BTreeSet<_> =
-            construction_assets(&manifest.prototypes).collect();
+        let assets: std::collections::BTreeSet<_> = manifest.prototypes.values().collect();
         let construction_texts: Vec<_> = assets
             .iter()
-            .flat_map(|asset| {
-                ["construction", "dressing"].map(|suffix| {
-                    std::fs::read(
-                        root.join("constructions")
-                            .join(asset)
-                            .join(format!("{asset}.{suffix}.ron")),
-                    )
-                    .unwrap()
-                })
+            .map(|asset| {
+                let file = format!("{asset}.construction.ron");
+                std::fs::read(root.join("constructions").join(asset).join(file)).unwrap()
             })
             .collect();
         let construction_files: Vec<_> = construction_texts.iter().map(Vec::as_slice).collect();
@@ -1411,7 +1255,7 @@ pub(crate) mod tests {
             ));
             let dir = map_dir(&root);
             std::fs::create_dir_all(&dir).unwrap();
-            let text = manifest_text(half_m, -2.0, 5.0, "+Z");
+            let text = manifest_text(half_m, -2.0, 5.0);
             let extent = super::parse(&text, EMPTY_LIBRARY, &dir.join(LEVEL_FILE)).extent;
             std::fs::write(dir.join(LEVEL_FILE), text).unwrap();
             std::fs::write(dir.join(PROTOTYPES_FILE), EMPTY_LIBRARY).unwrap();
@@ -1420,9 +1264,37 @@ pub(crate) mod tests {
                 play_area::tests::boundary_text(extent),
             )
             .unwrap();
+            std::fs::write(
+                crate::terrain_surface::surface_path(&root),
+                crate::terrain_surface::tests::fixture_text(),
+            )
+            .unwrap();
+            // The shipped grounds: the fixture's surface names four of them.
+            let grounds = root.join(crate::ground_types::GROUND_TYPES_PATH);
+            std::fs::create_dir_all(grounds.parent().unwrap()).unwrap();
+            std::fs::copy(crate::ground_types::GroundTypes::shipped_path(), grounds).unwrap();
+            std::fs::write(crate::sky::listed::path(&root), r#"["noon", "dusk"]"#).unwrap();
+            std::fs::write(
+                crate::ponds::path(&root),
+                r#"(drawing: "land.toml", ponds: [])"#,
+            )
+            .unwrap();
             image::GrayImage::new(4, 4).save(dir.join("h.png")).unwrap();
             image::RgbImage::new(4, 4).save(dir.join("m.png")).unwrap();
             Self(root)
+        }
+
+        /// The fixture with `instances` placed out of [`POLE_LIBRARY`], and the pole's asset.
+        fn placing(instances: serde_json::Value) -> Self {
+            crate::construction::tests::compute_pool();
+            let fixture = Self::new();
+            std::fs::write(prototypes_path(&fixture.0), POLE_LIBRARY).unwrap();
+            let [from, to] =
+                [&shipped_assets(), &fixture.0].map(|root| construction_file(root, "pole_1"));
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(from, to).unwrap();
+            fixture.edit_level(|level| level["instances"] = instances);
+            fixture
         }
 
         fn edit_level(&self, edit: impl FnOnce(&mut serde_json::Value)) {
@@ -1471,31 +1343,29 @@ pub(crate) mod tests {
     /// Both server startup and compatibility must refuse an unnameable instance before spawn.
     #[test]
     fn instance_ordinals_are_admitted_at_load_and_digest() {
-        let fixture = MapFixture::new();
-        std::fs::write(map_dir(&fixture.0).join(PROTOTYPES_FILE), HOUSE_LIBRARY).unwrap();
         let maximum = usize::from(u16::MAX) + 1;
         let records: Vec<_> = (0..maximum)
             .rev()
             .map(|i| {
                 serde_json::json!({
-                    "prototype":"house", "id":format!("house_{i:05}"),
+                    "prototype":"pole", "id":format!("pole_{i:05}"),
                     "translation":[0,0,0], "rotation":[0,0,0,1]
                 })
             })
             .collect();
-        fixture.edit_level(|level| level["instances"] = serde_json::json!(records));
+        let fixture = MapFixture::placing(serde_json::json!(records));
         let admitted = load(&fixture.0);
         assert_eq!(content_digest(&fixture.0), admitted.digest);
         for (instance, ordinal) in admitted.instances.iter().zip(0..=u16::MAX) {
             assert_eq!(instance.ordinal, ordinal);
-            assert_eq!(instance.id, format!("house_{ordinal:05}"));
+            assert_eq!(instance.id, format!("pole_{ordinal:05}"));
         }
         fixture.edit_level(|level| {
             level["instances"]
                 .as_array_mut()
                 .unwrap()
                 .push(serde_json::json!({
-                    "prototype":"house", "id":"overflow", "translation":[0,0,0],
+                    "prototype":"pole", "id":"overflow", "translation":[0,0,0],
                     "rotation":[0,0,0,1]
                 }));
         });
@@ -1507,16 +1377,13 @@ pub(crate) mod tests {
     /// stand apart.
     #[test]
     fn two_placements_with_one_id_are_refused_by_load_and_digest() {
-        let fixture = MapFixture::new();
-        std::fs::write(prototypes_path(&fixture.0), HOUSE_LIBRARY).unwrap();
-        // Fixture: three houses clear of one another.
+        // Fixture: three poles clear of one another.
         let records = [("twin", -5), ("other", 0), ("twin", 5)].map(|(id, x)| {
             serde_json::json!({
-                "prototype":"house", "id":id, "translation":[x,0,0], "rotation":[0,0,0,1]
+                "prototype":"pole", "id":id, "translation":[x,0,0], "rotation":[0,0,0,1]
             })
         });
-        fixture.edit_level(|level| level["instances"] = serde_json::json!(records));
-        fixture.refuses(&[
+        MapFixture::placing(serde_json::json!(records)).refuses(&[
             "level.json",
             "field instances[twin].id",
             "give each placement an id of its own",
@@ -1542,97 +1409,60 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Player picks fill a square, including its edges. Checking only authored spawns or only
-    /// the square's corners admits picks across a concave notch.
+    /// A MAP WHOSE START LEAVES NO ROOM FOR A TANK IS REFUSED BY THE POINT'S NAME: the tank would
+    /// stand in the wall. Fixture: a square 20 m wide with its one start in the middle.
     #[test]
-    fn the_entire_spawn_limit_square_must_be_inside_the_polygon() {
-        let narrow = MapFixture::new();
-        let x = crate::spawn_limit(10.0) * 0.5;
-        narrow.polygon(&format!("[(-10,-10), ({x},-10), ({x},10), (-10,10)]"));
-        narrow.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-            "limit_fraction",
-        ]);
-        // Fixture: the square's corners remain inside, but its top edge bridges this wide notch.
-        let half = play_area::WALL_THICKNESS_M * 10.0 / crate::spawn_limit(1.0);
-        let limit = crate::spawn_limit(half);
-        let (x, z) = (limit * 0.1, limit * 0.9);
-        let concave = MapFixture::with_half_extent(half);
-        concave.polygon(&format!("[(-{half},-{half}), ({half},-{half}), ({half},{half}), ({x},{half}), ({x},{z}), (-{x},{z}), (-{x},{half}), (-{half},{half})]"));
-        concave.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-        ]);
+    fn a_start_too_near_the_edge_for_a_tank_is_refused() {
+        let map = fixture_manifest(10.0, -2.0, 5.0);
+        map.admit_starts(10.0);
+        let refusal =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| map.admit_starts(10.1)))
+                .unwrap_err();
+        let refusal = refusal.downcast_ref::<String>().expect("a message");
+        assert!(refusal.contains("spawn_points[0]"), "{refusal}");
     }
 
-    /// Scatter's colliders must fit before play. Origins, unrotated bounds, or a base-only
-    /// projection each admit one of these overflowing graybox fixtures.
+    /// WHAT THE MAP STANDS UP FITS IN THE PLAY AREA AS IT IS TURNED, or the load names the placement and the
+    /// repair: a tank driven round it would leave the area. Each pose is refused where one wrong reading still
+    /// sees it inside, and admitted a centimetre within the edge. Mutants: the origin read for the
+    /// bounds; the bounds unturned; the corners of the foot alone.
     #[test]
-    fn block_footprints_refuse_overflow_after_yaw_and_tilt() {
-        // Fixture: identity, yaw and tilt poses against the same generic square boundary.
-        for (x, rotation) in [
-            (9.5, [0.0, 0.0, 0.0, 1.0]),
-            (8.8, [0.0, 0.38268343, 0.0, 0.9238795]),
-            (8.0, [0.0, 0.0, -0.38268343, 0.9238795]),
+    fn a_construction_that_reaches_past_the_edge_as_it_is_turned_is_refused() {
+        // Fixture: turned an eighth, and tilted an eighth toward the edge at +X.
+        let [yaw, tilt] = [Vec3::Y, Vec3::NEG_Z]
+            .map(|axis| Quat::from_axis_angle(axis, std::f32::consts::FRAC_PI_4));
+        crate::construction::tests::compute_pool();
+        let library = ConstructionLibrary::load(&shipped_assets(), ["pole_1"]);
+        let (min, max) = library.get("pole_1").unwrap().bounds();
+        // How far toward the edge the corners reach whose height is one of `heights`.
+        let reach = |turn: Quat, heights: &[f32]| {
+            (heights.iter())
+                .flat_map(|&y| {
+                    [min.x, max.x].map(|x| [min.z, max.z].map(|z| (turn * Vec3::new(x, y, z)).x))
+                })
+                .flatten()
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        let whole = [min.y, max.y];
+        for (turn, misread) in [
+            (Quat::IDENTITY, 0.0),
+            (yaw, reach(Quat::IDENTITY, &whole)),
+            (tilt, reach(tilt, &[min.y])),
         ] {
-            let fixture = MapFixture::new();
-            std::fs::write(prototypes_path(&fixture.0), HOUSE_LIBRARY).unwrap();
-            let mut instance: serde_json::Value = serde_json::from_str(HOUSE_INSTANCE).unwrap();
-            instance["translation"] = serde_json::json!([x, 0, 0]);
-            instance["rotation"] = serde_json::json!(rotation);
-            fixture.edit_level(|level| level["instances"] = serde_json::json!([instance]));
-            fixture.refuses(&[
+            let placed = |off: f32| {
+                MapFixture::placing(serde_json::json!([{
+                    "prototype":"pole", "id":"pole_0001", "translation":[10.0 - off, 0.0, 0.0],
+                    "rotation":turn.to_array()
+                }]))
+            };
+            let reach = reach(turn, &whole);
+            load(&placed(reach + 0.01).0);
+            placed(0.5 * (misread + reach)).refuses(&[
                 "level.json",
-                "field instances[house_0001].translation/rotation",
+                "field instances[pole_0001].translation/rotation",
                 "move or rotate the instance inside",
             ]);
         }
-        // Fixture: touching the boundary is legal; no authored clearance is added by the gate.
-        let touching = MapFixture::new();
-        std::fs::write(prototypes_path(&touching.0), HOUSE_LIBRARY).unwrap();
-        let mut instance: serde_json::Value = serde_json::from_str(HOUSE_INSTANCE).unwrap();
-        instance["translation"] = serde_json::json!([9, 0, 0]);
-        touching.edit_level(|level| level["instances"] = serde_json::json!([instance]));
-        load(&touching.0);
-    }
-
-    /// Resolved construction bounds, rather than placement origins or view geometry, enclose
-    /// everything scatter can spawn. The fixture takes its size from the construction owner.
-    #[test]
-    fn construction_footprint_crossing_names_the_instance_and_repair() {
-        crate::construction::tests::compute_pool();
-        let fixture = MapFixture::new();
-        // Fixture: one shipped construction supplies real admitted bounds, with an arbitrary id.
-        let asset = "fir_1";
-        let library = format!("{{\"fixture\": Construction(asset: \"{asset}\")}}");
-        std::fs::write(prototypes_path(&fixture.0), library).unwrap();
-        let dir = fixture.0.join("constructions").join(asset);
-        std::fs::create_dir_all(&dir).unwrap();
-        for suffix in ["construction", "dressing"] {
-            let file = format!("{asset}.{suffix}.ron");
-            std::fs::copy(
-                shipped_assets()
-                    .join("constructions")
-                    .join(asset)
-                    .join(&file),
-                dir.join(file),
-            )
-            .unwrap();
-        }
-        let constructions = ConstructionLibrary::load(&fixture.0, [asset]);
-        let (min, max) = constructions.get(asset).unwrap().bounds();
-        let x = 10.0 - max.x + (max.x - min.x) * 0.25;
-        fixture.edit_level(|level| level["instances"] = serde_json::json!([{
-            "prototype":"fixture", "id":"construction_fixture", "translation":[x,0,0], "rotation":[0,0,0,1]
-        }]));
-        fixture.refuses(&[
-            "level.json",
-            "instances[construction_fixture].translation/rotation",
-            "move or rotate the instance inside",
-        ]);
     }
 
     /// A footprint requires a finite normalized orientation. The map edge must refuse these
@@ -1641,14 +1471,11 @@ pub(crate) mod tests {
     fn invalid_placement_rotations_name_the_field_and_repair() {
         // Fixture: a directionless quaternion and one whose norm overflows simulation precision.
         for rotation in [[0.0; 4], [1.0e30, 0.0, 0.0, 1.0]] {
-            let fixture = MapFixture::new();
-            std::fs::write(prototypes_path(&fixture.0), HOUSE_LIBRARY).unwrap();
-            let mut instance: serde_json::Value = serde_json::from_str(HOUSE_INSTANCE).unwrap();
+            let mut instance: serde_json::Value = serde_json::from_str(POLE_INSTANCE).unwrap();
             instance["rotation"] = serde_json::json!(rotation);
-            fixture.edit_level(|level| level["instances"] = serde_json::json!([instance]));
-            fixture.refuses(&[
+            MapFixture::placing(serde_json::json!([instance])).refuses(&[
                 "level.json",
-                "field instances[house_0001].rotation",
+                "field instances[pole_0001].rotation",
                 "author a finite quaternion with a normalizable length",
             ]);
         }
@@ -1658,7 +1485,7 @@ pub(crate) mod tests {
     #[test]
     fn wall_overlap_is_refused_by_load_and_digest() {
         let fixture = MapFixture::with_half_extent(1000.0);
-        // Fixture: a notch beyond the spawn square, narrower than the actual wall depth.
+        // Fixture: a notch narrower than the wall is deep.
         let x = play_area::WALL_THICKNESS_M * 0.25;
         fixture.polygon(&format!("[(-1000,-1000), (1000,-1000), (1000,1000), ({x},1000), ({x},980), (-{x},980), (-{x},1000), (-1000,1000)]"));
         fixture.refuses(&[
@@ -1668,10 +1495,13 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Compatibility must change with boundary or mask bytes, including edits that still pass
-    /// admission. Both consumers use the same snapshot and neither may skip its checks.
+    /// Compatibility must change with the bytes of the boundary, the surface, the list of skies, the ponds or
+    /// a mask, including edits that still pass admission: a client whose painted mud is another ground would
+    /// drive on a map the server does not have, one with its skies in another order would stand under another
+    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use
+    /// the same snapshot and neither may skip its checks.
     #[test]
-    fn boundary_and_mask_mutations_change_the_admitted_digest() {
+    fn mutations_of_the_maps_root_files_change_the_admitted_digest() {
         let fixture = MapFixture::new();
         let root = &fixture.0;
         let base = load(root).digest;
@@ -1685,6 +1515,38 @@ pub(crate) mod tests {
             "boundary edit changes the compatibility term"
         );
         std::fs::write(&path, boundary).unwrap();
+        let path = crate::terrain_surface::surface_path(root);
+        let surface = std::fs::read_to_string(&path).unwrap();
+        let another_ground = surface.replace(r#"ground: "mud""#, r#"ground: "turf""#);
+        assert_ne!(
+            another_ground, surface,
+            "the fixture's third layer is ground \"mud\""
+        );
+        std::fs::write(&path, another_ground).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "a layer's ground changes the compatibility term"
+        );
+        std::fs::write(&path, surface).unwrap();
+        let path = crate::sky::listed::path(root);
+        let skies = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, r#"["dusk", "noon"]"#).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "another order of the skies changes the compatibility term"
+        );
+        std::fs::write(&path, skies).unwrap();
+        let path = crate::ponds::path(root);
+        let ponds = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, ponds.replace("land.toml", "field.toml")).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "another drawing's ponds change the compatibility term"
+        );
+        std::fs::write(&path, ponds).unwrap();
         let masks = map_dir(root).join("m.png");
         let mut image = image::RgbImage::new(4, 4);
         image.put_pixel(0, 0, image::Rgb([1, 0, 0])); // Fixture: a different valid mask sample.
@@ -1713,11 +1575,8 @@ pub(crate) mod tests {
     fn derived_terrain_ranges_must_remain_finite() {
         // Fixture: representable inputs whose side or offset + scale overflows f32.
         for (text, field) in [
-            (manifest_text(f32::MAX, 0.0, 1.0, "+Z"), "world_extent_xz"),
-            (
-                manifest_text(10.0, f32::MAX, f32::MAX, "+Z"),
-                "height_decode",
-            ),
+            (manifest_text(f32::MAX, 0.0, 1.0), "world_extent_xz"),
+            (manifest_text(10.0, f32::MAX, f32::MAX), "height_decode"),
         ] {
             let refusal = std::panic::catch_unwind(|| {
                 super::parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
@@ -1730,37 +1589,27 @@ pub(crate) mod tests {
         }
     }
 
-    /// The column index IS X — the decode walks a row-major image, so a `-X` export describes
-    /// pixels nobody reads.
+    /// An image whose rows or columns run another way would stand the ground mirrored under the objects
+    /// placed on it.
     #[test]
-    #[should_panic(expected = "image_axes.column_increases_toward = \"-X\"")]
-    fn a_foreign_column_axis_panics() {
-        let text = manifest_text(750.0, 0.0, 50.0, "+Z").replace(
-            r#""column_increases_toward":"+X""#,
-            r#""column_increases_toward":"-X""#,
-        );
-        parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
-    }
-
-    /// Rows run along Z or the manifest is not describing this world at all.
-    #[test]
-    #[should_panic(expected = "image_axes.row_increases_toward = \"+X\"")]
-    fn an_off_axis_row_direction_panics() {
-        parse(
-            &manifest_text(750.0, 0.0, 50.0, "+X"),
-            EMPTY_LIBRARY,
-            Path::new("fixture/level.json"),
-        );
-    }
-
-    /// The corner centres are the exporter's second opinion on the same axes. When the two
-    /// disagree, one of them is a lie and nothing here can tell which — so neither is believed.
-    #[test]
-    #[should_panic(expected = "not the corner image_axes")]
-    fn corner_centres_contradicting_the_axes_panic() {
-        // `-Z` rows put pixel (0, 0) at +Z; this one claims the opposite corner.
-        let text = manifest_text(750.0, 0.0, 50.0, "-Z")
-            .replace(r#""pixel_0_0":[-750,750]"#, r#""pixel_0_0":[-750,-750]"#);
-        parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"));
+    fn a_foreign_image_axis_is_refused_by_name() {
+        for (field, reads, foreign) in [
+            ("column_increases_toward", "+X", "-X"),
+            ("row_increases_toward", "+Z", "-Z"),
+        ] {
+            let text = manifest_text(750.0, 0.0, 50.0).replace(
+                &format!(r#""{field}":"{reads}""#),
+                &format!(r#""{field}":"{foreign}""#),
+            );
+            let refusal = std::panic::catch_unwind(|| {
+                parse(&text, EMPTY_LIBRARY, Path::new("fixture/level.json"))
+            })
+            .expect_err(field);
+            let message = refusal.downcast_ref::<String>().expect("a message");
+            assert!(
+                message.contains(&format!("image_axes.{field} = {foreign:?}")),
+                "{message}"
+            );
+        }
     }
 }

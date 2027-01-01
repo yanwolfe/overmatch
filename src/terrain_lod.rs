@@ -20,7 +20,7 @@
 //!
 //! 2. **NO SKIRTS.** Full-density borders match vertex-for-vertex at every tile/level pairing:
 //!    no neighbour state, 16 edge-index variants or metre-class curtains casting grid shadows
-//!    under the 17° sun. [`rtin::Rtin::error_pyramid`] enforces borders before extraction; post-
+//!    under a low sun. [`rtin::Rtin::error_pyramid`] enforces borders before extraction; post-
 //!    processing would break restricted-bintree agreement and crack tile interiors.
 //!
 //! 3. **Shared discrete thresholds.** Quantize each level's MEASURED deviation upward to the
@@ -34,11 +34,11 @@
 //! As with model LOD, the sole gate is worst-case surface deviation projected under the live
 //! view's pixel budget (`every_lod_level_stays_within_its_declared_deviation` plus rung switches).
 //! The following channels escape that bound. Deliberately no extra gate, threshold or held-back
-//! rung: a shared bound avoids per-channel rules. MEASURED on the shipped map, 2026-08-02.
+//! rung: a shared bound avoids per-channel rules. MEASURED on an earlier map, 1 km a side.
 //!
 //! 1. **Shadows.** `terrain_shadow`'s baked field reads the canonical grid; terrain levels never
 //!    cast into cascades, so LOD cannot move the field. They receive at their own height:
-//!    DERIVED on a flat receiver, δh moves the edge by δh·cot 17° ≈ 3.27 δh.
+//!    DERIVED on a flat receiver under a 17° sun, δh moves the edge by δh·cot 17° ≈ 3.27 δh.
 //!
 //! 2. **Grazing-LOS first-hit slide.** Projected error cannot see motion ALONG a pixel ray. Near
 //!    tangency the intersection satisfies `δt ≈ δh / (d_y − ∇h·d_xz)`, whose denominator goes to
@@ -90,7 +90,7 @@ use crate::view::{ViewFacts, ViewProfile};
 /// Each kept mesh lies within its rung everywhere, not just at nodes. Rung 0 uses the exact
 /// [`crate::terrain_grid::terrain_mesh_tiles`] surface.
 ///
-/// MEASURED delivered set on the shipped map: {0, 0.05, 0.10, 0.25, 0.50} m (ratified).
+/// MEASURED delivered set on an earlier map, 1 km a side: {0, 0.05, 0.10, 0.25, 0.50} m (ratified).
 /// The 2 cm extraction earns no rung itself, but produces some tiles' 5 cm levels; deleting it
 /// loses those levels. One extra extraction preserves them. Tiles keep only distinct meshes.
 pub(crate) use crate::camera::TERRAIN_LOD_LADDER;
@@ -124,8 +124,8 @@ pub(crate) struct TerrainLodLevel {
     /// always holds.
     pub(crate) rung: usize,
     /// Extraction threshold, a heuristic, not the guarantee. MEASURED: the pyramid under-reports
-    /// continuous deviation by up to 15.9× on the shipped map. Errors compound down levels, and
-    /// node measurements miss between-node differences.
+    /// continuous deviation by up to 15.9× on an earlier map, 1 km a side. Errors compound down
+    /// levels, and node measurements miss between-node differences.
     pub(crate) extracted_at_m: f32,
     /// The EXACT continuous maximum of |this level − the canonical surface| over the whole tile,
     /// metres ([`worst_deviation_m`]) — every point, not every node.
@@ -322,8 +322,8 @@ fn tile_mesh(grid: &HeightGrid, ia: usize, ja: usize, size: usize, tris: &[[u32;
 ///
 /// Node agreement is insufficient: RTIN's alternating bintree uses main diagonals for roughly
 /// half its leaves; [`HeightGrid::height_at`] and parry use anti-diagonals. At a cell's centre
-/// these differ by `|h₀₀ + h₁₁ − h₁₀ − h₀₁| / 2` despite identical corners: MEASURED 0.323 m in a
-/// shipped cell, twelve times its node-sampled error.
+/// these differ by `|h₀₀ + h₁₁ − h₁₀ − h₀₁| / 2` despite identical corners: MEASURED up to
+/// 0.32 m over the cells of the map `hreblyn`.
 ///
 /// The difference is piecewise linear on the triangulations' overlay, so its maximum occurs at
 /// an overlay vertex. Both meshes' vertices are grid nodes. LOD edges run along grid lines or
@@ -551,7 +551,7 @@ pub(crate) mod rtin {
 
         /// Re-split fully refined cells along the canonical anti-diagonal. RTIN's structural
         /// leaf parity cannot be constrained to that diagonal; see `worst_deviation_m` for the
-        /// half-twist error and MEASURED 0.323 m counterexample invisible at nodes.
+        /// half-twist error, which no node shows.
         /// Two leaf halves share four corners and boundary edges, so changing only the interior
         /// diagonal preserves count, neighbours and crack-freeness. A leaf beside a coarser flank
         /// cannot be re-split locally; keep its error for continuous certification and rung quantization.
@@ -951,8 +951,8 @@ mod tests {
 
     /// Every kept level's continuous deviation must fit its declared rung, which sets its switch
     /// distance. `worst_deviation_m`'s nodes + centres contain the overlay vertices; node-only
-    /// checks can declare 5 cm despite MEASURED 0.323 m error. The separate dense sub-cell test
-    /// cross-checks the maximum instead of relying only on this bookkeeping agreement.
+    /// checks miss a cell's half-twist. The separate dense sub-cell test cross-checks the maximum
+    /// instead of relying only on this bookkeeping agreement.
     #[test]
     fn every_lod_level_stays_within_its_declared_deviation() {
         let grid = shipped_grid();
@@ -1084,7 +1084,7 @@ mod tests {
     fn interior_vertices_are_exact_grid_samples() {
         let grid = shipped_grid();
         let lod = build(&grid);
-        let step = grid.world_size() / (grid.size() - 1) as f32;
+        let step = grid.cell_m();
         let half = grid.half_extent();
         for tile in &lod.tiles {
             for level in &tile.levels {

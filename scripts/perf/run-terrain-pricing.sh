@@ -3,9 +3,8 @@
 # Usage: BIN=<directory holding overmatch> scripts/perf/run-terrain-pricing.sh <out-dir>
 # Knobs: BIN (required), ASSET_ROOT, DURATION_S (ASSUMED default 60 s), WARMUP_S
 # (ASSUMED default 15 s), COOLDOWN_S (ASSUMED default 5 s); run-ablation.sh owns the gates.
-# Each lever (SPIKE_ABLATE=terrain_macro, terrain_layers; src/render_cost.rs) has its own
-# A/B/B/A block at 2 and 30 tanks: base-a, lever-a, lever-b, base-b. The levers are instruments,
-# not product settings: the picture goes flatter. The run-ablation gate requires the client's
+# Each terrain lever of SPIKE_ABLATE (the module doc of src/render_cost.rs) has its own A/B/B/A block at
+# 2 and 30 tanks: base-a, lever-a, lever-b, base-b. The run-ablation gate requires the client's
 # 'render_cost: ablating' line; the shader-def arm logs 'terrain_blend: pipeline specialized'.
 set -u
 OUT="${1:?usage: run-terrain-pricing.sh <out-dir>}"
@@ -45,7 +44,7 @@ abba() {
 }
 
 for tanks in 2 30; do
-  for lever in terrain_macro terrain_layers; do
+  for lever in terrain_patches terrain_furrows terrain_churned terrain_wet terrain_snow terrain_layers; do
     part "$tanks-$lever" abba "$tanks" "$lever"
   done
 done

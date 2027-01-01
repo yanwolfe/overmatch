@@ -25,7 +25,7 @@ DERIVED ratio 2.000000. Driving laws and their material values were unchanged by
 | V2 | Fixed | Required sourced round `effects.ember` states presence, radius, base offset, burn, fade and linear HDR colour. `FlightEffects` is present at shell spawn; `vfx::ember` consumes it independently of scene/calibre. |
 | V3 | Fixed | Required sourced `effects.smoke` states presence, width, growth, lifetime, drift and birth taper. `vfx::trail` carries each emission through the existing path/bounce renderer. |
 | V4 | Fixed (lane 2), replaced twice | One view consumer, `vfx::blast::gun`, reads the gas energy and the muzzle shape each shot carries (`Round::blast`, `FireShell::blast`); no calibre split or seed-calibre scale remains. |
-| V5 | Fixed (lanes 2, 3) | Ground types state a required `dust.erodibility` and `dust.colour_srgb`; the ring of dust under a muzzle (`vfx::blast::gun`) is as thick as the painted grounds' summed share (weight × erodibility, `terrain_blend::dust_sources`) and the muzzle's height allow, in the blend of their soils' colours. Erodibilities ASSUMED, ordered by hand; colours DERIVED from the packs' albedo. |
+| V5 | Fixed (lanes 2, 3) | Ground types state a required `dust.erodibility` and `dust.colour_srgb`; the ring of dust under a muzzle (`vfx::blast::gun`) is as thick as the painted grounds' summed share (weight × erodibility, less the share their water binds: `terrain_blend::dust_sources`) and the muzzle's height allow, in the blend of their soils' colours as they lie. Erodibilities ASSUMED, ordered by hand; colours DERIVED from the packs' albedo. |
 | V6 | Fixed for material selection | A volume's `SurfaceFeedback` travels through authority `Bounce`/`Bite`, public `PathImpact`, `Impact` and static-proxy response. Required sourced facts select spark presence and powder colour. Nonsparking materials produce powder without a metal flash/fan. Dimensions remain the separate new finding below. |
 | V7 | Fixed | `ShellStrike` carries the exact struck primitive's response into `HullMark`; late joiners receive it with the record. Shared neutral relief maps receive per-response exposed tint, metallic and roughness factors. No fresh-steel constant selects appearance. |
 
@@ -232,12 +232,12 @@ Subject: the game's rendering and HUD, game state only. The lane starts at main'
 "docs: point the sweep record at the blast-hit keying (#236)".
 
 Both reviewers' sun-colour P2s are **verified**. The regression
-`each_puff_is_its_grounds_soil_lit_by_the_key_light` failed before the fix: MEASURED linear
+`each_puff_is_its_grounds_soil_lit_as_the_ground_is` failed before the fix: MEASURED linear
 8-bit RGB `[81, 55, 19]` versus `[81, 47, 13]` for a synthetic soil under the world key.
-`DustPalettes::palette` now multiplies linear soil albedo by `sun_light`'s linear colour;
-the material still carries irradiance over pi and exposure. Bevy's directional-light
-extraction multiplies the same linear colour by illuminance. This remains a level-ground,
-key-only approximation: sky illumination, terrain shadowing and volumetric scattering are
+`DustPalettes::palette` multiplies linear soil albedo by the linear colour of the light on level
+ground, sun and sky (`Sky::level_ground_light`); the material carries that light's strength over pi and
+exposure. Bevy's directional-light extraction multiplies the sun's linear colour by its illuminance too.
+This remains a level-ground approximation: terrain shadowing and volumetric scattering are
 not represented. No camera-distance scale or game-state change was added.
 
 Claude's palette-provenance P3 is **verified**: the shadow and ageing ratios were unlabelled.

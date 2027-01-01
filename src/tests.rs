@@ -32,6 +32,7 @@ mod bevy_shadow_view_render_layers;
 mod default_plugins_root;
 mod determinism_deps;
 mod doc_citations;
+mod drawn_maps;
 mod flow_boundary;
 /// The GPU a test computes or draws on, one test at a time.
 pub(crate) mod gpu;

@@ -1,0 +1,19 @@
+// Written by scripts/prop/well.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "constructions/wood_planks_grey/wood_planks_grey",
+        bark_foot_srgb: ((0.7, 0.66, 0.6), Taste("a well's wood at the ground: damp, with mud splashed on it")),
+        bark_top_srgb: ((1.0, 1.0, 1.0), Taste("a well's wood: weathered grey, as its pack is")),
+        near: {
+            "beam": Cut,
+            "post": Cut,
+            "fork": Hung((0.0, 2.95, 0.0)),
+            "weight 0": Hung((-1.9682, 2.354, 0.0)),
+            "weight 1": Hung((-1.9682, 2.354, 0.0)),
+            "rod": Hung((3.5419, 5.4083, 0.0)),
+            "bucket": Hung((3.5419, 5.4083, 0.0)),
+        },
+        twigs: None,
+    ),
+)

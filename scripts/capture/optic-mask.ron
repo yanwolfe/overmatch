@@ -6,7 +6,7 @@
 // its radius, and the second shows it centred. From the checkout root, hidden and silent under the
 // machine's build lock:
 //
-//   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=599.9,-599.9,195 \
+//   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=mud \
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/optic-mask.ron target/debug/overmatch --offline
 //

@@ -1,0 +1,30 @@
+// Written by scripts/prop/fences.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "constructions/woven_rods/woven_rods",
+        bark_foot_srgb: ((0.72, 0.66, 0.58), Taste("woven rods at the ground: damp, with mud splashed on them")),
+        bark_top_srgb: ((1.0, 1.0, 1.0), Taste("woven rods: as their picture is")),
+        near: {
+            "rods 0": Hung((0.0, 0.3, 0.0)),
+            "rods 1": Hung((0.0, 0.3, 0.0)),
+            "rods 2": Hung((0.0, 0.3, 0.0)),
+            "rods 3": Hung((0.0, 0.3, 0.0)),
+            "rods 4": Hung((0.0, 0.3, 0.0)),
+            "rods 5": Hung((0.0, 0.3, 0.0)),
+            "rods 6": Hung((0.0, 0.3, 0.0)),
+            "rods 7": Hung((0.0, 0.3, 0.0)),
+            "rods 8": Hung((0.0, 0.3, 0.0)),
+            "stake 0": Hung((0.0, 0.1, -1.0)),
+            "stake 1": Hung((0.0, 0.1, -0.5)),
+            "stake 2": Hung((0.0, 0.1, 0.0)),
+            "stake 3": Hung((0.0, 0.1, 0.5)),
+            "stake 4": Hung((0.0, 0.1, 1.0)),
+            "stake 5": Hung((0.0, 0.1, -0.3317)),
+            "stake 6": Hung((0.0, 0.1, -0.7872)),
+            "stake 7": Hung((0.0, 0.1, 0.3059)),
+            "rod ends": Hung((0.0, 0.3, 0.0)),
+        },
+        twigs: None,
+    ),
+)

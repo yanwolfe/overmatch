@@ -25,7 +25,7 @@ _Avoid_: hit marker (that names one disposable presentation)
 ## Battlefield
 
 **Construction**:
-Anything the game's environment destruction model breaks, built from its data: a house or a fir alike.
+Anything the game's environment destruction model breaks, built from its data: a house or a tree alike.
 _Avoid_: building, wall (for the generic thing)
 
 **Battlefield destruction**:
@@ -40,6 +40,10 @@ A tree's authored generation and appearance parameters; its placed trunk and fol
 **Surface evidence**:
 Visual-only traces of action on an otherwise simulation-static surface, such as track marks, impact scars, scorch, dust, and shallow visual craters.
 _Avoid_: terrain deformation (surface evidence does not change ground collision or traversal)
+
+**Sky**:
+The light and the weather one Battle is fought under, by looks alone: sun, sky, haze, how wet the ground is and how much old snow is left. A map lists its skies, and each Battle takes the next.
+_Avoid_: setting (a player's option), lighting
 
 **Small rubble** (code: `Crumb`):
 The loose bricks, whole and half, that a chunk crushed by a press breaks into, drawn on each player's machine where it lay and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
@@ -179,6 +183,10 @@ _Avoid_: decimated mesh, LOD mesh
 **Deviation**:
 Worst-case point-to-surface distance (mm) between a far shape and the source, the parts it leaves out included. Measured **two-way** (one-way misses holes); never an average (averages hide the spike that pops). Travels with the shape as `deviation_mm` in the certificate's `rungs`. It says nothing about light: how a far shape is lit is judged by eye.
 _Avoid_: error percentage, triangle reduction (those are inputs/outputs, not the lie)
+
+**Gap** (a tree's or a prop's):
+What stands for the deviation between the near shape a tree or a prop is drawn in and a far one, m, measured by the bake for each far shape and carried in the view file: the distance the worst connected piece of either shape strays from the other over nine tenths of its area, and never more than that piece's breadth, which is all the eye misses of one left out. Not a worst case: a far shape leaves out rods and irons and moves buried feet, and the worst of those would keep the near shape at every range. The sub-pixel distance is taken to the nearest point of the construction's box, so with no radius.
+_Avoid_: deviation (that one is a bound)
 
 **Pixel budget**:
 How many pixels of positional lie the current view tolerates. 1 px = sub-pixel = positionally indistinguishable from the source in that view. Per-view (optic tighter than commander), and a player-facing setting whose honest top rung is "indistinguishable from the raw model".

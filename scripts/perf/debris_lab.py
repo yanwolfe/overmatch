@@ -5,9 +5,9 @@ and two passes compared.
   scripts/debris-lab run PASS CONTACT OUT  one ram run (collapse.py --ram --contact) with a labelled clip
   scripts/debris-lab compare A B OUT       two runs: a replay verdict and a side-by-side clip
 
-Tick cost is comparison only: every run is an unpriced local rehearsal whose client renders on the
-server's machine, so its times compare only with another run of the same plan on the same machine.
-Hosted cost is collapse.sh --ram without a clip (scripts/perf/collapse.md)."""
+Tick cost is comparison only: every run's client renders on the server's machine, so its times compare
+only with another run of the same plan on the same machine. Prices are the hosted drives'
+(scripts/aws/harness.py)."""
 
 import argparse
 import hashlib
@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from collapse import BIN, ROOT, percentile
+from collapse import BIN, ONE_SKY, ROOT, percentile
 
 PLAN = ROOT / "scripts/capture/debris-lab.ron"
 FONT = ROOT / "assets/fonts/BarlowCondensed-SemiBold.ttf"
@@ -61,7 +61,8 @@ def one_line(text, marker, log):
 
 
 def provenance(out, result):
-    """What made the run: the build, the binaries, the recipe as the server echoed it, the plan."""
+    """What made the run: the build, the binaries, the recipe as the server echoed it, the map it played, the
+    client's plan and the server's."""
     server, client = (out / "server.log").read_text(), (out / "client.log").read_text()
     builds = {role: one_line(text, f"{role}: build: ", f"{role}.log")
               for role, text in (("server", server), ("client", client))}
@@ -73,8 +74,9 @@ def provenance(out, result):
         binaries={name: sha256(BIN / name) for name in ("overmatch-server", "overmatch")},
         build=builds["server"],
         recipe=result["recipe"],
-        plan_sha256=sha256(PLAN),
-        host="UNPRICED LOCAL REHEARSAL: " + one_line(server, HOST_MARKER, "server.log"),
+        map_digest=result["map_digest"],
+        plan_sha256=[sha256(plan) for plan in (PLAN, ONE_SKY)],
+        host="UNPRICED LOCAL RUN: " + one_line(server, HOST_MARKER, "server.log"),
         timing=TIMING,
     )
 
@@ -100,7 +102,7 @@ def label(out, frames, recipe, name, revision):
     labelled = out / "labelled"
     labelled.mkdir()
     for frame, at in frames:
-        text = (f"{name}  {revision[:10]}  {recipe['instance']} heading {recipe['heading_deg']} deg  "
+        text = (f"{name}  {revision[:10]}  {recipe['instance']}  "
                 f"t {at - frames[0][1]:.3f} s  tick cost: {TIMING}")
         subprocess.run(["magick", str(frame), "-font", str(FONT), "-gravity", "north", "-fill", "white",
                         "-undercolor", "#000000a0", "-pointsize", "24", "-annotate", "+0+12", text,
@@ -129,7 +131,7 @@ def run(args):
     if out.exists() and any(out.iterdir()):
         refuse(f"{out} is not empty; give each run its own folder")
     status = subprocess.run([str(ROOT / "scripts/perf/collapse.sh"), "--ram", str(args.recipe.resolve()),
-                             "--contact", args.contact, "--rehearsal", "--clip", str(PLAN), "--out", str(out)], cwd=ROOT).returncode
+                             "--contact", args.contact, "--clip", str(PLAN), "--out", str(out)], cwd=ROOT).returncode
     if status:
         refuse(f"the ram run failed (status {status}); logs: {out}")
     result = json.loads((out / "result.json").read_text())
@@ -206,8 +208,8 @@ def verdict(a, b):
 
 
 def admit(records):
-    """Two runs compare only under one recipe, plan and clip layout."""
-    for field in ("recipe", "plan_sha256", "clip"):
+    """Two runs compare only under one recipe, map, plan and clip layout."""
+    for field in ("recipe", "map_digest", "plan_sha256", "clip"):
         if records[0][field] != records[1][field]:
             refuse(f"runs differ in {field}: {records[0][field]} against {records[1][field]}")
 

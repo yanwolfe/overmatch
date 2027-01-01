@@ -1,6 +1,6 @@
 //! The half-size pieces a crushed chunk of bricks may leave, in the game's environment destruction
 //! (view only): up to four convex parts of it, cut apart and trimmed by planes, which the bake writes
-//! into the construction's `<id>.dressing.ron`. `overmatch::construction` draws and moves them, and
+//! to the construction's `<id>.halves.ron`. `overmatch::construction` draws and moves them, and
 //! refuses a file whose parts do not lie in their chunk.
 //!
 //! How a part looks is data ([`FILE`]); nothing here says how strong anything is.
@@ -160,10 +160,9 @@ impl Cutting {
     }
 }
 
-/// The canonical text of `construction`'s dressing, baked from the spec file `spec`: bare, and the
-/// halves of each chunk laid of units, in chunk order. `None` for a construction that holds none, whose
-/// dressing is its author's.
-pub(super) fn dressing(construction: &Construction, spec: &str) -> Result<Option<String>, String> {
+/// The canonical text of `construction`'s halves, baked from the spec file `spec`: those of each chunk laid
+/// of units, in chunk order. `None` for a construction that holds none.
+pub(super) fn text(construction: &Construction, spec: &str) -> Result<Option<String>, String> {
     let mut rows = String::new();
     let mut c = 0;
     for piece in &construction.pieces {
@@ -177,7 +176,7 @@ pub(super) fn dressing(construction: &Construction, spec: &str) -> Result<Option
         for (k, chunk) in chunks.iter().enumerate() {
             let c = (first + k).to_string();
             let mut draw = Stream::new(&[&construction.id, "halves", &c]);
-            write!(rows, "        (chunk: {c}, parts: [").expect("a string takes text");
+            write!(rows, "    (chunk: {c}, parts: [").expect("a string takes text");
             for part in CUTTING.parts(chunk, run, &mut draw) {
                 rows.push('[');
                 for corner in &part.corners {
@@ -194,8 +193,8 @@ pub(super) fn dressing(construction: &Construction, spec: &str) -> Result<Option
             "// Written by the construction bake (`tools/`, `bake-constructions`) from `{spec}` and \
              `{FILE}`.\n\
              // Do not edit: change the spec or the bake and bake again.\n\
-             // View dressing: `construction::view::Dressing`.\n\
-             (\n    skin: None,\n    crown: Bare,\n    halves: [\n{rows}    ],\n)\n"
+             // What its crushed bricks leave: `construction::view::Halves`.\n\
+             [\n{rows}]\n"
         )
     }))
 }

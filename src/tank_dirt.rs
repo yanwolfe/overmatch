@@ -150,7 +150,8 @@ fn take_up(
         let [left, right] = belts.sides.map(|side| side.speed.abs());
         let at = stands.translation().xz();
         let ground = if rubble.0.facet(at).is_some() {
-            Soil::of(table.get(&table.rubble.value))
+            // It stood in a wall until now, so none of it lies wet.
+            Soil::of(table.get(&table.rubble.value), 0.0)
         } else {
             soil(&table, &painted, at)
         };

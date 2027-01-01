@@ -1,0 +1,1289 @@
+# Hreblyn: a valley of loess and black earth in the muddy spring, drawn by hand.
+#
+#     uv run scripts/map/build_map.py scripts/map/hreblyn.toml assets/maps/hreblyn
+#
+# This file is the whole drawing; the code beside it holds only rules. Every key is required, and a
+# key the rules do not know is refused. To draw another map, copy this file and redraw it.
+#
+# Metres and degrees. x runs east, z south, y up; 0, 0 is the middle of the map. A point is [x, z].
+# A heading turns from south (+z) toward east (+x). Left and right are as you walk a line.
+# A `seed` picks one of many equally good accidents: change it to roll that one again.
+# Numbers without a stated source are taste: chosen for how the land looks and plays.
+
+[map]
+side_m = 1500
+# Heights are stored in 16 bits over this span from 0.
+height_span_m = 60
+
+# ---- The bare land ----
+
+[land]
+# A drawn line's corners are rounded over about this distance (a standard deviation).
+rounding_m = 62.4
+# How softly a valley side turns into the fields above it: the height over which the two blend.
+shoulder_m = 5
+# The crests are rounded over this distance, and at the end the whole land over the second.
+crest_rounding_m = 5
+finish_m = 4
+# Past its last point a swell runs out along its line at this rise over run.
+run_out = 0.075
+# Every swell's height varies along its crest by this share.
+swell_variation = { over_m = 110, by = 0.13, seed = 9 }
+# Unevenness of the fields: long and low before the swells are laid on, shorter after.
+field_unevenness = { over_m = 90, by = 0.7, seed = 8 }
+roll = { over_m = 45, by = 1.2, seed = 12 }
+# Nature draws no straight lines: every point of the map is shifted before the lines are read.
+bend_x = [{ over_m = 75, by = 13, seed = 4 }, { over_m = 28, by = 4, seed = 5 }]
+bend_z = [{ over_m = 75, by = 13, seed = 6 }, { over_m = 28, by = 4, seed = 7 }]
+# The fields between the swells, [x, z, height]: a smooth sheet through these points.
+fields = [
+    [-750, -750, 35.2], [0, -750, 37.2], [750, -750, 38.2],
+    [-750, 0, 35.2], [0, -200, 35.2], [750, 0, 35.2], [300, -300, 35.7],
+    [-600, 350, 33.2], [-150, 250, 32.2], [620, 480, 32.7],
+    [-750, 750, 32.2], [0, 750, 33.2], [750, 750, 34.2],
+]
+
+# How the ground rises beside a valley floor: [metres from the floor's edge, metres up]. The last
+# point must stand above the whole land, so that the fields and not the profile end the valley.
+[land.profiles]
+steep = [[0, 0], [8, 1], [70, 22], [95, 29], [300, 95]]
+mid = [[0, 0], [8, 0.7], [90, 22], [120, 31], [320, 95]]
+soft = [[0, 0], [15, 0.8], [110, 16], [150, 26], [360, 95]]
+bench = [[0, 0], [20, 0.8], [95, 5.5], [165, 18], [200, 29], [400, 95]]
+cut = [[0, 0], [4, 0.5], [55, 15], [80, 22], [112, 33], [300, 95]]
+town = [[0, 0], [12, 0.6], [75, 4.6], [135, 19], [165, 30], [340, 95]]
+
+# Swells: long low crests on the fields. `crest` is the line, `height_m` its height over the fields,
+# `left_deg` and `right_deg` the fall of the ground on either side. A tank fires over a crest from
+# the slope behind it: 4 to 5 degrees serve every gun, 6 to 7.5 only one that dips far.
+
+[[land.swell]]
+name = "west rim"
+crest = [[-642, -620], [-655, -440], [-648, -280], [-660, -90], [-650, 60], [-662, 230]]
+height_m = 6.6
+left_deg = 18
+right_deg = 4.5
+
+[[land.swell]]
+name = "tongue, west crest"
+crest = [[-236, -730], [-240, -590], [-232, -460], [-244, -320], [-236, -180], [-246, -40], [-238, 60]]
+height_m = 6.6
+left_deg = 4.6
+right_deg = 14
+
+[[land.swell]]
+name = "tongue, middle crest"
+crest = [[-62, -600], [-70, -450], [-44, -310], [-52, -160], [-24, -40]]
+height_m = 6.2
+left_deg = 4.5
+right_deg = 4.6
+
+[[land.swell]]
+name = "tongue, east crest"
+crest = [[168, -730], [186, -590], [170, -450], [196, -330], [206, -220]]
+height_m = 6.4
+left_deg = 4.6
+right_deg = 6.8
+
+[[land.swell]]
+name = "east rim"
+crest = [[596, -745], [586, -590], [600, -430], [584, -270], [550, -190]]
+height_m = 6.6
+left_deg = 12
+right_deg = 4.6
+
+[[land.swell]]
+name = "north"
+crest = [[262, -520], [340, -560], [430, -540], [520, -575]]
+height_m = 6.0
+left_deg = 4.5
+right_deg = 4.6
+
+[[land.swell]]
+name = "far north"
+crest = [[392, -748], [404, -650]]
+height_m = 5.6
+left_deg = 4.5
+right_deg = 4.5
+
+[[land.swell]]
+name = "heart"
+crest = [[300, -330], [400, -372], [500, -340]]
+height_m = 5.4
+left_deg = 4.5
+right_deg = 4.6
+
+[[land.swell]]
+name = "tip of the tongue"
+crest = [[-150, 20], [-60, 142], [50, 134], [150, 80]]
+height_m = 6.4
+left_deg = 4.6
+right_deg = 12
+
+[[land.swell]]
+name = "town hill"
+crest = [[-330, 612], [-200, 640], [-60, 648], [90, 652], [200, 640]]
+height_m = 6.6
+left_deg = 14
+right_deg = 4.6
+
+[[land.swell]]
+name = "east of the pond"
+crest = [[588, 330], [604, 400], [596, 470], [610, 520]]
+height_m = 6.4
+left_deg = 4.6
+right_deg = 14
+
+[[land.swell]]
+name = "east of the meadow"
+crest = [[480, 110], [580, 132], [690, 104]]
+height_m = 6.0
+left_deg = 4.5
+right_deg = 10
+
+[[land.swell]]
+name = "south-west block"
+crest = [[-560, 180], [-575, 280], [-520, 380], [-430, 440]]
+height_m = 6.0
+left_deg = 12
+right_deg = 4.6
+
+[[land.swell]]
+name = "far south-west"
+crest = [[-690, 640], [-590, 690], [-500, 745]]
+height_m = 5.6
+left_deg = 6.8
+right_deg = 4.6
+
+[[land.swell]]
+name = "south-east corner"
+crest = [[566, 676], [650, 644], [740, 650]]
+height_m = 5.4
+left_deg = 4.5
+right_deg = 4.6
+
+# Valleys, cut in this order. `floor` is [x, z, height, half the floor's width]; it may start
+# outside the map. `left` and `right` name the profiles of the two sides.
+
+[[land.valley]]
+name = "west"
+floor = [
+    [-330, -830, 21, 50], [-345, -640, 20, 55], [-375, -440, 18, 60], [-400, -240, 15.5, 60],
+    [-400, -100, 13.2, 60], [-395, -20, 12.6, 55], [-400, 120, 12, 50], [-360, 220, 10.5, 45],
+    [-280, 310, 9.3, 45], [-200, 372, 8.7, 45],
+]
+left = "steep"
+right = "bench"
+
+[[land.valley]]
+name = "east"
+floor = [
+    [740, -830, 28, 25], [735, -590, 24, 28], [730, -340, 19, 30], [705, -190, 16, 34],
+    [630, -80, 13.5, 34], [500, -10, 11, 34], [400, 30, 9.5, 36], [345, 120, 8, 40],
+    [335, 260, 6.2, 50], [350, 390, 5.2, 70], [370, 460, 5, 70],
+]
+left = "mid"
+right = "soft"
+
+[[land.valley]]
+name = "where the two meet"
+floor = [
+    [-290, 300, 9.2, 42], [-180, 376, 8.6, 42], [-50, 425, 8.0, 42], [110, 436, 7.2, 46],
+    [200, 428, 6.2, 56], [300, 412, 5, 72], [400, 400, 5, 70],
+]
+left = "mid"
+right = "town"
+
+[[land.valley]]
+name = "way out to the south"
+floor = [[390, 480, 4.4, 50], [415, 610, 3.4, 60], [425, 750, 2.6, 65]]
+left = "mid"
+right = "soft"
+
+[[land.valley]]
+name = "sunken lane"
+floor = [
+    [-20, -680, 38, 6], [10, -520, 32, 8], [40, -360, 27, 10], [50, -240, 24, 12],
+    [120, -120, 18.5, 14], [190, -20, 13.5, 18], [250, 100, 10, 24], [270, 250, 7.6, 30],
+    [300, 360, 5.6, 34],
+]
+left = "cut"
+right = "cut"
+
+[[land.valley]]
+name = "north-west side valley"
+floor = [[-790, -785, 29, 18], [-620, -730, 25, 20], [-480, -650, 21.5, 25], [-370, -580, 19.6, 30]]
+left = "soft"
+right = "soft"
+
+[[land.valley]]
+name = "south-west side valley"
+floor = [
+    [-790, 390, 31, 14], [-640, 480, 22, 18], [-520, 560, 15, 24], [-420, 660, 9, 30],
+    [-330, 750, 6, 36],
+]
+left = "mid"
+right = "soft"
+
+[[land.valley]]
+name = "gully in the heart"
+floor = [[365, -450, 38, 5], [385, -340, 29, 7], [405, -220, 20.5, 9], [400, -90, 13, 12], [390, 20, 9.8, 16]]
+left = "cut"
+right = "cut"
+
+[[land.valley]]
+name = "upper way in from the east"
+floor = [[790, 260, 34, 8], [640, 250, 25, 10], [520, 250, 13, 14], [420, 290, 6.6, 18]]
+left = "cut"
+right = "cut"
+
+[[land.valley]]
+name = "lower way in from the east"
+floor = [[790, 570, 32, 8], [640, 550, 19, 12], [520, 580, 8, 16], [430, 610, 3.8, 20]]
+left = "cut"
+right = "cut"
+
+[[land.valley]]
+name = "upper way in from the west"
+floor = [[-790, -210, 37, 10], [-660, -220, 29, 12], [-560, -200, 21, 14], [-450, -180, 15.2, 20]]
+left = "soft"
+right = "soft"
+
+[[land.valley]]
+name = "lower way in from the west"
+floor = [[-790, 50, 35, 12], [-640, 55, 26, 14], [-530, 70, 18.5, 16], [-430, 90, 12.6, 20]]
+left = "soft"
+right = "soft"
+
+[[land.valley]]
+name = "west gully in the tip"
+floor = [[-110, 70, 35, 5], [-150, 180, 23, 7], [-190, 280, 12, 10], [-215, 345, 8, 12]]
+left = "cut"
+right = "cut"
+
+[[land.valley]]
+name = "east gully in the tip"
+floor = [[60, 200, 31, 5], [30, 290, 20, 7], [10, 380, 8, 10]]
+left = "cut"
+right = "cut"
+
+# ---- Streams, ponds and roads, worked into the land in that order ----
+
+# A stream is a shallow bed and never a trap: its banks climb out of it within `reach_m`, and a line
+# that would lie too deep for that is refused.
+[streams]
+rounding_m = 48
+# The bed lies this far under the lowest ground beside the line; the water stands this far under it.
+bed_m = 0.75
+water_m = 0.42
+# The banks rise this much over 1.
+bank = 0.2
+# The bed is this share of the half width to each side; the water reaches this far past the half
+# width.
+bed_share = 0.5
+wet_past_m = 1.5
+# A stream digs no farther than this from its line; the edge of the dig is evened out a little past
+# it.
+reach_m = 17
+
+[[streams.stream]]
+name = "west brook"
+line = [[-330, -750], [-345, -640], [-378, -440], [-398, -250]]
+half_width_m = 2.6
+
+[[streams.stream]]
+name = "brook below the mill"
+line = [
+    [-396, -160], [-398, -20], [-396, 120], [-352, 226], [-276, 316], [-180, 382], [-50, 424],
+    [110, 432], [190, 424],
+]
+half_width_m = 2.6
+
+[[streams.stream]]
+name = "east brook"
+line = [
+    [738, -750], [732, -590], [728, -340], [700, -190], [628, -78], [500, -8], [404, 40],
+    [348, 120], [336, 260], [334, 340],
+]
+half_width_m = 2.4
+
+[[streams.stream]]
+name = "brook out"
+line = [[392, 488], [412, 610], [424, 750]]
+half_width_m = 2.6
+
+# A pond is a dam across a valley and the water that stands behind it.
+[ponds]
+# The dam's crest stands this far over the water, this far to each side of its line, and its faces
+# fall this much over 1.
+crest_m = 1.4
+crest_half_width_m = 5
+face = 0.36
+# No deeper than this anywhere: a tank wades it up to the running gear.
+deepest_m = 0.75
+
+[[ponds.pond]]
+name = "mill pond"
+# A point in the pond, and how much water would stand over the ground there.
+at = [-400, -200]
+depth_m = 1.5
+dam = [[-486, -174], [-322, -174]]
+
+[[ponds.pond]]
+name = "town pond"
+at = [330, 410]
+depth_m = 1.6
+dam = [[205, 474], [496, 474]]
+
+# Roads, laid in this order: each is cut into the hill or banked up, and joins what the earlier ones
+# left. `half_width_m` is half the width of the bed. A road that ends at another ends on that one's
+# bed, which at a bend the rounding pulls inside the drawn corner; one that ends beside a bed is
+# refused, with the place to end it.
+[roads]
+rounding_m = 48
+# The bed is held to this climb; rounding it off and joining it to its ends may add a little.
+climb_deg = 7
+# Cuts and banks rise this much over 1, and end this far from the line.
+bank = 0.42
+reach_m = 44
+# From each end, the length over which the bed comes to the height of the ground there.
+join_m = 45
+
+[[roads.road]]
+name = "town road"
+line = [
+    [-750, 428], [-690, 448], [-600, 506], [-520, 556], [-430, 556], [-340, 526], [-240, 503],
+    [-130, 492], [0, 487], [110, 478], [205, 474], [350, 474], [496, 474], [520, 520], [560, 550],
+    [660, 551], [750, 566],
+]
+half_width_m = 4.5
+passes = { carts = 3, lorries = 2, tanks = 2 }
+
+[[roads.road]]
+name = "village road"
+line = [
+    [-404, -750], [-470, -590], [-492, -430], [-503, -280], [-512, -198], [-486, -160], [-400, -174],
+    [-326, -166], [-300, -200], [-288, -280], [-262, -335], [-226, -372], [-180, -392],
+]
+half_width_m = 4
+passes = { carts = 3, lorries = 2, tanks = 2 }
+
+[[roads.road]]
+name = "village to town"
+line = [
+    [-499, -222], [-512, -60], [-502, 70], [-476, 190], [-396, 300], [-300, 392], [-215, 460],
+    [-130, 492],
+]
+half_width_m = 3.8
+passes = { carts = 3, lorries = 2, tanks = 2 }
+
+[[roads.road]]
+name = "lane"
+line = [
+    [-22, -750], [-20, -680], [-10, -560], [10, -480], [40, -360], [56, -240], [120, -120],
+    [190, -20], [248, 100], [256, 200], [228, 300], [166, 352], [128, 410], [110, 478],
+]
+half_width_m = 3.6
+passes = { carts = 3, lorries = 2, tanks = 2 }
+
+[[roads.road]]
+name = "field track"
+line = [[-180, -392], [-120, -520], [-20, -680]]
+half_width_m = 3.2
+passes = { carts = 2, lorries = 1 }
+
+[[roads.road]]
+name = "ridge track"
+line = [[-180, -392], [-138, -250], [-146, -80], [-110, 40], [10, 60], [80, 10]]
+half_width_m = 3.2
+passes = { carts = 2, lorries = 1 }
+
+[[roads.road]]
+name = "north road"
+line = [
+    [-20, -680], [120, -676], [290, -650], [430, -600], [505, -470], [540, -330], [520, -230],
+    [566, -140], [600, -60], [560, -22], [470, 8], [440, 120], [424, 220], [462, 300], [500, 380],
+    [504, 440], [488, 490],
+]
+half_width_m = 3.6
+passes = { carts = 3, lorries = 2, tanks = 2 }
+
+[[roads.road]]
+name = "meadow track"
+line = [[435, 218], [520, 250], [640, 250], [750, 262]]
+half_width_m = 3.4
+passes = { carts = 2, lorries = 1 }
+
+[[roads.road]]
+name = "upper west track"
+line = [[-499, -219], [-560, -200], [-660, -220], [-750, -210]]
+half_width_m = 3.4
+passes = { carts = 2, lorries = 1 }
+
+[[roads.road]]
+name = "lower west track"
+line = [[-502, 70], [-560, 60], [-640, 55], [-750, 50]]
+half_width_m = 3.4
+passes = { carts = 2, lorries = 1 }
+
+[[roads.road]]
+name = "hill track"
+line = [[0, 487], [24, 540], [90, 590], [190, 618], [250, 640], [236, 700], [150, 750]]
+half_width_m = 3.4
+passes = { carts = 2, lorries = 1 }
+
+# The ruts that stand in the roads when a match begins: two for every one of a road's `passes`. They are prints
+# like a tank's own, laid by the game, and as deep as their ground lets them.
+[ruts]
+# The pressure that pressed them, 255 kPa at the most. It stands in for the many carts and tanks that
+# deepen a rut, which the game has no law for.
+kpa = 255
+
+# Each kind of wheels: the width of a rut's floor, and from the middle of one to that of the other. The wall
+# has slumped so far out over so much height, the deepest a road's loess is pressed: a sheer wall would show
+# the prints' texels. A track leaves bars across the floor, so many to a metre and so high; a wheel leaves none.
+# Mud has fallen back into every rut: at the most `fallen_m` of it, from much to little in `fallen_over_m`, each rut
+# its own way; where it stands `closed` as high as that or higher there is no rut.
+# A pass strays `wander_m` to a side of the road's middle, and from there toward another place in `wander_over_m`.
+[ruts.wheels.carts]
+tread_m = 0.10
+wall_m = [0.05, 0.05]
+bars = [0, 0.0]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 1.3
+wander_m = 1.6
+wander_over_m = 24
+
+[ruts.wheels.lorries]
+tread_m = 0.20
+wall_m = [0.05, 0.05]
+bars = [0, 0.0]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 1.75
+wander_m = 1.1
+wander_over_m = 28
+
+[ruts.wheels.tanks]
+tread_m = 0.45
+wall_m = [0.07, 0.06]
+bars = [6, 0.018]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 2.5
+wander_m = 0.9
+wander_over_m = 30
+
+# ---- What stands on the land ----
+
+# The kinds. The name of a kind of building or prop is its id in prototypes.ron; `construction` is the
+# asset it resolves to, and its footprint is read from that asset.
+
+[building_kinds.house]
+construction = "town_house"
+# The ground may differ by this much between its corners before it is levelled.
+relief_m = 2.1
+# Where one stands before each door, a step from its wall, [x, z] in the construction's own frame.
+doors = [[5.6, -3], [5.6, 3], [-5.6, -1]]
+
+[building_kinds.hall]
+construction = "hall_1"
+relief_m = 2.6
+doors = [[0, 9], [0, -9]]
+
+# A prop stands on the land as it is, where the ground under all of it lies between the two heights `relief_m`
+# over the ground at its origin. A leg may run into a rising bank; it may not hang over a falling one. What
+# stands `beside` it is a kind of its own that nothing joins to it: drawn in the same frame, it is set up with
+# it.
+# A fence's panel asks for level ground, so that no two side by side step by more than a sixth of their height:
+# a fence stops at a bank.
+
+[prop_kinds.pole]
+construction = "pole_1"
+beside = []
+relief_m = [-0.3, 0.3]
+
+[prop_kinds.leaning_pole]
+construction = "pole_3"
+beside = []
+relief_m = [-0.4, 0.4]
+
+[prop_kinds.braced_pole]
+construction = "pole_2"
+beside = []
+relief_m = [-0.3, 1.4]
+
+[prop_kinds.wattle]
+construction = "wattle_1"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.broken_wattle]
+construction = "wattle_2"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.stakes]
+construction = "stakes_1"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.leaning_stakes]
+construction = "stakes_2"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.stakes_gate]
+construction = "stakes_gate_1"
+beside = ["stakes_gate_post"]
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.stakes_gate_post]
+construction = "stakes_gate_post_1"
+beside = []
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.sweep_well]
+construction = "sweep_well_1"
+beside = ["well_curb"]
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.well_curb]
+construction = "well_curb_1"
+beside = []
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.firewood]
+construction = "firewood_1"
+beside = []
+relief_m = [-0.06, 0.25]
+
+[prop_kinds.wagon]
+construction = "wagon_1"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.broken_wagon]
+construction = "wagon_2"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.covered_wagon]
+construction = "covered_wagon_1"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.carried_out_1]
+construction = "furniture_1"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.carried_out_2]
+construction = "furniture_2"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.carried_out_3]
+construction = "furniture_3"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.yard_table]
+construction = "yard_table_1"
+beside = []
+relief_m = [-0.08, 0.15]
+
+[prop_kinds.round_straw_stack]
+construction = "straw_stack_2"
+beside = []
+relief_m = [-0.3, 0.35]
+
+[prop_kinds.hay_rest]
+construction = "hay_rest_1"
+beside = []
+relief_m = [-0.12, 0.3]
+
+# A tree is one of its kind's shapes, by lot. Each is a baked construction, whose name is also its id in
+# prototypes.ron, and stands here with how far its twigs reach from the middle of its trunk (measured on its
+# kites). `water_m` is how near to water the kind stands.
+
+[tree_kinds.poplar]
+shapes_m = { poplar_1 = 2.8, poplar_2 = 3.1, poplar_3 = 2.9 }
+water_m = 3
+
+[tree_kinds.willow]
+shapes_m = { willow_1 = 3.5, willow_2 = 3.5, willow_3 = 2.7 }
+water_m = 0.6
+
+[tree_kinds.fruit]
+shapes_m = { fruit_1 = 4.2, fruit_2 = 3.7 }
+water_m = 3
+
+[tree_kinds.linden]
+shapes_m = { linden_1 = 6.4, linden_3 = 6.3 }
+water_m = 3
+
+[placing]
+# The accidents of a street, a row or a wood come from this seed and its own name, those of an
+# orchard from its building's place: a change to one entry rolls no other again.
+seed = 21
+# Ground less than this above the water is wet.
+damp_m = 0.2
+
+# Distances to a road are in half widths of that road, from its middle: 1 is the edge of the bed.
+
+[buildings]
+from_map_edge_m = 35
+from_water_m = 6
+apart_m = 5.5
+# Each building's ground is levelled, and blended into the land over this distance.
+apron_m = 6
+# No plot may make a slope steeper than this, or than the steepest already under it and its apron.
+steepest_deg = 19
+# No plot reaches into a road: ground within this belongs to the road.
+road_bed = 1.02
+# A yard stands on the nearest free place to where it is drawn, at most this far away; the program
+# names one that had to move.
+yard_moves_m = 39
+
+# Streets: as many buildings as fit along a stretch of road, on both sides.
+[streets]
+# The first building stands within this of the stretch's start.
+first_m = 8
+# This share turn their gable to the road, and stand this much farther back.
+gable_share = 0.3
+gable_back_m = 1.4
+# A building with no room steps back by these before its place stays empty.
+step_back_m = [0, 3, 6, 10]
+# How far a building stands out of line with the road (a standard deviation).
+askew_deg = 3
+
+# Settlements, built in this order, and in each its yards before its streets: the earlier ones have
+# first choice of the ground. `every_m` is from one building to the next along the road, `back_m`
+# from the road's middle to the building's: each between the two numbers.
+
+[[settlement]]
+name = "town"
+yards = [
+    # The town's one big house, on its square.
+    { kind = "hall", at = [60, 512], heading_deg = 181.5, from_road = 2.25 },
+]
+streets = [
+    { kind = "house", road = "town road", start = [-196, 498], end = [196, 474], every_m = [19, 32], back_m = [13.5, 19] },
+    { kind = "house", road = "hill track", start = [4, 498], end = [176, 614], every_m = [19, 27], back_m = [13, 15] },
+    { kind = "house", road = "lane", start = [118, 440], end = [196, 330], every_m = [25, 38], back_m = [13, 16] },
+]
+
+[[settlement]]
+name = "village"
+yards = []
+streets = [
+    { kind = "house", road = "village to town", start = [-505, -90], end = [-484, 165], every_m = [34, 52], back_m = [15, 20] },
+    { kind = "house", road = "lower west track", start = [-520, 66], end = [-620, 56], every_m = [34, 52], back_m = [14, 17] },
+    { kind = "house", road = "village road", start = [-497, -330], end = [-496, -225], every_m = [34, 52], back_m = [15, 19] },
+]
+
+[[settlement]]
+name = "mill"
+# The mill stands under the mill pond's dam, near its east end, and its shed by the west end.
+yards = [
+    { kind = "house", at = [-345, -150], heading_deg = 90, from_road = 1.5 },
+    { kind = "house", at = [-512, -156], heading_deg = 80, from_road = 1.5 },
+]
+streets = []
+
+[[settlement]]
+name = "estate farm"
+yards = [
+    { kind = "house", at = [398, -642], heading_deg = 74.5, from_road = 1.75 },
+    { kind = "house", at = [424, -646], heading_deg = 74.5, from_road = 1.75 },
+    { kind = "house", at = [384, -599], heading_deg = -11.5, from_road = 1.75 },
+    { kind = "house", at = [435, -560], heading_deg = 57.5, from_road = 1.75 },
+    { kind = "house", at = [457.5, -578.5], heading_deg = 57.5, from_road = 1.75 },
+]
+streets = []
+
+[[settlement]]
+name = "northern crossroads"
+yards = [
+    { kind = "house", at = [-60, -647], heading_deg = 5.5, from_road = 1.5 },
+    { kind = "house", at = [8, -650], heading_deg = 5.5, from_road = 1.5 },
+    { kind = "house", at = [14, -704], heading_deg = 91.5, from_road = 1.5 },
+]
+streets = []
+
+# Things people set up out of doors, placed after the buildings and before the trees.
+[props]
+from_map_edge_m = 3
+# From a road's middle, in its half widths.
+from_road = 1.1
+from_water_m = 1.5
+from_wall_m = 0.8
+# Where one road comes out on another, a tank cuts the corner.
+from_junction_m = 13
+# Single things, before all others: each stands where it is drawn, or the program refuses it. `heading_deg`
+# turns the thing's +z from south toward east. A well's curb lies on its +x; each stands in a house's yard, where
+# no plough comes.
+by_hand = [
+    { kind = "sweep_well", at = [-518, 39], heading_deg = 5 },
+    { kind = "sweep_well", at = [-602, 67], heading_deg = -90 },
+    { kind = "sweep_well", at = [2, 471], heading_deg = -85 },
+    { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
+    { kind = "sweep_well", at = [5, -660], heading_deg = 6 },
+    # The village's street, where those who left loaded up: on the verge between the road and the fences.
+    { kind = "covered_wagon", at = [-498.2, 16.9], heading_deg = 5 },
+    { kind = "broken_wagon", at = [-490.2, 93.9], heading_deg = 190 },
+    { kind = "carried_out_1", at = [-515.2, -98.7], heading_deg = 87 },
+    { kind = "carried_out_2", at = [-496.5, 38.7], heading_deg = -84 },
+    { kind = "carried_out_3", at = [-502, -75.2], heading_deg = -91 },
+    { kind = "wagon", at = [-490.8, -367.3], heading_deg = -5 },
+    { kind = "carried_out_1", at = [-493.4, -319.4], heading_deg = -94 },
+    { kind = "broken_wagon", at = [-356.7, -170.5], heading_deg = 103 },
+    # The village's stacks of straw, beside those that its yards draw by lot.
+    { kind = "round_straw_stack", at = [-544.93, -30.74], heading_deg = 20.29 },
+    { kind = "round_straw_stack", at = [-477.27, -81.75], heading_deg = 181.44 },
+    { kind = "round_straw_stack", at = [-468.17, 49.59], heading_deg = -17.2 },
+    { kind = "round_straw_stack", at = [-618.37, 17.72], heading_deg = -82.24 },
+]
+
+# Lines of poles. One follows its `stretches` in their order, each from `start` to `end` along a road and
+# `off_m` to that side of its middle as one walks. `every_m` is from pole to pole, and varies by the share
+# `uneven`; each stands out of line by `stray_m` (a standard deviation) and `missing` of them are gone. A
+# pole with no room moves along the line by the first of `steps_m` that finds it some.
+# `kinds` gives the share of each kind. `braced`, whose leg is on its +x, stands where the line bends by
+# more than `bend_deg` and where it ends; `goes_on` says of its start and of its end that it runs on there,
+# off the map.
+[[props.line]]
+name = "along the town road"
+kinds = { pole = 0.88, leaning_pole = 0.12 }
+braced = "braced_pole"
+bend_deg = 9
+goes_on = [true, true]
+every_m = 45
+uneven = 0.12
+steps_m = [0, 3, -3, 6, -6, 9, -9, 12]
+stray_m = 0.2
+missing = 0.06
+stretches = [
+    { along = "town road", start = [-750, 428], end = [-232, 502], side = "right", off_m = 14.5 },
+    { along = "town road", start = [-232, 502], end = [496, 474], side = "right", off_m = 5.9 },
+    { along = "town road", start = [496, 474], end = [750, 566], side = "right", off_m = 14.5 },
+]
+
+[[props.line]]
+name = "to the village"
+kinds = { pole = 0.88, leaning_pole = 0.12 }
+braced = "braced_pole"
+bend_deg = 9
+goes_on = [false, false]
+every_m = 45
+uneven = 0.12
+steps_m = [0, 3, -3, 6, -6, 9, -9, 12]
+stray_m = 0.2
+missing = 0
+stretches = [
+    { along = "village to town", start = [-150, 482], end = [-505, -95], side = "left", off_m = 5.4 },
+]
+
+# Fences along the streets, on the line `off_m` from the road's middle. Each house has its own before its
+# plot, which reaches half way to the next house and `plot_m` at the most: one of `fences` by its share, or
+# none by what is left over. An opening `opening_m` wide, or a gate, is `beside_m` along the road from the
+# house's middle, where no prop stands within `clear_m` of it.
+# Panels stand `apart_m` from each other, at least `least_run` in a row unless the plot has no room for so
+# many. To one side of its opening a fence is whole, or, by the share of `gap`, one piece of it is gone, so many
+# panels long, fewest and most.
+[props.fronts]
+plot_m = 17
+beside_m = [5, 7.5]
+opening_m = 3.2
+clear_m = 2.5
+apart_m = 0.03
+least_run = 3
+gap = { share = 0.3, panels = [2, 4] }
+front = [
+    { settlement = "village", road = "village to town", off_m = 7.4, fences = { woven = 0.5, stakes = 0.4 } },
+    { settlement = "village", road = "lower west track", off_m = 6.6, fences = { woven = 0.6, stakes = 0.25 } },
+    { settlement = "village", road = "village road", off_m = 7.4, fences = { woven = 0.6, stakes = 0.25 } },
+    { settlement = "town", road = "town road", off_m = 7.2, fences = { stakes = 0.6, woven = 0.1 } },
+    { settlement = "town", road = "hill track", off_m = 6.4, fences = { stakes = 0.5, woven = 0.25 } },
+    { settlement = "town", road = "lane", off_m = 6.5, fences = { stakes = 0.5, woven = 0.25 } },
+]
+
+# A fence is made of `panels`, each kind by its share and `alike` of them, fewest and most, in a row. One of
+# `broken`, which fall off toward their +z, stands where it breaks off. One of `gates` stands in its opening;
+# without any that is a gap.
+[props.fronts.fences.woven]
+panels = { wattle = 1 }
+alike = [1, 1]
+broken = ["broken_wattle"]
+gates = []
+
+[props.fronts.fences.stakes]
+panels = { stakes = 0.6, leaning_stakes = 0.4 }
+alike = [2, 5]
+broken = []
+gates = ["stakes_gate"]
+
+# What stands in the yards of a street's houses, in this order: of each entry a house has one of `kinds`, by its
+# share, or none by what is left over. It stands at the first of `tries` places drawn by lot that has room in the
+# house's plot and lies `off_way_m` from the way to its door.
+[props.yards]
+tries = 40
+off_way_m = 0.5
+# Before one of the house's walls, its back to it and `off_wall_m` from what the house covers.
+at_walls = [
+    { settlements = ["village", "town"], kinds = { firewood = 0.55 }, off_wall_m = [0.8, 1.1] },
+    { settlements = ["village"], kinds = { yard_table = 0.25 }, off_wall_m = [0.8, 1.4] },
+]
+# So far from the house's middle along the road, to either side, and so far away from the road, along the road give
+# or take `stray_deg`.
+loose = [
+    { settlements = ["village"], kinds = { round_straw_stack = 0.22, hay_rest = 0.22 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
+    { settlements = ["village", "town"], kinds = { wagon = 0.22, broken_wagon = 0.1 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 },
+]
+
+[trees]
+from_map_edge_m = 10
+# From a road's middle: this many half widths, and this many more for each metre of the crown.
+from_road = 1.4
+from_road_per_crown_m = 0.075
+# From a building's wall: this much, and this share of the crown.
+from_wall_m = 0.8
+from_wall_crowns = 0.8
+from_prop_m = 2
+# Two trees stand at least this share of their two crowns apart, unless their entry says otherwise.
+apart_crowns = 0.85
+# No tree stands on ground steeper than this, unless its entry asks for less.
+steepest_deg = 30
+# From tree to tree the spacing of a row varies by this share.
+row_uneven = 0.15
+
+# Open ground, where no tree stands: a strip `across_m` wide and between the two distances `ahead_m`
+# from `at`, along `heading_deg`. On these two the thirty tanks of the battle scene stand and fire:
+# ANCHOR_XZ and AXIS_HEADING_DEG in `src/tank/battle.rs` must say the same place and heading.
+open = [
+    { at = [170, -540], heading_deg = 40, across_m = 24, ahead_m = [-20, 65] },
+    { at = [170, -540], heading_deg = 40, across_m = 330, ahead_m = [60, 345] },
+]
+
+# Rows along a road or a stream, planted in this order. `every_m` is from tree to tree, `off_m` from
+# the line; each tree stands out of line by `stray_m` (a standard deviation) and `missing` of them
+# are gone. `sides` is "both", "left" or "right". The poplars stand on the skyline, where an even row reads as
+# posts: a winter of war has burnt three trees in ten, and the rest never stood to a line.
+row = [
+    { name = "avenue, west", kind = "linden", along = "town road", start = [-742, 430], end = [-252, 506], sides = "both", every_m = 17, off_m = 8.6, stray_m = 0.5, missing = 0.1 },
+    { name = "avenue, east", kind = "linden", along = "town road", start = [520, 520], end = [742, 564], sides = "both", every_m = 19, off_m = 8.4, stray_m = 0.5, missing = 0.1 },
+    { name = "poplars on the ridge", kind = "poplar", along = "ridge track", start = [-172, -372], end = [-146, -90], sides = "right", every_m = 11, off_m = 6.4, stray_m = 0.9, missing = 0.3 },
+    { name = "poplars in the north", kind = "poplar", along = "north road", start = [300, -648], end = [498, -486], sides = "both", every_m = 12, off_m = 6.6, stray_m = 0.9, missing = 0.3 },
+    { name = "willows, west brook", kind = "willow", along = "west brook", start = [-330, -750], end = [-398, -250], sides = "both", every_m = 16, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
+    { name = "willows below the mill", kind = "willow", along = "brook below the mill", start = [-396, -160], end = [190, 424], sides = "both", every_m = 17, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
+    { name = "willows, east brook", kind = "willow", along = "east brook", start = [738, -750], end = [334, 340], sides = "both", every_m = 22, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
+    { name = "willows, brook out", kind = "willow", along = "brook out", start = [392, 488], end = [424, 750], sides = "both", every_m = 15, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
+]
+
+# Trees round the ponds, as many as fit up to `count`.
+[trees.shores]
+kind = "willow"
+count = 34
+apart_m = 11
+from_water_m = [1.2, 4.5]
+# The water beside it must be a pond's: open water this near, farther than `from_stream_m` from
+# every stream's line.
+from_pond_m = 5
+from_stream_m = 12
+steepest_deg = 16
+
+# A few fruit trees in two rows beside most buildings of one kind.
+[trees.orchards]
+beside = "house"
+kind = "fruit"
+share = 0.72
+# Fewest and most trees, how far the middle of them stands from the building, and from tree to tree.
+trees = [2, 4]
+away_m = 13
+every_m = 7.5
+stray_m = 0.3
+steepest_deg = 12
+
+# Woods, as many trees as fit up to `count`, on ground whose slope and distance from the map's edge
+# lie between the two numbers. `patches` breaks them up: trees stand where it is above `patch_over`.
+# `from_road` is in half widths; `stray_m` moves each tree off the ground point it was drawn at.
+[[trees.wood]]
+name = "woods on the steep"
+kind = "linden"
+count = 150
+apart_m = 8
+slope_deg = [11, 27]
+from_map_edge_m = [0, 750]
+patches = { over_m = 20, by = 1, seed = 31 }
+patch_over = 0.55
+from_road = 3
+stray_m = 0.7
+
+[[trees.wood]]
+name = "woods at the edge"
+kind = "linden"
+count = 70
+apart_m = 8
+slope_deg = [0, 20]
+from_map_edge_m = [12, 60]
+patches = { over_m = 26, by = 1, seed = 37 }
+patch_over = 0.35
+from_road = 3
+stray_m = 0
+
+# Trees standing alone on open level ground.
+[trees.single]
+count = 24
+# The share of each kind.
+kinds = { linden = 0.6, fruit = 0.4 }
+from_map_edge_m = 100
+steepest_deg = 5
+from_tree_m = 55
+from_building_m = 50
+
+# Start points: a lattice of `a_side` by `a_side`, the outermost `lattice_from_map_edge_m` from the
+# edge. Each moves at most `moves_m` east or west, and as much north or south, to the best clear
+# place.
+[starts]
+a_side = 6
+lattice_from_map_edge_m = 60
+moves_m = 108
+# So that no start has the edge at its back.
+from_map_edge_m = 38
+from_water_m = 14
+# `check_map.py` asks for 10 m from any object, a tree's trunk included.
+from_tree_m = 10.5
+# From the circle round the building's footprint.
+from_building_m = 17
+# The best place has the least slope over `level_deg`, where a metre moved counts as
+# `moved_deg_per_m`.
+level_deg = 3
+moved_deg_per_m = 0.02
+# From every other start point. The game wants 200 m between a new tank and the living ones.
+apart_m = 203
+# A start point steeper than this is no start point.
+steepest_deg = 9
+
+# ---- The ground's picture ----
+
+# What lies where: ploughed field everywhere, and over it grass (last year's, dead), mud, and the
+# pale earth of the subsoil, called `road` on the beds, `yard` round the houses, `floor` under them
+# and `slope` where steep ground is bare.
+# A pair [none, full] is a fade: nothing at the first number, everything at the second.
+# `ragged` breaks up an edge by adding its waves to the fade.
+[paint]
+# A place's height over the lowest ground within this distance says how much of a hollow it is.
+hollow_within_m = 70
+# A ground with less than this share of a spot is left out there: each ground drawn costs time.
+least_share = 0.04
+
+# Strip fields: blocks, each ploughed along its hill in strips of one width, some left in old grass.
+[paint.strips]
+blocks = 34
+seed = 5
+bend = { over_m = 40, by = 9, seed = 61 }
+widths_m = [11, 15, 21]
+fallow_share = 0.27
+fallow_seed = 8
+# The baulk, a strip of old turf that no plough comes to, wherever two ways of ploughing meet. Its width
+# wanders between these two.
+baulk_m = [1.6, 2.2]
+baulk_wander = { over_m = 5, by = 0.5, seed = 62 }
+
+[paint.grass]
+# Meadow: level ground low in its hollow and low on the map. High hollows are folds of the fields.
+meadow_hollow_m = 3.2
+meadow_slope_deg = 7
+meadow_under_m = 24
+# Too steep to plough, and the strip beside a bank that the plough leaves.
+over_deg = 9
+bank_deg = 13
+beside_bank_m = 5
+# The verge of every road, in half widths of the bed.
+verge = [1, 1.95]
+# Plough and feet go round a fence, a pole or a well by a step.
+round_props_m = 0.75
+
+[paint.pale]
+# The bed, in half widths, and how far from its middle pale earth still counts as the road's.
+bed = [1.05, 0.83]
+bed_reach = 1.15
+# Bare slopes, covered in patches about `slope_cover`.
+slope_deg = [17, 20]
+slope_cover = 0.6
+slope_ragged = { over_m = 7, by = 0.5, seed = 63 }
+# Beside a road, within this many half widths, its cuts and banks are bare at less.
+cutting_within = 4
+cutting_deg = [10, 14]
+
+# What people make of the ground round their houses.
+[paint.yards]
+# A house's plot is turf, which no plough comes to: beside a street from the road to `behind_m` past the
+# house, and as far along it as its fence; round a house drawn by hand, `round_m` from its walls. `border`
+# is how far a spade strays.
+behind_m = 9
+round_m = 10
+border = { over_m = 5, by = 0.4, seed = 71 }
+# Its ways are worn bare: from the road through the opening of the fence to the door, along the wall that the door
+# is in, and from the door to the nearest of the props that people go to. A house drawn by hand has one to the
+# road and one to the next such house, where they are no farther off than this.
+to_road_m = 45
+to_next_m = 45
+goes_to = ["well_curb"]
+# The way along the wall ends so far to a side of the door; past that grass and old straw stand at the wall.
+doorstep_m = 2.5
+# How far to a side of its middle a way is bare, and where the turf begins, `ragged` by so much of a share.
+way_m = [2.4, 0.6]
+way_ragged = { over_m = 2.4, by = 0.3, seed = 72 }
+# From the ways out to this distance the turf is thin: bare in patches, `thin` of it on the mean beside a way.
+thin = 0.35
+thin_m = [10, 1]
+thin_ragged = { over_m = 1.8, by = 0.5, seed = 73 }
+
+# How far wheels, hooves and feet have churned the pale earth, 1 being a road's bed: a yard's ways, and more of it
+# at the doors and where one comes in, none from `doors_m` on and all of it so near.
+[paint.worked]
+yard = 0.3
+doors = 0.75
+doors_m = [6, 1.5]
+
+[paint.mud]
+# Round the water, never farther than `water_reach_m`.
+from_water_m = [25, 5]
+water_ragged = { over_m = 9, by = 0.3, seed = 3 }
+water_reach_m = 30
+# In hollows, by the height over the hollow's lowest ground, on level ground low on the map.
+hollow_m = [1.43, 0.33]
+hollow_ragged = { over_m = 12, by = 0.35, seed = 65 }
+hollow_slope_deg = 4
+hollow_under_m = 30
+# Mud runs off a slope; softening the picture spreads a little back, and none stays over
+# `never_over_deg`.
+slope_deg = [5.2, 4.5]
+never_over_deg = 5.3
+# A road through a hollow is churned, up to this share of its bed.
+road_hollow_m = [1.44, 0.54]
+road_ragged = { over_m = 8, by = 0.5, seed = 66 }
+road_share = 0.6
+
+# Last year's sedge stands in that mud in islands some 2 to 8 m across, about a third of it: turf like all old
+# grass, with tall tufts round their edges. None on a road's bed, nor nearer to open water than this.
+[paint.mud.islands]
+from_water_m = [4, 5.5]
+# Few at the bottom of a hollow, more the higher a place lies over it. `stands` is how much there is before
+# `ragged` adds its waves: -1 leaves the islands 15 % of the mud and 0.15 leaves them 40 (DERIVED: the waves
+# together spread by 1.46, and an island is where the sum passes a half).
+hollow_m = [0.4, 1.7]
+stands = [-1.0, 0.15]
+ragged = [{ over_m = 1.8, by = 1.4, seed = 111 }, { over_m = 1.3, by = 0.4, seed = 112 }]
+
+# Which grounds each channel of terrain_masks.png carries: `surface.ron` says which picture and which
+# soil a channel is. The game draws its base where all three are empty, so a ground named nowhere, the
+# grass, wears the base. Road beds, yards, floors and cut banks are the same bare loess.
+[masks]
+red = ["field"]
+green = ["road", "yard", "floor", "slope"]
+blue = ["mud"]
+
+# ---- Last year's grass ----
+
+# What the winter left of the grass, wherever the ground's picture has grass: where it still stands tall,
+# where a hand high, and how pale or dark the mat is that lies everywhere.
+[straw]
+# The game multiplies the colour of the grass, and of the bare slopes in it, by the mat's tone. This is its
+# mean over all grass: the colour was judged right through tufts that darkened it to this.
+mean_tone = 0.89
+# Fewer tall tufts a square metre than this are left out: a tile that holds any costs time.
+least_tall = 0.25
+
+# What a full channel of terrain_straw.png stands for: tufts a square metre, and metres.
+[straw.white]
+tall = 6
+height_m = 0.6
+short = 3.5
+
+# What tufts take from the mat under them, all of it from so many a square metre on.
+[straw.shade]
+tall = 0.33
+tall_from = 3.5
+short = 0.2
+short_from = 3.5
+
+# Where feet and wheels have pressed the grass down: a step beside the roads, whose verge is where it stands
+# thickest, wider round the yards, and this far round what was set down on it and only rests there.
+[straw.trodden]
+from_road_m = [1.2, 0]
+from_yard_m = [7, 1]
+round_loose_m = 0.4
+ragged = { over_m = 2.5, by = 0.3, seed = 80 }
+
+# The strip of old grass along bare earth. Never a row: its width wanders, never under the spot and a half
+# below which the picture would lose it, and stretches are missing. `stands` is how much of it is there before
+# `gaps` adds its waves: at 1 half of an edge is whole, and the waves leave about a seventh of it bare, the slow
+# ones in stretches of some 20 m and the quick ones in breaks between them. Over its width it `rises` to its
+# thickest a little way in and `thins` out into the flat grass, its tufts shorter where they are few.
+[straw.edge]
+width_m = [2, 4.6]
+wander = { over_m = 3.5, by = 0.5, seed = 81 }
+stands = 1.0
+gaps = [{ over_m = 6, by = 0.76, seed = 103 }, { over_m = 1.8, by = 0.54, seed = 82 }]
+rises = [-0.15, 0.25]
+thins = [1.25, 0.4]
+# A lone tuft's height, as a share of those in the thick of the strip.
+lone_height = 0.62
+
+# What stands where, at its thickest: tufts a square metre and their height.
+[straw.stands]
+# The ditch and verge of a road, the strip the plough leaves, and round wet ground, where it is tallest.
+road = { tufts = 4.5, height_m = 0.38 }
+field = { tufts = 5.5, height_m = 0.44 }
+water = { tufts = 4.5, height_m = 0.50 }
+# Old borders between plots, where grass lies on both sides.
+border = { tufts = 4.5, height_m = 0.42 }
+# Banks too steep to plough: thinner, since much of the map is bank and tufts close by are dear to draw.
+bank = { tufts = 4, height_m = 0.31 }
+# At the foot of trunks and walls, and the old patches.
+foot = { tufts = 6, height_m = 0.42 }
+patch = { tufts = 5, height_m = 0.36 }
+
+# This share of the old borders is left.
+[straw.border]
+kept = 0.4
+seed = 83
+
+# A bank is covered in patches, drawn out down the slope over `drawn_m`: `cover` is how much is there before
+# `ragged` adds its waves, so at 0 half of a bank is bare.
+[straw.bank]
+slope_deg = [11, 16]
+cover = 0.0
+ragged = [
+    { over_m = 9, by = 0.45, seed = 84, drawn_m = 25 },
+    { over_m = 1.8, by = 0.45, seed = 85, drawn_m = 9 },
+]
+
+# How far round a trunk no scythe comes, and by how much of its crown more; and along a wall. The edge of
+# it is so soft. And how far round a fence, a pole or a well, to the middle of its edge.
+[straw.foot]
+trunk_m = 0.8
+per_crown = 0.2
+wall_m = 1.2
+edge_m = 0.8
+prop_m = 1.05
+
+# How damp the mat is decides its tone. Everything here adds to the damp or takes from it, by so much: 0 is
+# the middle, and the patches alone spread it by about 1.
+[straw.mat]
+# Water gathers in hollows and at the foot of slopes: how far a place lies under the mean of the land
+# within these metres of it, a ditch by the lesser and a dell by the greater, wholly in a hollow at this
+# share of them.
+hollow_reach_m = [6, 25]
+hollow_whole = 0.06
+hollow = 0.7
+# For every metre in one that a slope falls to the south, it is this much drier.
+sunny = 0.9
+# Round wet ground and open water, and where the grass is trodden into the earth.
+from_wet_m = [18, 2]
+wet = 0.6
+trodden = 0.9
+# Patches of three sizes, the `broad` ones about 60 m wide, the others 16 and 5, each drawn out over
+# `drawn_m` down the slope or along old furrows, so that they follow the land. Longer ones look like wind on
+# sand.
+broad = { over_m = 14, by = 0.6, seed = 90, drawn_m = 28 }
+patches = [
+    { over_m = 3.6, by = 0.7, seed = 91, drawn_m = 10 },
+    { over_m = 1.2, by = 0.65, seed = 92, drawn_m = 4.5 },
+]
+# From where on a slope draws patches out.
+drawn_slope_deg = [0.5, 6]
+# In some places the mat is broken: there `patches` and the water's lines are strong and their edges crisp.
+# Where it is whole they are `whole` times as strong, and soft.
+broken = { over_m = 10, by = 0.5, seed = 94 }
+whole = 0.6
+# Where the plough may once have come: up to `paint.grass.over_deg`, ending within so many degrees of it.
+# There every strip is as damp as its lot says, and old ploughland has lines along its furrows: a spot is
+# 1.5 m, so a line is a few of them. They `fades` out and return.
+arable_within_deg = 2.5
+strips = { by = 0.5, seed = 95 }
+furrows = { over_m = 1.1, by = 0.8, seed = 96, fades = { over_m = 9, by = 0.6, seed = 97 } }
+# On banks cattle have trodden level paths, one above the other: `over_m` is metres of height.
+treads_deg = [8, 13]
+treads = { over_m = 0.2, by = 0.55, seed = 100, fades = { over_m = 11, by = 0.7, seed = 101 } }
+# For one unit of damp the mat is darker by about this share. Over `earth.over` wet earth shows through and
+# takes up to `earth.by` more: `least` of that at first, where straw still lies on it, and all where it is
+# `bare_after` damper still. One tone over a whole patch would look like a cloud's shadow. As far under 0 as
+# `dry.over` dry straw lies flat and gives `dry.by`. Both edges are from so crisp to so soft, in units of
+# damp.
+# The aim is how light varies in seven photographs of meadows between December and April, over the mean:
+# MEASURED in their middle 0.25 between blocks of 1 m, 0.23 of 3 m and 0.15 of 8 m, without their change with
+# distance. The picture is held against it without the mean of the 60 m round each block.
+damp_darkens = 0.1
+earth = { over = 1.0, by = 0.52, least = 0.65, bare_after = 2.5 }
+dry = { over = 1.0, by = 0.2 }
+edge = [0.15, 1]
+
+# Water runs down over ground a little `rough`. Where as much slope as `drained_m2` drains through a spot
+# there is a line of wet earth, soaked so far to each side and `by` damp in its middle.
+[straw.mat.runnels]
+rough = { over_m = 3, by = 0.12, seed = 93 }
+seed = 102
+drained_m2 = [180, 1100]
+soaks_m = 1.4
+slope_deg = [4, 9]
+by = 2
+
+# Short tufts, the least of them and the tallest. A square metre has so many everywhere, and so many more
+# where they gather, in clusters a few metres wide: they stand near the camera alone (`short.ends_m` in
+# `assets/terrain/tufts.ron`), and wider gaps than that would leave whole views of open grass without.
+[straw.short]
+height_m = [0.13, 0.22]
+everywhere = 0.4
+clustered = 2.4
+clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 3.5, by = 0.35, seed = 99 }]
+
+# A few old patches that nobody mowed or grazed, ovals on open meadow.
+[[straw.patch]]
+at = [-40, 160]
+long_m = 14
+wide_m = 6
+heading_deg = 40
+
+[[straw.patch]]
+at = [-412, 232]
+long_m = 24
+wide_m = 9
+heading_deg = 16
+
+[[straw.patch]]
+at = [-467, -67]
+long_m = 17
+wide_m = 8
+heading_deg = -30
+
+[[straw.patch]]
+at = [-472, -377]
+long_m = 28
+wide_m = 7
+heading_deg = -10
+
+[[straw.patch]]
+at = [272, 191]
+long_m = 20
+wide_m = 11
+heading_deg = -19
+
+[[straw.patch]]
+at = [436, 525]
+long_m = 13
+wide_m = 7
+heading_deg = 110
+
+[[straw.patch]]
+at = [-103, 370]
+long_m = 22
+wide_m = 8
+heading_deg = 75
