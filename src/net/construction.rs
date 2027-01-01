@@ -459,7 +459,8 @@ mod tests {
     /// A seam foot is admitted where the construction's site built one and only there, so the record
     /// a replica derives from names no joint its site lacks. Fixture: the shipped house on level
     /// ground for a foot its site did not build, the footed wall on its slope for one it did.
-    /// Mutants: the gate reading the kind's level ground; the gate refusing every seam foot.
+    /// Mutants: the gate reading the kind's level ground; the gate refusing every seam foot; a chunk of
+    /// wood admitted as crushed, whose rubble is none.
     #[test]
     fn a_peer_entry_the_map_cannot_hold_is_refused_at_receipt() {
         let (kind, grid, pose) = crate::construction::tests::footed_wall();
@@ -480,18 +481,22 @@ mod tests {
             [built],
             "a seam foot its site built reaches the record"
         );
-        let (unbuilt, chunk) = {
+        let (unbuilt, chunk, wood) = {
             let mut app = replica();
             let mut sites = app.world_mut().query::<&Breakage>();
             let site = sites.iter(app.world()).next().unwrap();
             let layout = &site.kind.layout;
-            (0..layout.record_joints())
+            let wood = (0..layout.chunks.len())
+                .find(|&c| !layout.laid_of_units(c))
+                .expect("fixture: a chunk of timber");
+            let (unbuilt, chunk) = (0..layout.record_joints())
                 .map(|w| RecordJoint(u16::try_from(w).unwrap()))
                 .find_map(|w| match layout.recorded(w) {
                     Recorded::Foot(c) if site.live.structure.foot(c).is_none() => Some((w, c)),
                     _ => None,
                 })
-                .expect("fixture: a chunk whose site built no seam foot")
+                .expect("fixture: a chunk whose site built no seam foot");
+            (unbuilt, chunk, u16::try_from(wood).unwrap())
         };
         let max = RecordJoint(u16::MAX);
         let lay = Lay::of(Vec3::ZERO, Quat::IDENTITY);
@@ -512,6 +517,10 @@ mod tests {
             (
                 entry(Event::Crushed(u16::MAX, lay, level), 5),
                 EntryError::OutsideLayout(1, Event::Crushed(u16::MAX, lay, level)),
+            ),
+            (
+                entry(Event::Crushed(wood, lay, level), 5),
+                EntryError::NoUnits(1, wood),
             ),
             (
                 entry(Event::Crushed(0, unturned, level), 5),

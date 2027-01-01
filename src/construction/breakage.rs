@@ -811,6 +811,9 @@ pub(crate) enum EntryError {
     OutsideLayout(u16, Event),
     /// The entry names the seam foot of this chunk, which its construction's site did not build.
     NoSeamFoot(u16, usize),
+    /// The entry crushes this chunk, which is laid of no units a press breaks it into
+    /// ([`Layout::laid_of_units`]).
+    NoUnits(u16, u16),
     /// The entry crushes this chunk at a lay that states no turn ([`Lay::pose`]).
     NoTurn(u16, u16),
 }
@@ -833,6 +836,10 @@ impl std::fmt::Display for EntryError {
                     "construction {construction}'s site built no seam foot at chunk {chunk}"
                 )
             }
+            Self::NoUnits(construction, chunk) => write!(
+                f,
+                "construction {construction}'s chunk {chunk} was crushed, and is laid of no units"
+            ),
             Self::NoTurn(construction, chunk) => write!(
                 f,
                 "construction {construction}'s chunk {chunk} was crushed at a lay with no turn"
@@ -862,10 +869,13 @@ impl Entry {
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
         }
-        if let Event::Crushed(c, lay, _) = self.event
-            && lay.pose().is_none()
-        {
-            return Err(EntryError::NoTurn(self.construction, c));
+        if let Event::Crushed(c, lay, _) = self.event {
+            if !layout.laid_of_units(usize::from(c)) {
+                return Err(EntryError::NoUnits(self.construction, c));
+            }
+            if lay.pose().is_none() {
+                return Err(EntryError::NoTurn(self.construction, c));
+            }
         }
         Ok(self)
     }
@@ -1332,13 +1342,14 @@ impl Breakage {
     pub(crate) fn crush(&self, c: usize, lay: Lay) -> Crush {
         let pose = lay
             .pose()
-            .expect("the authority states a turn ([`Lay::pose`])");
+            .expect("the authority states a turn, and [`Entry::admitted`] refuses none");
         let block = (self.live.structure).block(c, &self.kind.layout.blocks);
         let chunk = &self.live.structure.chunks[c];
         let corners: Vec<Vec3> = (block.points.iter())
             .map(|&corner| pose.transform_point(corner - chunk.centroid))
             .collect();
-        let units = (chunk.material.units).expect("a press crushes only a chunk of units");
+        let units = (chunk.material.units)
+            .expect("a press crushes only units, and [`Entry::admitted`] refuses other matter");
         Crush::of(&corners, chunk.volume, units.rubble)
     }
 }
