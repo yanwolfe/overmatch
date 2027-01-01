@@ -61,7 +61,7 @@ use crate::ground_types::{GroundTypes, LyingSoil, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::sky::GroundWeather;
-use crate::terrain_grid::{RowOrder, TerrainExtent};
+use crate::terrain_grid::TerrainExtent;
 use crate::terrain_surface::{Pack, Pattern, Scan, TerrainSurface, surface};
 use crate::track_prints::{PrintDepths, WetGround};
 use crate::warm_up;
@@ -538,16 +538,11 @@ impl MaterialExtension for TerrainBlend {
     }
 }
 
-/// World XZ to mask UV for a map, as [`TerrainBlendParams::mask_map`] packs it. The mask shares
-/// the heightmap's world extent and row order; unlike the heightmap it is never row-reversed at
-/// load, so the row order is folded in HERE instead.
-pub(crate) fn mask_map(extent: TerrainExtent, rows: RowOrder) -> Vec4 {
+/// World XZ to mask UV for a map, as [`TerrainBlendParams::mask_map`] packs it: the mask is stretched once over
+/// the map's square, its first row at `-Z` as the heightmap's.
+pub(crate) fn mask_map(extent: TerrainExtent) -> Vec4 {
     let per_metre = 1.0 / extent.world_size_m;
-    let toward_z = match rows {
-        RowOrder::TowardPositiveZ => per_metre,
-        RowOrder::TowardNegativeZ => -per_metre,
-    };
-    Vec4::new(per_metre, toward_z, 0.5, 0.5)
+    Vec4::new(per_metre, per_metre, 0.5, 0.5)
 }
 
 /// The picture of how the played map's ground is worked, as the asset server names it, over the map's square in
@@ -772,7 +767,7 @@ pub(crate) fn params(
     let blend = &surface.blend;
     let mut params = TerrainBlendParams {
         pack_uv_scale: Vec4::from_array(surface.packs().map(|pack| surface.uv_scale(pack))),
-        mask_map: mask_map(manifest.extent, manifest.rows),
+        mask_map: mask_map(manifest.extent),
         blend_law: Vec4::new(
             blend.ao_bias.0.0,
             blend.window.0.0,
@@ -1013,8 +1008,8 @@ mod tests {
         assert_eq!(print_weights(Vec3::Y), Vec4::Z, "the slopes' layer alone");
     }
 
-    /// The mask is stretched ONCE over the map's square, and its rows run the way the manifest
-    /// declares. Both corners of both row orders, so a sign flip cannot pass.
+    /// THE MASK LIES ON THE GROUND AS THE HEIGHTMAP DOES, its first texel at the land's north-west corner and
+    /// its last at the south-east: else the paint is another place's. Mutant: the sign of either axis.
     #[test]
     fn the_mask_mapping_puts_the_worlds_corners_on_the_images_corners() {
         let extent = TerrainExtent {
@@ -1022,24 +1017,9 @@ mod tests {
             height_offset_m: 0.0,
             height_span_m: 50.0,
         };
+        let map = mask_map(extent);
+        let uv = |at: f32| Vec2::splat(at) * map.xy() + map.zw();
         let half = extent.half_extent();
-        for (rows, first_row_z) in [
-            (RowOrder::TowardPositiveZ, -half),
-            (RowOrder::TowardNegativeZ, half),
-        ] {
-            let map = mask_map(extent, rows);
-            let uv = |x: f32, z: f32| Vec2::new(x * map.x + map.z, z * map.y + map.w);
-            assert_eq!(
-                uv(-half, first_row_z),
-                Vec2::ZERO,
-                "{rows:?}: the image's first texel is the -X corner of its first row",
-            );
-            assert_eq!(
-                uv(half, -first_row_z),
-                Vec2::ONE,
-                "{rows:?}: the image's last texel is the +X corner of its last row",
-            );
-            assert_eq!(uv(0.0, 0.0), Vec2::splat(0.5), "{rows:?}: the world centre");
-        }
+        assert_eq!([-half, 0.0, half].map(uv), [0.0, 0.5, 1.0].map(Vec2::splat));
     }
 }

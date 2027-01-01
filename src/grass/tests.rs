@@ -6,7 +6,7 @@ use crate::headless_test::warm_up::{shown, warm};
 use crate::headless_test::{finish_plugins, headless_shell};
 use crate::render_policy::{self, CameraProfile};
 use crate::terrain_blend::{TerrainBlend, TerrainBlendParams, mask_map};
-use crate::terrain_grid::{RowOrder, TerrainExtent};
+use crate::terrain_grid::TerrainExtent;
 use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 use crate::warm_up::Rig;
 
@@ -29,8 +29,7 @@ fn height_at(at: Vec2) -> f32 {
     MIDDLE_M + CLIMB.dot(at)
 }
 
-/// FIXTURE: the west half of the land grows straw and the east half is bare. The picture, its rows running
-/// toward `rows`, is full of tall straw in the north and of short straw in the south, on both.
+/// FIXTURE: the west half of the land grows straw and the east half is bare. The picture is full of tall straw in the north and of short straw in the south, on both.
 struct Field {
     grid: HeightGrid,
     ground: GroundField,
@@ -39,7 +38,7 @@ struct Field {
 }
 
 impl Field {
-    fn new(rows: RowOrder) -> Self {
+    fn new() -> Self {
         let extent = TerrainExtent {
             world_size_m: SIDE_M,
             height_offset_m: 0.0,
@@ -54,8 +53,7 @@ impl Field {
             .collect();
         let picture = (0..SPOTS)
             .flat_map(|row| {
-                let north = (row < SPOTS / 2) == (rows == RowOrder::TowardPositiveZ);
-                let spot = if north {
+                let spot = if row < SPOTS / 2 {
                     [255, 255, 100, 0]
                 } else {
                     [0, 0, 100, 255]
@@ -68,7 +66,7 @@ impl Field {
             grid: HeightGrid::new(heights.into(), NODES.into(), extent),
             ground: GroundField::fixture_mask(UVec2::splat(64), SIDE_M, mask),
             lanes: TerrainBlendParams {
-                mask_map: mask_map(extent, rows),
+                mask_map: mask_map(extent),
                 // The mask's first channel grows straw, from half of it on.
                 tufted: Vec4::Y,
                 pattern: Vec4::new(0.4, 0.6, 0.0, 0.0),
@@ -103,7 +101,7 @@ pub(crate) fn stand_one(world: &mut World) {
         .0
         .clone();
     let grown = Grown {
-        table: Field::new(RowOrder::TowardPositiveZ).table(&look),
+        table: Field::new().table(&look),
         // Of no weather's colour.
         lanes: look.lanes(&says(), Vec3::ONE),
         look,
@@ -170,11 +168,10 @@ fn field() -> (App, Entity) {
 }
 
 /// THE TABLE IS WHAT THE PICTURE SAYS: as many tufts as it asks for, tall ones and short ones where it has
-/// them, on the ground, and none on bare earth, whichever way the picture's rows run; and as many and as high
-/// on the mean as the ground's paint takes them for. The first of a pile, which stand when it is far off,
+/// them, on the ground, and none on bare earth; and as many and as high on the mean as the ground's paint takes them for. The first of a pile, which stand when it is far off,
 /// come from all over its tile, and its record says which they are and of which sort. The player relies on it:
 /// else straw stands on a road or on the wrong side of the map, a tile empties from one side, or straw grows as
-/// it turns into paint. Mutants: the rows' order left out; the ground under a tuft not asked; ranks in the order
+/// it turns into paint. Mutants: the picture's rows turned round; the ground under a tuft not asked; ranks in the order
 /// the tufts are made in; the bunches' gain left out of the paint's height; a record's words swapped, or the bit
 /// of its sort turned round.
 #[test]
@@ -182,86 +179,84 @@ fn the_table_is_what_the_picture_says() {
     let look = Look::shipped();
     let says = says();
     let paint = look.lanes(&says, Vec3::ONE).full;
-    for rows in [RowOrder::TowardPositiveZ, RowOrder::TowardNegativeZ] {
-        let Table { tufts, piles } = Field::new(rows).table(&look);
-        let mut counts = [0.0_f32; 2];
-        let mut heights_m = [0.0_f32; 2];
-        let mut next = 0;
-        for pile in &piles.all {
-            let sort = usize::from(pile.sort == Sort::Short);
-            assert_eq!(pile.first, next, "piles follow each other");
-            next += pile.count;
-            // As `tuft_mesh.wesl` reads its `Pile`.
-            let [first_tuft, count_and_sort] = pile.record();
-            assert_eq!(
-                [first_tuft, count_and_sort >> 1, count_and_sort & 1],
-                [pile.first, pile.count, sort as u32],
-                "{pile:?}"
-            );
-            let mut first = [false; 4];
-            let mut rank_before = 0.0;
-            let records = &tufts[pile.first as usize..][..pile.count as usize];
-            for (i, &[place, ground_m, _, grows]) in records.iter().enumerate() {
-                // As `unpacked` reads them (`the_shader_reads_a_tuft_as_it_is_written`).
-                let share = |high: u32, low: u32| (high << 8 | low) as f32 / 65535.0;
-                let [x0, x1, z0, z1] = place.to_le_bytes().map(u32::from);
-                let [height, _, rank0, rank1] = grows.to_le_bytes().map(u32::from);
-                let tile = Vec2::splat(f32::from(TILE_M));
-                let at = pile.tile + (2.0 * Vec2::new(share(x1, x0), share(z1, z0)) - 0.5) * tile;
-                let height = height as f32 / 255.0 * f32::from(TALLEST_M);
-                let rank = share(rank1, rank0);
-                let stands = Vec3::new(at.x, f32::from_bits(ground_m), at.y);
+    let Table { tufts, piles } = Field::new().table(&look);
+    let mut counts = [0.0_f32; 2];
+    let mut heights_m = [0.0_f32; 2];
+    let mut next = 0;
+    for pile in &piles.all {
+        let sort = usize::from(pile.sort == Sort::Short);
+        assert_eq!(pile.first, next, "piles follow each other");
+        next += pile.count;
+        // As `tuft_mesh.wesl` reads its `Pile`.
+        let [first_tuft, count_and_sort] = pile.record();
+        assert_eq!(
+            [first_tuft, count_and_sort >> 1, count_and_sort & 1],
+            [pile.first, pile.count, sort as u32],
+            "{pile:?}"
+        );
+        let mut first = [false; 4];
+        let mut rank_before = 0.0;
+        let records = &tufts[pile.first as usize..][..pile.count as usize];
+        for (i, &[place, ground_m, _, grows]) in records.iter().enumerate() {
+            // As `unpacked` reads them (`the_shader_reads_a_tuft_as_it_is_written`).
+            let share = |high: u32, low: u32| (high << 8 | low) as f32 / 65535.0;
+            let [x0, x1, z0, z1] = place.to_le_bytes().map(u32::from);
+            let [height, _, rank0, rank1] = grows.to_le_bytes().map(u32::from);
+            let tile = Vec2::splat(f32::from(TILE_M));
+            let at = pile.tile + (2.0 * Vec2::new(share(x1, x0), share(z1, z0)) - 0.5) * tile;
+            let height = height as f32 / 255.0 * f32::from(TALLEST_M);
+            let rank = share(rank1, rank0);
+            let stands = Vec3::new(at.x, f32::from_bits(ground_m), at.y);
 
-                assert!((stands.y - height_at(at)).abs() < 0.001, "{stands}");
-                assert!(
-                    at.abs().max_element() <= 0.5 * SIDE_M,
-                    "{at} is off the land"
-                );
-                assert!(at.x < 1.0, "straw on bare earth at {at}");
-                // It strays from its spot, and no farther than its bunch.
-                let north = if pile.sort == Sort::Tall { at.y } else { -at.y };
-                assert!(north < 4.0, "{:?} straw at {at}", pile.sort);
-                let tallest_m = match pile.sort {
-                    Sort::Tall => look.bunches.gain(0.0, 1.0) * says.tall_m.0.0,
-                    Sort::Short => says.short_m.0.high,
-                };
-                assert!(height > 0.0 && height < tallest_m + 0.004, "{height} m");
-                heights_m[sort] += height;
-                assert!(
-                    rank_before < rank && rank < 1.0,
-                    "{rank} after {rank_before}"
-                );
-                rank_before = rank;
-                assert_eq!(pile.distance_m(stands), 0.0, "its pile's box holds it");
-                if i < 64 {
-                    let quarter = at.cmpgt(pile.tile + 0.5 * tile);
-                    first[usize::from(quarter.x) + 2 * usize::from(quarter.y)] = true;
-                }
-            }
-            // On a whole tile of grass.
-            if pile.count > 150 && pile.tile.x < -f32::from(TILE_M) {
-                assert_eq!(first, [true; 4], "{pile:?}");
-            }
-            counts[sort] += pile.count as f32;
-        }
-        assert_eq!(next as usize, tufts.len());
-        // A quarter of the land each, but what strays off it or onto the bare half.
-        let quarter = 0.25 * SIDE_M * SIDE_M;
-        for (sort, [per_m2, height_m]) in [[paint.x, paint.y], [paint.z, paint.w]]
-            .into_iter()
-            .enumerate()
-        {
-            let (count, asked) = (counts[sort], per_m2 * quarter);
+            assert!((stands.y - height_at(at)).abs() < 0.001, "{stands}");
             assert!(
-                count > 0.85 * asked && count < 1.05 * asked,
-                "{count} of {asked}, rows {rows:?}"
+                at.abs().max_element() <= 0.5 * SIDE_M,
+                "{at} is off the land"
             );
-            let mean_m = heights_m[sort] / count;
+            assert!(at.x < 1.0, "straw on bare earth at {at}");
+            // It strays from its spot, and no farther than its bunch.
+            let north = if pile.sort == Sort::Tall { at.y } else { -at.y };
+            assert!(north < 4.0, "{:?} straw at {at}", pile.sort);
+            let tallest_m = match pile.sort {
+                Sort::Tall => look.bunches.gain(0.0, 1.0) * says.tall_m.0.0,
+                Sort::Short => says.short_m.0.high,
+            };
+            assert!(height > 0.0 && height < tallest_m + 0.004, "{height} m");
+            heights_m[sort] += height;
             assert!(
-                (mean_m - height_m).abs() < 0.02 * height_m,
-                "{mean_m} m, painted {height_m} m"
+                rank_before < rank && rank < 1.0,
+                "{rank} after {rank_before}"
             );
+            rank_before = rank;
+            assert_eq!(pile.distance_m(stands), 0.0, "its pile's box holds it");
+            if i < 64 {
+                let quarter = at.cmpgt(pile.tile + 0.5 * tile);
+                first[usize::from(quarter.x) + 2 * usize::from(quarter.y)] = true;
+            }
         }
+        // On a whole tile of grass.
+        if pile.count > 150 && pile.tile.x < -f32::from(TILE_M) {
+            assert_eq!(first, [true; 4], "{pile:?}");
+        }
+        counts[sort] += pile.count as f32;
+    }
+    assert_eq!(next as usize, tufts.len());
+    // A quarter of the land each, but what strays off it or onto the bare half.
+    let quarter = 0.25 * SIDE_M * SIDE_M;
+    for (sort, [per_m2, height_m]) in [[paint.x, paint.y], [paint.z, paint.w]]
+        .into_iter()
+        .enumerate()
+    {
+        let (count, asked) = (counts[sort], per_m2 * quarter);
+        assert!(
+            count > 0.85 * asked && count < 1.05 * asked,
+            "{count} of {asked}"
+        );
+        let mean_m = heights_m[sort] / count;
+        assert!(
+            (mean_m - height_m).abs() < 0.02 * height_m,
+            "{mean_m} m, painted {height_m} m"
+        );
     }
 }
 
@@ -272,7 +267,7 @@ fn the_table_is_what_the_picture_says() {
 fn the_shader_reads_a_tuft_as_it_is_written() {
     let look = Look::shipped();
     let says = says();
-    let Table { tufts, piles } = Field::new(RowOrder::TowardPositiveZ).table(&look);
+    let Table { tufts, piles } = Field::new().table(&look);
     // A tile of tall straw and one of short, away from the edge, where the fixture's climb ends.
     for (sort, tile, [least_m, tallest_m]) in [
         (

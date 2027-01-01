@@ -44,8 +44,7 @@ fn world_half_extent(grid: Option<&crate::terrain_grid::HeightGrid>) -> f32 {
 /// The map image, in the selected map's `derived/` folder: an 8-BIT RGB copy of the terrain
 /// heightmap, which `scripts/map/build_map.py` writes beside it.
 ///
-/// Its rows run in the GRID's order, `-Z` at the top, whatever order the heightmap's own run in
-/// (`terrain_grid::RowOrder`): this image is what the player clicks on, and [`uv_to_world`] answers
+/// Its rows run in the grid's order, `-Z` at the top: this image is what the player clicks on, and [`uv_to_world`] answers
 /// in the world the grid describes. In another order the panel would show a map mirrored north–south
 /// against the terrain it points at — `the_ui_map_follows_the_ground` is the standing check.
 ///
@@ -359,8 +358,7 @@ fn panel_uv(panel: &SpawnMapPanel, cursor: Vec2) -> Option<Vec2> {
 ///
 /// This is not a free choice: it is the SAME convention `terrain_grid::HeightGrid` holds its
 /// samples in (row-major, row = z, column = x, sample `(i, j)` at `x = -HALF + i·step`,
-/// `z = -HALF + j·step` — after the decode has folded in the map's declared
-/// `terrain_grid::RowOrder`), so the pixel the player clicks is the pixel whose height the authority
+/// `z = -HALF + j·step`), so the pixel the player clicks is the pixel whose height the authority
 /// spawns them on. That holds only while [`UI_MAP_FILE`] is generated in the same row order; the
 /// own-tank marker is the standing empirical check, and the tank dot sitting mirrored about the
 /// panel's horizontal centreline while driving is what a disagreement looks like.

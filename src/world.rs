@@ -267,18 +267,16 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     sampler
 }
 
-/// GPU view of the one mask decode and of the hollows of `grid`'s land. File-row order matches the shader's
-/// existing mapping.
+/// GPU view of the one mask decode and of the hollows of `grid`'s land.
 fn ground_mask_image(
     field: &crate::ground_field::GroundField,
     grid: &crate::terrain_grid::HeightGrid,
-    rows: crate::terrain_grid::RowOrder,
 ) -> Image {
     use bevy::asset::RenderAssetUsages;
     use bevy::image::ImageSampler;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
-    let (size, rgba) = field.mask_rgba(rows, |at| hollows.stored(at));
+    let (size, rgba) = field.mask_rgba(|at| hollows.stored(at));
     let mut image = Image::new(
         Extent3d {
             width: size.x,
@@ -438,7 +436,7 @@ pub(crate) fn spawn_environment(
             let field = ground_field
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
-            let masks = images.add(ground_mask_image(field, &grid, map.rows));
+            let masks = images.add(ground_mask_image(field, &grid));
             let straw = images.add(crate::terrain_blend::straw::load(
                 &crate::assets::asset_root(),
             ));
@@ -901,19 +899,14 @@ pub(crate) mod tests {
     }
 
     /// The production world installer with a component-only Window and no winit or GPU, after
-    /// `Startup`; its map's file rows, and its ground.
+    /// `Startup`, and its ground.
     /// FIXTURE: a 2x2 asymmetric mask over a small grid, flat but for a trench under the mask's first
     /// column, without map instances.
-    fn installed() -> (
-        App,
-        crate::terrain_grid::RowOrder,
-        crate::ground_field::GroundField,
-    ) {
+    fn installed() -> (App, crate::ground_field::GroundField) {
         let mut app = crate::headless_test::headless_shell();
         let mut manifest = crate::map::load(&crate::assets::asset_root());
         manifest.instances.clear();
         manifest.extent.world_size_m = 64.0;
-        let rows = manifest.rows;
         let heights: Vec<f32> = (0..81)
             .map(|node| if node % 9 == 2 { -1.0 } else { 0.0 })
             .collect();
@@ -941,7 +934,7 @@ pub(crate) mod tests {
         });
         crate::headless_test::finish_plugins(&mut app);
         app.world_mut().run_schedule(Startup);
-        (app, rows, expected)
+        (app, expected)
     }
 
     /// The loading screen waits for every map the ground and the constructions' shared material wear, and for
@@ -951,7 +944,7 @@ pub(crate) mod tests {
     /// `construction_surface`'s `a_kind_wears_its_own_bark_and_twigs`.
     #[test]
     fn the_loading_screen_waits_for_every_map_the_world_wears() {
-        let (app, ..) = installed();
+        let (app, _) = installed();
         let world = app.world();
         let grounds = world.resource::<Assets<crate::terrain_blend::TerrainMaterial>>();
         let constructions =
@@ -990,7 +983,7 @@ pub(crate) mod tests {
     /// hollows of the land it is laid on with it.
     #[test]
     fn world_installation_shares_the_simulation_mask_with_material_and_prints() {
-        let (app, rows, expected) = installed();
+        let (app, expected) = installed();
         let materials = app
             .world()
             .resource::<Assets<crate::terrain_blend::TerrainMaterial>>();
@@ -1006,7 +999,7 @@ pub(crate) mod tests {
         let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
         let trench = hollows.stored(Vec2::splat(-16.0));
         assert_ne!(trench, crate::terrain_blend::hollows::LEVEL);
-        let (size, bytes) = expected.mask_rgba(rows, |at| hollows.stored(at));
+        let (size, bytes) = expected.mask_rgba(|at| hollows.stored(at));
         assert_eq!(image.texture_descriptor.size.width, size.x);
         assert_eq!(image.texture_descriptor.size.height, size.y);
         assert_eq!(image.data.as_ref().unwrap(), &bytes);

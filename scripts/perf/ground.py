@@ -180,17 +180,15 @@ class Map:
         land = self.level["terrain"]["heightmap"]
         self.half = land["world_extent_xz"]["maximum"][0]
         self.cell_m = 2 * self.half / CELLS
-        down = land["image_axes"]["row_increases_toward"] == "+Z"
-        self._read_heights(picture(self.folder / land["asset"], 16, 1), land["height_decode"]["scale_m"], down)
-        self._read_paint(picture(self.folder / self.level["terrain"]["masks"]["asset"], 8, 3), down)
+        self._read_heights(picture(self.folder / land["asset"], 16, 1), land["height_decode"]["scale_m"])
+        self._read_paint(picture(self.folder / self.level["terrain"]["masks"]["asset"], 8, 3))
         self._read_placements()
 
-    def _read_heights(self, heights: tuple[int, array], scale_m: float, down: bool):
+    def _read_heights(self, heights: tuple[int, array], scale_m: float):
         """The outermost samples lie on the map's edge."""
         side, samples = heights
         cells, over = parts(side - 1), max(1, round(SLOPE_OVER_M * (side - 1) / (2 * self.half)))
         rows = [samples[r * side:(r + 1) * side] for r in range(side)]
-        rows = rows if down else rows[::-1]
         per_step = scale_m / 65535 / (over * 2 * self.half / (side - 1))
         self.steep = []
         for band in cells:
@@ -204,7 +202,7 @@ class Map:
         corners = [span.start for span in cells] + [side - 1]
         self.corner_m = [[rows[r][c] * scale_m / 65535 for c in corners] for r in corners]
 
-    def _read_paint(self, paint: tuple[int, array], down: bool):
+    def _read_paint(self, paint: tuple[int, array]):
         """The ground types blended by the painted weights (`terrain_blend::print_weights`)."""
         side, samples = paint
         surface = ron.load(str(self.folder / "surface.ron"))
@@ -218,7 +216,7 @@ class Map:
                 # Resolution: every other texel, 2.9 m apart on a 1500 m map.
                 for r in range(band.start, band.stop, 2):
                     for c in range(span.start, span.stop, 2):
-                        at = 3 * ((r if down else side - 1 - r) * side + c)
+                        at = 3 * (r * side + c)
                         painted = [samples[at + n] / 255 for n in range(3)]
                         weights = [max(1 - sum(painted), 0.0), *painted]
                         found.append(sum(w * t for w, t in zip(weights, takes)) / sum(weights))

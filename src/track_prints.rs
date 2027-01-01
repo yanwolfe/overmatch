@@ -1043,7 +1043,7 @@ mod tests {
     /// none of them.
     fn fixture_lanes() -> TerrainBlendParams {
         TerrainBlendParams {
-            mask_map: Vec4::new(1.0 / 64.0, -1.0 / 64.0, 0.5, 0.5),
+            mask_map: Vec4::new(1.0 / 64.0, 1.0 / 64.0, 0.5, 0.5),
             print_softness: Vec4::new(0.0, 0.2e-3, 1.0e-3, 0.6e-3),
             print_cap: Vec4::new(0.0, 0.03, 0.15, 0.06),
             print_law: law_params(),

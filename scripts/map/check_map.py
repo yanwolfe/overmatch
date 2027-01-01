@@ -121,8 +121,6 @@ def read_ground(folder, level):
     if full is None:
         sys.exit(f"check_map: {block['asset']} is {picture.mode}; make it 8-bit or 16-bit grey")
     heights = np.asarray(picture) / full * decode["scale_m"] + decode["offset_m"]
-    if block["image_axes"]["row_increases_toward"] == "-Z":
-        heights = heights[::-1]
     size = source("terrain_grid.rs", "GRID_RESOLUTION")
     if len(heights) > size:
         line = np.linspace(-half, half, size)
