@@ -24,6 +24,7 @@ STANDING = "derived/straw.ron"
 WORKED = "derived/worked.png"
 WAYS = "derived/ways.ron"
 WIRES = "derived/wires.ron"
+LANES = "derived/lanes.ron"
 PONDS = "ponds.ron"
 GROUNDS = "derived/grounds.ron"
 MADE = "derived/made.json"
@@ -49,6 +50,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, worked, str
         STANDING: standing_straw(drawing.straw, source.name),
         WAYS: ways(drawing, source.name, standing.plots),
         WIRES: wires(standing, source.name),
+        LANES: lanes(standing.lanes, source.name),
         PONDS: ponds(sheets, source.name),
         GROUNDS: cover(painted, straw.tone, source.name),
     }
@@ -284,6 +286,20 @@ def wires(standing, source):
         names = ", ".join(f'"{ids[one]}"' for one in run)
         lines += [f"        [{names}],"]
     return "\n".join([*lines, "    ],", ")", ""])
+
+
+def lanes(standing, source):
+    """The lanes between the farms, as `check_map.py` asks whether a tank passes them."""
+    lines = [
+        written_from(source),
+        "// The middle of each lane between two farms, from the road to the fields, world [x, z] in metres, and how",
+        "// wide it stays clear. Only scripts/map/check_map.py reads it.",
+        "[",
+    ]
+    for one in standing:
+        start, end = (f"({x:.2f}, {z:.2f})" for x, z in (one.start, one.end))
+        lines += [f"    (from: {start}, to: {end}, clear_m: {one.clear_m}),"]
+    return "\n".join([*lines, "]", ""])
 
 
 def ponds(sheets, source):

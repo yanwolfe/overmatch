@@ -3,8 +3,9 @@
 A farm lies beside its road: `u` is metres along the road and `v` metres away from its middle. The yard is on the
 side of the house with more room. One drives in from the road through its gate, past the house and out at the back to
 the fields. On the other side of the house, and before it, lies the garden, dug; behind it the orchard. Past the end
-of the plot the farm's strip of land runs on. How wide, how many and how whole all this is, the density of the house's
-place says (`Farms` in `drawing.py`).
+of the plot the farm's strip of land runs on. Between every other two farms runs a lane to the fields, half of it on
+either plot, and what is a farm's own ends at its fence there. How wide, how many and how whole all this is, the density
+of the house's place says (`Farms` in `drawing.py`).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import numpy as np
 from .drawing import Farms
 from .plane import Walk
 from .props import Edging
-from .room import Placed, accidents, apart, covers, one_of, out_of, outline, reach, wider
+from .room import Lane, Placed, accidents, apart, covers, one_of, out_of, outline, reach, wider
 from .yards import House, Plot
 
 # Resolution: how often a line of wheels has its corners cut, and the least between two of its points, metres.
@@ -33,7 +34,8 @@ TREE_TRIES = 9
 
 
 def lay_out(drawing, builder, sizes):
-    """The farms of all houses that no town's density holds, road by road and side by side."""
+    """The farms of all houses that no town's density holds, road by road and side by side, and the lanes between
+    them."""
     rules, rows = drawing.farms, collections.defaultdict(list)
     for (_, road, side), houses in builder.sides.items():
         walk = drawing.walk(road)
@@ -46,20 +48,23 @@ def lay_out(drawing, builder, sizes):
             place, _, right = walk.at(metres)
             side = 1 if right @ (house.x - place[0], house.z - place[1]) > 0 else -1
             rows[road, side].append((metres, house, row))
-    farms = []
+    farms, lanes = [], []
     for (road, side), houses in rows.items():
         houses.sort(key=lambda one: one[0])
-        beside = []
-        for (metres, house, row), ends in zip(houses, reach([one[0] for one in houses], rules.plot_m)):
-            if isinstance(row, Farms):
-                beside.append(Farm(drawing, sizes, row, road, side, metres, house, ends))
+        plots = zip(houses, reach([one[0] for one in houses], rules.plot_m))
+        plots = [(*one, ends) for one, ends in plots if isinstance(one[-1], Farms)]
         # Every second border between two plots is a lane to the fields; on the others stands one fence.
-        for k, (one, other) in enumerate(itertools.pairwise(beside)):
-            if other.first - one.last < MEETS_M:
-                if k % 2:
-                    other.fenced[0] = False
-                else:
-                    one.pulled[1] = other.pulled[0] = rules.lane_m / 2
+        met = [other[-1][0] - one[-1][1] < MEETS_M for one, other in itertools.pairwise(plots)]
+        lane = [False, *(one and k % 2 == 0 for k, one in enumerate(met)), False]
+        fenced = [True, *(not one or k % 2 == 0 for k, one in enumerate(met))]
+        beside = [
+            Farm(drawing, sizes, row, road, side, metres, house, ends, lane[k : k + 2], (fenced[k], True))
+            for k, (metres, house, row, ends) in enumerate(plots)
+        ]
+        for one, other in itertools.pairwise(beside):
+            if one.lane[1]:
+                deep_v = max(one.deep_v, other.deep_v)
+                lanes.append(Lane(one.at(one.last, 0), one.at(one.last, deep_v), rules.lane_clear_m))
         farms += beside
     plots = [outline(*farm.ground(farm.first, farm.last, 0, farm.deep_v)) for farm in farms]
     slope = builder.grid.slope_deg(builder.heights, blur_steps=1)
@@ -68,37 +73,44 @@ def lay_out(drawing, builder, sizes):
         farm.run_on(builder, slope, [*plots[:k], *plots[k + 1 :], *strips])
     kinds = collections.Counter(farm.strip_is for farm in farms if farm.strip)
     print(f"farms: {len(farms)}; strips of land:", ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items())))
-    return farms
+    print(f"lanes to the fields: {len(lanes)}")
+    return farms, lanes
 
 
 class Farm:
     """One house, its plot and what was made of it. A rectangle of ground is as `outline` takes it, its z away
     from the road."""
 
-    def __init__(self, drawing, sizes, row, road, side, metres, house, ends):
+    def __init__(self, drawing, sizes, row, road, side, metres, house, ends, lane, fenced):
         self.drawing, self.sizes, self.rules, self.row = drawing, sizes, drawing.farms, row
         self.house, self.road, self.side, self.walk = house, road, side, drawing.walk(road)
-        self.first, self.last = ends
-        # To the metre: a house that a distant edit moves by a hair keeps its farm.
-        self.rng = accidents(drawing, "farm", road, side, round(metres))
+        self.metres, (self.first, self.last) = metres, ends
+        #: Of its two ends, whether a lane runs there, half of it on the plot, and whether it has a fence there.
+        self.lane, self.fenced = lane, fenced
+        #: Where its own ground ends, at the fence beside a lane.
+        half_m = self.rules.lane_m / 2
+        self.own_u = self.first + half_m * lane[0], self.last - half_m * lane[1]
         walls = outline(*covers(sizes[house.kind], house)).tolist()
         us, vs = zip(*(self.walk.nearest(*corner) for corner in walls))
         self.front_v, self.back_v = min(vs), max(vs)
-        ahead, back = self.last - max(us), min(us) - self.first
+        ahead, back = self.own_u[1] - max(us), min(us) - self.own_u[0]
         #: Which side of the house its yard is on: 1 is ahead along the road, -1 back.
         self.yard = 1 if ahead > back else -1
-        #: The house's wall on the yard and the one on the garden, and the plot's end beyond the garden.
+        #: The house's wall on the yard and the one on the garden, and the end of its ground beyond the garden.
         self.yard_u, self.garden_u = (max(us), min(us)) if self.yard > 0 else (min(us), max(us))
-        self.end_u = self.first if self.yard > 0 else self.last
-        self.wide = min(self.rng.uniform(*row.yard_m), max(ahead, back))
+        self.end_u = self.own_u[0 if self.yard > 0 else 1]
+        self.wide = min(self.lots("yard").uniform(*row.yard_m), max(ahead, back))
         #: The middle of the yard, which carts take.
         self.drive_u = self.yard_u + self.yard * self.wide / 2
         self.fence_v = max(row.fence_m, self.front_v - self.rules.front_m)
         self.deep_v = self.back_v + self.rules.deep_m
-        #: How far its fences stand in from the plot's two ends, and whether one stands there.
-        self.pulled, self.fenced = [0.0, 0.0], [True, True]
         #: The strip of land behind the plot: what it is, how far from the road it ends, and its ground.
         self.strip_is, self.strip_v, self.strip = None, self.deep_v, None
+
+    def lots(self, *names):
+        """The random numbers of one thing of the farm: what becomes of it changes no other."""
+        # To the metre: a house that a distant edit moves by a hair keeps its farm.
+        return accidents(self.drawing, "farm", self.road, self.side, round(self.metres), *names)
 
     def at(self, u, v):
         place, _, right = self.walk.at(u)
@@ -119,7 +131,8 @@ class Farm:
     def run_on(self, builder, slope, taken):
         """Its strip of land, beside the way to the fields, as far back as it finds dry ground off the roads, the
         buildings and what others have `taken`. What is too steep to dig bears fruit trees."""
-        kind, far_v = one_of(self.row.strips, self.rng.random()), self.rng.uniform(*self.row.strip_m)
+        rng = self.lots("strip")
+        kind, far_v = one_of(self.row.strips, rng.random()), rng.uniform(*self.row.strip_m)
         across = self.end_u + self.yard * self.rules.edge_m, self.drive_u - self.yard * self.rules.drive_m / 2
         while kind and far_v - self.deep_v > STRIP_STEP_M:
             half, x, z, yaw = ground = self.ground(*across, self.deep_v, far_v)
@@ -145,7 +158,7 @@ class Farm:
         edge_m, paint = self.rules.edge_m, self.drawing.paint.yards
         gate, middle = (self.at(self.drive_u, v) for v in (self.fence_v, self.back_v))
         # A cart comes along the road and turns in.
-        came = self.at(self.drive_u + self.fence_v * self.rng.choice([-1, 1]), 0)
+        came = self.at(self.drive_u + self.fence_v * self.lots("drive").choice([-1, 1]), 0)
         drive = bent([came, self.at(self.drive_u, 0), gate, middle, self.at(self.drive_u, self.strip_v)])
         walls = House(self.house, self.drawing.building_kinds[self.house.kind].doors, self.sizes[self.house.kind])
         door = walls.door(middle)
@@ -159,7 +172,7 @@ class Farm:
             for u0, u1, v1 in (beside, before)
             if (u1 - u0) * self.yard > edge_m and v1 - self.fence_v > 2 * edge_m
         ]
-        beds = beds if self.rng.random() < self.row.garden else []
+        beds = beds if self.lots("garden").random() < self.row.garden else []
         if self.strip_is == "dug":
             half, *stands = self.strip
             beds.append((wider(half, -edge_m), *stands))
@@ -169,6 +182,7 @@ class Farm:
             self.side,
             self.first,
             self.last,
+            self.own_u,
             self.deep_v,
             self.row.things,
             ways=[drive, walls.way(middle, door), walls.front(door, paint.doorstep_m)],
@@ -183,12 +197,12 @@ class Farm:
     def fence(self, fitter):
         """Sets up the fence along the road with its gate, those that run back between the plots, and the hedges: at
         the back of the plot, open where carts go out to the fields, and where a border between plots has no fence."""
-        rules, row, rng = self.rules, self.row, self.rng
+        rules, row, rng = self.rules, self.row, self.lots("fence")
         fences = fitter.drawing.props.fronts.fences
         fence = fences[one_of(row.fences, rng.random())]
         # A panel's thickness on the road's fence, which those that run back begin behind.
         thick_m = max(fitter.sizes[kind].half()[0] for kind in fence.panels)
-        first_u, last_u = self.first + self.pulled[0], self.last - self.pulled[1]
+        first_u, last_u = self.own_u
         runs = []
         if rng.random() < row.front:
             front = Edging(self.walk, self.side, self.fence_v)
@@ -198,26 +212,36 @@ class Farm:
             end, stands = front.chord(start, wide)
             if gate and fitter.has_room(Placed(gate, *stands)):
                 fitter.placed.append(Placed(gate, *stands))
-            runs += [(fence, front, start, first_u), (fence, front, end, last_u)]
-        for u, fenced in ((first_u, self.fenced[0]), (last_u, self.fenced[1])):
-            closed = fence if rng.random() < row.sides else fences.get(one_of(row.hedges, rng.random()))
-            if fenced and closed:
-                line = np.array([self.at(u, self.fence_v + 2 * thick_m), self.at(u, self.deep_v)])
-                runs.append((closed, Edging(Walk(line), 1, 0.0), 0.0, math.dist(*line)))
-        if hedge := fences.get(one_of(row.hedges, rng.random())):
+            runs += [("front, back", fence, front, start, first_u), ("front, ahead", fence, front, end, last_u)]
+        for end, name in enumerate(("side, back", "side, ahead")):
+            lots = self.lots(name, "kind")
+            closed = fence if lots.random() < row.sides else fences.get(one_of(row.hedges, lots.random()))
+            if self.fenced[end] and closed:
+                line = np.array([self.beside(end, v) for v in (self.fence_v + 2 * thick_m, self.deep_v)])
+                runs.append((name, closed, Edging(Walk(line), 1, 0.0), 0.0, math.dist(*line)))
+        if hedge := fences.get(one_of(row.hedges, self.lots("hedge").random())):
             back = Edging(self.walk, self.side, self.deep_v)
-            for off, u in ((-rules.drive_m, first_u), (rules.drive_m, last_u)):
-                runs.append((hedge, back, self.drive_u + off, u))
-        for closed, line, at, to in runs:
-            fitter.placed += fitter.fence_run(closed, line, at, to, 1, row.gap, rng, rules.fence_relief_m)
+            for name, off, u in (("hedge, back", -rules.drive_m, first_u), ("hedge, ahead", rules.drive_m, last_u)):
+                runs.append((name, hedge, back, self.drive_u + off, u))
+        for name, closed, line, at, to in runs:
+            lots = self.lots(name)
+            fitter.placed += fitter.fence_run(closed, line, at, to, 1, row.gap, lots, rules.fence_relief_m)
+
+    def beside(self, end, v):
+        """The place on the fence at one of its ends, 0 or 1, so far from the road: beside a lane it runs along that,
+        however the road bends."""
+        place, ahead, right = self.walk.at((self.first, self.last)[end])
+        return place + right * self.side * v + ahead * (1, -1)[end] * self.lane[end] * self.rules.lane_m / 2
 
     def plant(self, planter):
-        """The orchard in rows behind the garden and the house, and tall trees along the plot's ends and back."""
-        trees, row, rng, edge_m = planter.drawing.trees.farms, self.row, self.rng, self.rules.edge_m
-        grounds = [self.ground(self.end_u, self.yard_u, self.back_v, self.deep_v)]
+        """The orchard in rows behind the garden and the house, and tall trees along the ends and the back of its
+        ground."""
+        trees, row, edge_m = planter.drawing.trees.farms, self.row, self.rules.edge_m
+        grounds = {"orchard": self.ground(self.end_u, self.yard_u, self.back_v, self.deep_v)}
         if self.strip_is == "orchard":
-            grounds.append(self.strip)
-        for half, x, z, yaw in grounds:
+            grounds["strip's orchard"] = self.strip
+        for name, (half, x, z, yaw) in grounds.items():
+            rng = self.lots(name)
             # Half a row's room to every edge.
             counts = (int(2 * one / trees.every_m) for one in half)
             lines = ((np.arange(count) - (count - 1) / 2) * trees.every_m for count in counts)
@@ -226,14 +250,16 @@ class Farm:
                 if lot < row.fruit:
                     east, south = out_of(yaw, *(place + stray))
                     planter.tree(trees.fruit, x + east, z + south, turn, steepest_deg=trees.steepest_deg)
-        for _ in range(rng.integers(*row.tall, endpoint=True)):
+        first_u, last_u = self.own_u
+        for k in range(self.lots("tall trees").integers(*row.tall, endpoint=True)):
+            rng = self.lots("tall tree", k)
             kind = one_of(trees.tall, rng.random())
             for _ in range(TREE_TRIES):
                 lot, along, back = rng.random(3)
-                u = self.first + edge_m + along * (self.last - self.first - 2 * edge_m)
+                u = first_u + edge_m + along * (last_u - first_u - 2 * edge_m)
                 v = self.deep_v - edge_m
                 if lot < 2 / 3:
-                    u = self.first + edge_m if lot < 1 / 3 else self.last - edge_m
+                    u = first_u + edge_m if lot < 1 / 3 else last_u - edge_m
                     v = self.fence_v + edge_m + back * (self.deep_v - self.fence_v)
                 if abs(u - self.drive_u) < self.rules.drive_m:
                     continue

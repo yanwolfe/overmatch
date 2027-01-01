@@ -25,11 +25,12 @@ CHORD_STEPS = 4
 
 
 class Fitter:
-    """Sets props up one by one, each clear of the roads' beds and junctions, water, buildings and the
+    """Sets props up one by one, each clear of the roads' beds and junctions, the lanes, water, buildings and the
     props before it."""
 
-    def __init__(self, drawing, grid, ground, builder, sizes):
+    def __init__(self, drawing, grid, ground, builder, sizes, lanes):
         self.drawing, self.grid, self.ground, self.builder = drawing, grid, ground, builder
+        self.lanes = lanes
         self.building_sizes = sizes
         #: Each kind's `Bounds`, with what stands beside it.
         self.sizes = {
@@ -116,7 +117,8 @@ class Fitter:
         buildings = self.builder.near(prop.x, prop.z, reach + math.sqrt(2) * rules.from_wall_m)
         walls = [self.builder.outline(one, rules.from_wall_m) for one in buildings]
         props = [self.outline(one) for one in self.near(prop.x, prop.z, reach)]
-        return all(apart(one, corners) for one in walls + self.open + props)
+        lanes = [one.outline() for one in self.lanes]
+        return all(apart(one, corners) for one in walls + self.open + props + lanes)
 
     def set_line(self, line):
         """Sets the line up; returns how many of its props are braced."""
@@ -190,7 +192,7 @@ class Fitter:
             for _ in range(rules.tries):
                 one = Placed(kind, *stand(thing, house, walk, plot, self.sizes[kind].half(), own))
                 held = self.outline(one)
-                within = all(plot.first < walk.nearest(*corner)[0] < plot.last for corner in held)
+                within = all(plot.own[0] < walk.nearest(*corner)[0] < plot.own[1] for corner in held)
                 clear = all(apart(self.outline(one, rules.off_way_m), way) for way in ways)
                 clear &= all(apart(self.outline(one, self.drawing.farms.drive_m / 2), way) for way in drive)
                 if within and clear and all(apart(held, bed) for bed in beds) and self.has_room(one):

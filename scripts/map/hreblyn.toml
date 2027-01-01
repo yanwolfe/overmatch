@@ -880,8 +880,11 @@ plot_m = 27
 # has no gate.
 front_m = 7
 opening_m = 4.4
-# Every second border between two plots is a lane to the fields, which a tank passes.
+# Every second border between two plots is a lane to the fields, so wide from fence to fence. A tank passes it: in the
+# middle of it, from the road to the end of the plots, `lane_clear_m` stays clear of whatever stands. That is the widest
+# tank that ships, 3.73 m over its skirts (MEASURED from its model), and half a metre to each side for its driver.
 lane_m = 6.4
+lane_clear_m = 4.7
 # The yard is trodden bare to so far past the house's back wall, and the plot ends so far past it.
 yard_past_m = 8
 deep_m = 17
@@ -912,8 +915,8 @@ by_hand = [
     { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
     { kind = "sweep_well", at = [5, -660], heading_deg = 6 },
     # The village's street, where those who left loaded up: on the verge between the road and the fences.
-    { kind = "covered_wagon", at = [-500.2, 11.7], heading_deg = 5 },
-    { kind = "broken_wagon", at = [-490.2, 93.9], heading_deg = 190 },
+    { kind = "covered_wagon", at = [-501.1, 1.2], heading_deg = 4 },
+    { kind = "broken_wagon", at = [-494.5, 57.5], heading_deg = 188 },
     { kind = "carried_out_1", at = [-515.2, -98.7], heading_deg = 87 },
     { kind = "carried_out_2", at = [-496.3, 49.1], heading_deg = -84 },
     { kind = "carried_out_3", at = [-502, -75.2], heading_deg = -91 },
@@ -921,7 +924,7 @@ by_hand = [
     { kind = "carried_out_1", at = [-492.6, -319.2], heading_deg = -94 },
     { kind = "broken_wagon", at = [-356.7, -170.5], heading_deg = 103 },
     # The village's stacks of straw, beside those that its yards draw by lot.
-    { kind = "round_straw_stack", at = [-544.93, -30.74], heading_deg = 20.29 },
+    { kind = "round_straw_stack", at = [-544.5, -37], heading_deg = 20.29 },
     { kind = "round_straw_stack", at = [-477.27, -81.75], heading_deg = 181.44 },
     { kind = "round_straw_stack", at = [-468.17, 49.59], heading_deg = -17.2 },
     { kind = "round_straw_stack", at = [-618.37, 17.72], heading_deg = -82.24 },

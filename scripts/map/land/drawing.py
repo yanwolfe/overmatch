@@ -353,6 +353,7 @@ class FarmRules:
     front_m: From0
     opening_m: Above0
     lane_m: Above0
+    lane_clear_m: Above0
     yard_past_m: From0
     deep_m: Above0
     edge_m: Above0
@@ -867,12 +868,16 @@ class Drawing:
         """How far the twigs of each shape of tree reach from its trunk, m."""
         return {name: reach for kind in self.tree_kinds.values() for name, reach in kind.shapes_m.items()}
 
+    def region_at(self, x, z):
+        """The nearest region of the density that reaches a place; None for a place elsewhere."""
+        away = ((Walk(np.array(one.line)).nearest(x, z)[1], one) for one in self.density.region)
+        reaching = (one for one in away if one[0] <= one[1].reach_m)
+        return min(reaching, key=lambda one: one[0], default=(0, None))[1]
+
     def density_at(self, x, z):
-        """The `Houses` that a place has: those of the nearest region that reaches it."""
-        density = self.density
-        away = ((Walk(np.array(one.line)).nearest(x, z)[1], one) for one in density.region)
-        near = min((one for one in away if one[0] <= one[1].reach_m), key=lambda one: one[0], default=None)
-        return (density.lot | density.farm)[near[1].density if near else density.elsewhere]
+        """The `Houses` that a place has."""
+        density, region = self.density, self.region_at(x, z)
+        return (density.lot | density.farm)[region.density if region else density.elsewhere]
 
     def nearest_road(self, x, z):
         """The road nearest to a place: its name, the metres walked there, how far it is, and its `Walk`."""

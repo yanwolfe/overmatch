@@ -15,11 +15,11 @@ from typing import NamedTuple
 import numpy as np
 from scipy import ndimage
 
-from .drawing import Lots, WrongDrawing, spot
+from .drawing import Lots, WrongDrawing, refuse_all, spot
 from .farms import lay_out
 from .plane import smooth
 from .props import Fitter
-from .room import Placed, accidents, apart, into, open_ground, outline, wider
+from .room import Lane, Placed, accidents, apart, into, open_ground, outline, wider
 from .yards import Plot
 
 # Resolution: a yard looks for room on circles this far apart, at angles this far apart (radians).
@@ -43,6 +43,8 @@ class Standing(NamedTuple):
     wired: list[list[Placed]]
     #: The plots of the town's houses and of the farms, road by road and side by side.
     plots: list[Plot]
+    #: The lanes between the farms.
+    lanes: list[Lane]
     trees: list[Placed]
     #: [x, z] each.
     starts: list[list[float]]
@@ -53,8 +55,9 @@ def place(drawing, grid, ground, sizes):
     builder = Builder(drawing, grid, ground, {kind: size.half() for kind, size in sizes.items()})
     for settlement in drawing.settlement:
         builder.settle(settlement)
-    farms = lay_out(drawing, builder, sizes)
-    fitter = Fitter(drawing, grid, ground, builder, sizes)
+    refuse_empty_regions(drawing, builder)
+    farms, lanes = lay_out(drawing, builder, sizes)
+    fitter = Fitter(drawing, grid, ground, builder, sizes, lanes)
     fitter.set_up(farms)
     planter = Planter(drawing, grid, ground, builder, fitter)
     planter.plant(farms)
@@ -64,7 +67,19 @@ def place(drawing, grid, ground, sizes):
     wired = [[rounded(one, 4) for one in run] for run in fitter.wired]
     trees = [rounded(one, 3) for one in planter.placed]
     plots = [one._replace(house=rounded(one.house, 4)) for one in fitter.plots]
-    return Standing(builder.heights, buildings, props, wired, plots, trees, starts)
+    return Standing(builder.heights, buildings, props, wired, plots, lanes, trees, starts)
+
+
+def refuse_empty_regions(drawing, builder):
+    """A region of the density that no house lies in says nothing of the map: a slip of its line, or a street gone."""
+    asked = [drawing.walk(road).at(metres)[0] for (_, road, _), row in builder.sides.items() for metres, _ in row]
+    asked += [(house.x, house.z) for house in builder.by_hand]
+    held = [drawing.region_at(*place) for place in asked]
+    refuse_all(
+        "density.region",
+        [f'"{one.name}" reaches no house' for one in drawing.density.region if one not in held],
+        "draw the line of each along the houses it is for, or drop it",
+    )
 
 
 def rounded(one, yaw_digits):
@@ -222,7 +237,7 @@ class Builder:
 
 
 class Planter:
-    """Plants trees one by one, each clear of roads, water, buildings, props and the trees before it."""
+    """Plants trees one by one, each clear of roads, lanes, water, buildings, props and the trees before it."""
 
     def __init__(self, drawing, grid, ground, builder, fitter):
         self.drawing, self.grid, self.ground, self.builder = drawing, grid, ground, builder
@@ -282,7 +297,8 @@ class Planter:
         trunk = np.array([(x, z)])
         around = self.fitter.near(x, z, math.sqrt(2) * rules.from_prop_m)
         props = [self.fitter.outline(one, rules.from_prop_m) for one in around]
-        if not all(apart(one, trunk) for one in walls + self.open + props):
+        lanes = [one.outline(rules.from_prop_m) for one in self.fitter.lanes]
+        if not all(apart(one, trunk) for one in walls + self.open + props + lanes):
             return False
         for other in self.placed:
             crowns = crown_m + self.crowns[other.kind]

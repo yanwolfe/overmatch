@@ -30,6 +30,8 @@ class Plot(NamedTuple):
     #: The metres walked along the road at its two ends.
     first: float
     last: float
+    #: And those of its fences there, within which its things stand: a lane takes half of itself from the plot.
+    own: tuple[float, float]
     #: How far from the road's middle it ends.
     deep_m: float
     #: How often its yard holds each of the things of `props.yards`.
@@ -104,7 +106,7 @@ def town_plot(drawing, sizes, row, house, road, side, first, last, way_in):
     door, start = walls.door(way_in), tuple(walk.at(walk.nearest(*way_in)[0])[0])
     ways = [[start, way_in], walls.way(way_in, door), walls.front(door, rules.doorstep_m)]
     deep_m = rules.behind_m + max(walk.nearest(*corner)[1] for corner in walls.outline(0))
-    return Plot(house, road, side, first, last, deep_m, row.things, ways, [door, way_in])
+    return Plot(house, road, side, first, last, (first, last), deep_m, row.things, ways, [door, way_in])
 
 
 def lay_out(drawing, grid, standing, sizes):

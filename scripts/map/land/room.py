@@ -20,6 +20,20 @@ class Placed(NamedTuple):
     yaw: float
 
 
+class Lane(NamedTuple):
+    """A way that a tank takes between two plots: the middle of it from one place to another, [x, z] each, and how
+    wide it stays clear."""
+
+    start: tuple
+    end: tuple
+    clear_m: float
+
+    def outline(self, grown=0.0):
+        (x0, z0), (x1, z1) = self.start, self.end
+        half = self.clear_m / 2, math.dist(self.start, self.end) / 2
+        return outline(wider(half, grown), (x0 + x1) / 2, (z0 + z1) / 2, math.atan2(x1 - x0, z1 - z0))
+
+
 def out_of(yaw, x, z):
     """What lies `x` and `z` from the origin in the frame of a thing turned by `yaw`, in the map's: how far
     east and how far south."""
