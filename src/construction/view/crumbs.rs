@@ -1446,8 +1446,7 @@ mod tests {
     /// they and its loose bricks weigh what it weighed, and without bodies those land with what all of it
     /// gains in falling as far. Counted by the bricks drawn alone, a crushed wall would patter down like a
     /// hundredth of one, and one that started below it would hang in the air by itself. Mutants: the loose
-    /// bricks given the whole mass beside the bodies; a clump weighed by its box; a brick let go at any
-    /// height down to the ground.
+    /// bricks given the whole mass beside the bodies; a brick let go at any height down to the ground.
     #[test]
     fn a_crushed_chunks_matter_is_all_there_and_comes_down() {
         let kind = shipped_house();

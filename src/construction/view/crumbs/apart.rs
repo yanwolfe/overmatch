@@ -391,8 +391,9 @@ mod tests {
     use bevy::math::DVec3;
 
     /// WHAT COMES OFF A CHUNK IS OF THAT CHUNK: no more of it than it held, every brick where one lay in
-    /// it and none where a half does, and no clump larger than the data says. Mutants: the whole chunk's
-    /// bricks kept beside its halves; a sliver's bricks not summed; clumps joined past their most.
+    /// it and none where a half does, and no clump larger than the data says or heavier than its own
+    /// bricks. Mutants: the whole chunk's bricks kept beside its halves; a sliver's bricks not summed;
+    /// clumps joined past their most; a clump weighed by its box.
     #[test]
     fn what_comes_off_a_chunk_is_of_that_chunk() {
         let mut met = 0;
@@ -426,6 +427,11 @@ mod tests {
                     let bricks = clump.bits.iter().filter(|bit| bit.brick);
                     let most = matter.shed.clump_bricks as usize;
                     assert!((1..=most).contains(&bricks.clone().count()));
+                    let own = bricks
+                        .clone()
+                        .map(|brick| 8.0 * brick.half.element_product());
+                    let of_it = clump.solid.volume / own.sum::<f32>();
+                    assert!((of_it - 1.0).abs() < 1e-3, "{of_it} of its bricks");
                     for brick in bricks {
                         let at = brick.at;
                         assert!(inside(whole, at, -1e-3), "chunk {c}: {at} out of it");
