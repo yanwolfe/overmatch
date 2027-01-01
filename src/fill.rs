@@ -117,18 +117,21 @@ pub(crate) struct Surface {
 }
 
 /// The level a pour stands to (module doc): all the authority tells of it, a world height in
-/// [`Self::STEP`]s. Rounded down, so what is told of a pour ends where the pour does.
+/// [`Self::STEP`]s.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Level(i32);
 
 impl Level {
     /// `Resolution`: m. A power of two, so an `f32` holds every level told exactly; three bytes on
-    /// the wire within 128 m of height 0. What rounding down loses of a pour is under a tenth of a
-    /// percent (DERIVED: half a step over the 8 m² a brick chunk's rubble covers).
+    /// the wire within 128 m of height 0. What is told of a pour is some three tenths of a percent
+    /// short of it (DERIVED: a step and a half over the 8 m² a brick chunk's rubble covers).
     const STEP: f32 = 1.0 / 8192.0;
 
+    /// Of a pour that stands to `height`: rounded down, and one step less. At a brink a pour stands to
+    /// the very level that passes it, and a machine that fuses its multiply-adds reads that level an
+    /// `f32`'s rounding lower: it would draw the rubble down the whole bank.
     pub(crate) fn of(height: f32) -> Self {
-        Self((height / Self::STEP).floor() as i32)
+        Self((height / Self::STEP).floor() as i32 - 1)
     }
 
     fn height(self) -> f32 {

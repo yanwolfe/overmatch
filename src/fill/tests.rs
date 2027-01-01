@@ -73,8 +73,8 @@ impl Fill {
 /// CRUSHING CHANGES THE FORM OF MATTER, NEVER ITS AMOUNT: a pour adds the room its rubble takes, no
 /// more and no less, round a piece in it, and into the hollow that piece leaves when it goes. A heap
 /// would else grow or shrink as tanks work it. Fixture: a box over whole cells of nodes, so what it
-/// takes is its own height there; the level is told to 1/8192 m, a thousandth of what lies there
-/// (DERIVED). Mutants: the solids' room left out; the hollow under the surface forgotten.
+/// takes is its own height there; the level is told up to 1/4096 m low, three thousandths of what lies
+/// there (DERIVED). Mutants: the solids' room left out; the hollow under the surface forgotten.
 #[test]
 fn a_pour_adds_exactly_the_room_its_rubble_takes() {
     let one = RUBBLE.bulking * LAID.element_product();
@@ -97,12 +97,12 @@ fn a_pour_adds_exactly_the_room_its_rubble_takes() {
     let crush = chunk(Vec3::Y * 2.0 * half.y, Quat::IDENTITY);
     fill.pours(&crush, &[piece]);
     let added = room(&fill, 2.0 * half.y);
-    assert!((added / one - 1.0).abs() < 2e-3, "{added} m³ of {one}");
+    assert!((added / one - 1.0).abs() < 4e-3, "{added} m³ of {one}");
     // The piece is gone, and its hollow lies under the next one.
     fill.pours(&chunk(Vec3::Y * 1.0, Quat::IDENTITY), &[]);
     let added = room(&fill, 0.0);
     assert!(
-        (added / (2.0 * one) - 1.0).abs() < 2e-3,
+        (added / (2.0 * one) - 1.0).abs() < 4e-3,
         "{added} m³ of twice {one}"
     );
 }
@@ -155,8 +155,9 @@ fn a_pour_ends_at_a_brink() {
             "{fall}: {highest} m of {brim}"
         );
         let [held, room] = holds(&fill);
+        // The level is told up to 1/4096 m low, over rubble some 6 cm deep (DERIVED).
         assert!(
-            (held / room - 1.0).abs() < 2e-3,
+            (held / room - 1.0).abs() < 6e-3,
             "{fall}: {held} m³ in {room}"
         );
     }
@@ -184,7 +185,32 @@ fn the_longest_pour_reads_a_strip() {
     let [held, room] = holds(&fill);
     let one = RUBBLE.bulking * LAID.element_product();
     assert!((held / one - 1.0).abs() < 2e-3, "{held} m³ of {one}");
-    assert!((room / one - 1.0).abs() < 0.02, "{room} m³ of {one}");
+    // The level is told up to 1/4096 m low, over rubble some 9 mm deep (DERIVED).
+    assert!((room / one - 1.0).abs() < 0.04, "{room} m³ of {one}");
+}
+
+/// A POUR THAT STOPPED AT A BRINK STOPS THERE ON EVERY MACHINE: one that fuses its multiply-adds reads the
+/// ground a rounding lower, and would draw the rubble down the whole bank. Fixture: a brink a millionth
+/// of a metre over a level that can be told, and ground read 1e-5 m lower, an `f32`'s rounding of a
+/// world height of 100 m. Mutant: the level told as it rounds.
+#[test]
+fn a_level_told_at_a_brink_stays_before_it_on_every_machine() {
+    // The brink lies 0.25 m out, so the rubble clears it at 0.1 m over the ground: at 0.125001 m.
+    const LIFT: f32 = 0.025_001;
+    let bank = |lower: f32| move |at: Vec2| Some(LIFT - lower - (at.x - 0.75).clamp(0.0, 10.0));
+    let crush = chunk(Vec3::Y * LIFT, Quat::IDENTITY);
+    let level = bare().pours_over(bank(0.0), &crush, &[]).level;
+    let brim = LIFT + 0.25 * RUBBLE.slope;
+    assert!((brim - level.height()).abs() < 1e-3, "fixture: {level:?}");
+    for lower in [0.0, 1e-5] {
+        let poured = crush.poured(level, bank(lower));
+        let past = |(at, stand): &&(IVec2, Stand)| at.x > 3 && stand.rubble > stand.ground;
+        assert_eq!(
+            poured.iter().filter(past).count(),
+            0,
+            "read {lower} m lower"
+        );
+    }
 }
 
 /// RUBBLE THAT FINDS NO ROOM UNDER ITS CHUNK'S TOP IS GONE, AND THE REST FILLS IT: a pour in a pit
