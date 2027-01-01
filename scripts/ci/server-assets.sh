@@ -14,9 +14,9 @@
 #                                    loaded only by `net::spawn_map`, a client plugin, and the
 #                                    ground's texture arrays only where there is a window.
 #                                    `view/` is excluded: how each sky looks is client-only.
-#   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
-#                                    means (a block's bounds or a construction asset), and the
-#                                    content digest; `map::load` panics without it
+#   maps/*/prototypes.ron            crate::map::read_prototypes, the construction asset each id a
+#                                    map places stands for, and the content digest; `map::load`
+#                                    panics without it
 #   maps/*/surface.ron               crate::terrain_surface::read, the ground type each painted layer
 #                                    is, and the content digest; both panic without it
 #   maps/*/ponds.ron                 crate::ponds::footprints, the water no new tank stands in

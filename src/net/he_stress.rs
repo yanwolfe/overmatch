@@ -2,6 +2,8 @@
 //! `scripts/edgegap/session.sh deploy --he` sets `OVERMATCH_HE_STRESS=<bursts>:<period_s>`.
 //! No tank, gun controls or player transport: `FireShell` enters the ordinary authority march.
 
+use std::cmp::Reverse;
+
 use bevy::prelude::*;
 
 use super::harness::{LeverError, env_text};
@@ -93,6 +95,12 @@ fn install_value(app: &mut App, value: Option<&str>) -> Result<(), LeverError> {
     Ok(())
 }
 
+/// How good a target a construction is, the best being the greatest. The run loads the server with what
+/// bursts break, so it fires at the construction of the most chunks; of equals, at the first by ordinal.
+fn target_rank(identity: &MapInstance, body: &Breakage) -> (usize, Reverse<u16>) {
+    (body.kind.layout.blocks.len(), Reverse(identity.ordinal))
+}
+
 fn fire(
     time: Res<Time>,
     mut stress: ResMut<HeStress>,
@@ -105,7 +113,7 @@ fn fire(
     }
     let (identity, pose, body) = constructions
         .iter()
-        .min_by_key(|(id, ..)| id.ordinal)
+        .max_by_key(|(identity, _, body)| target_rank(identity, body))
         .expect("the loaded shipped map must contain a destructible construction for HE stress");
     let (min, max) = body.kind.bounds();
     // DERIVED: the bounds' centre in XZ, one full construction height above its roof. Vertical
@@ -237,19 +245,19 @@ mod tests {
             3,
             "flight must function the real fuze"
         );
-        let target = app
+        let (target, chunks) = app
             .world_mut()
-            .query_filtered::<&MapInstance, With<Body>>()
+            .query_filtered::<(&MapInstance, &Breakage), With<Body>>()
             .iter(app.world())
-            .map(|id| id.ordinal)
-            .min()
+            .max_by_key(|(identity, body)| target_rank(identity, body))
+            .map(|(identity, body)| (identity.ordinal, body.kind.layout.blocks.len()))
             .unwrap();
         let falls = app.world_mut().query_filtered::<&crate::construction::breakage::Breakage, Without<crate::construction::breakage::Piece>>()
             .iter(app.world()).filter(|b| b.construction == target)
             .flat_map(|b| b.live.state.fate.iter())
             .filter(|&&fate| fate == crate::construction::fracture::Fate::Fallen).count();
         println!(
-            "MEASURED shipped game destruction: fired={} bursts={} target={target} falls={falls}",
+            "MEASURED shipped game destruction: fired={} bursts={} target={target} chunks={chunks} falls={falls}",
             app.world().resource::<HeStress>().fired,
             app.world().resource::<HeStress>().burst,
         );

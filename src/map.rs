@@ -302,7 +302,8 @@ struct ParsedInstance {
     id: String,
 }
 
-/// Placement scaling is refused before it can enter the map.
+/// A placement as the file says it. What else it says is refused by the placement's name: a scale above all,
+/// which would otherwise size nothing.
 #[derive(serde::Deserialize)]
 struct InstanceFields {
     prototype: String,
@@ -317,9 +318,9 @@ impl TryFrom<InstanceFields> for ParsedInstance {
     type Error = String;
 
     fn try_from(raw: InstanceFields) -> Result<Self, Self::Error> {
-        if raw.extra.contains_key("scale") {
+        if let Some(field) = raw.extra.keys().next() {
             return Err(format!(
-                "instance {:?} field scale is forbidden; remove the scale field and author a separate size variant in the construction asset",
+                "instance {:?} field {field} is not one the game reads; remove the {field} field (another size is a construction asset of its own)",
                 raw.id
             ));
         }
@@ -376,6 +377,7 @@ struct LevelFile {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TerrainBlock {
     heightmap: HeightmapBlock,
     masks: MasksBlock,
@@ -387,6 +389,7 @@ struct TerrainBlock {
 /// own terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
 /// them describes a world this build cannot render.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MasksBlock {
     /// Mask file name, resolved against the manifest's own directory.
     asset: String,
@@ -394,6 +397,7 @@ struct MasksBlock {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HeightmapBlock {
     /// Heightmap file name, resolved against the manifest's own directory.
     asset: String,
@@ -405,6 +409,7 @@ struct HeightmapBlock {
 
 /// The image's own axes, as declared.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ImageAxes {
     column_increases_toward: String,
     row_increases_toward: String,
@@ -434,6 +439,7 @@ impl ImageAxes {
 
 /// The world square, as `[X, Z]` corner pairs in metres.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExtentXz {
     minimum: [f32; 2],
     maximum: [f32; 2],
@@ -442,6 +448,7 @@ struct ExtentXz {
 /// `height_m = (u16 / 65535) * scale_m + offset_m` — the metre floor a full-scale-zero sample maps
 /// to, and the metres a full-scale sample adds on top.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HeightDecode {
     offset_m: f32,
     scale_m: f32,
@@ -449,6 +456,7 @@ struct HeightDecode {
 
 /// The conventions the manifest is written in.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CoordinateSystem {
     handedness: String,
     up_axis: String,
@@ -923,6 +931,52 @@ pub(crate) mod tests {
             ] {
                 assert!(reason.contains(required), "{reason}");
             }
+        }
+    }
+
+    /// THE MANIFEST SAYS ONLY WHAT IS READ. A key the game does not read is refused by its name wherever it
+    /// stands, or the map's author goes on believing that it does something. Mutants: any one block, or a
+    /// placement, that lets it by.
+    #[test]
+    fn a_key_the_game_does_not_read_is_refused_in_every_block() {
+        use serde_json::Value;
+        /// The pointer of every object in `value`, which stands at `at`.
+        fn objects(value: &Value, at: String, found: &mut Vec<String>) {
+            match value {
+                Value::Object(fields) => {
+                    for (name, field) in fields {
+                        objects(field, format!("{at}/{name}"), found);
+                    }
+                    found.push(at);
+                }
+                Value::Array(items) => {
+                    for (k, item) in items.iter().enumerate() {
+                        objects(item, format!("{at}/{k}"), found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let text = manifest_text(500.0, 0.0, 100.0).replace(
+            r#""instances":[]"#,
+            &format!(r#""instances":[{POLE_INSTANCE}]"#),
+        );
+        let manifest: Value = serde_json::from_str(&text).unwrap();
+        let mut blocks = Vec::new();
+        objects(&manifest, String::new(), &mut blocks);
+        for block in blocks {
+            let mut says_more = manifest.clone();
+            says_more.pointer_mut(&block).unwrap()["unread"] = Value::Null;
+            let says_more = says_more.to_string();
+            let refused = std::panic::catch_unwind(|| {
+                parse(&says_more, POLE_LIBRARY, Path::new("fixture/level.json"));
+            })
+            .expect_err(&block);
+            let reason = refused.downcast_ref::<String>().unwrap();
+            assert!(
+                reason.contains("fixture/level.json") && reason.contains("unread"),
+                "{block}: {reason}"
+            );
         }
     }
 

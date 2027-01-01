@@ -141,7 +141,6 @@ pub fn plugin(app: &mut App) {
         trail::plugin,
         ember::plugin,
         tracer::plugin,
-        // The scatter-crossing read: rides `impact`'s terrain effects, so it mounts after it.
         rubble_dust::plugin,
     ));
     app.init_resource::<crate::assets::PresentationLoads>()
