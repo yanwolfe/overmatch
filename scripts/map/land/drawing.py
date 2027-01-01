@@ -1237,12 +1237,15 @@ def bounds(drawing):
 
 
 def loose(drawing):
-    """The kinds of prop that nothing but their weight holds to the ground: what somebody set down there."""
-    return {
-        name
-        for name, kind in drawing.prop_kinds.items()
-        if ron.load(construction(f"prop_kinds.{name}", kind.construction))["attachments"] == ["resting"]
-    }
+    """The kinds of prop that nothing but their weight holds to the ground: what somebody set down there.
+
+    The feet say so, each by the row it names: the table of rows also holds what joins a thing's own parts."""
+    found = set()
+    for name, kind in drawing.prop_kinds.items():
+        baked = ron.load(construction(f"prop_kinds.{name}", kind.construction))
+        if {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]} == {"resting"}:
+            found.add(name)
+    return found
 
 
 def construction(entry, name):
