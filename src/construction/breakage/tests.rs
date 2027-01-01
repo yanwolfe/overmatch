@@ -638,6 +638,8 @@ fn what_flies_down_an_opening_meets_nothing() {
     let (mut app, root) = composed(false);
     let kind = shipped_house();
     let (e, [c, ..]) = fixture_chunks(&kind);
+    // The clock's first update runs no tick.
+    app.update();
     // Fixture, m: a bore's radius and a round's.
     let (bored, round) = (0.08, 0.044);
     let (origin, dir, far) = through(&kind, e, c, 0.0);

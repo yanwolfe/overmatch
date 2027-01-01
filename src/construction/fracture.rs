@@ -1148,12 +1148,6 @@ impl Block {
             .expect("a certified solid has bounding planes")
     }
 
-    /// Where a ray from `origin` along unit `dir` enters this shape: its distance, `None` when it
-    /// misses or the shape lies behind. A ray starting inside enters at 0.
-    pub fn entry(&self, origin: Vec3, dir: Vec3) -> Option<f32> {
-        self.span(origin, dir).map(|(near, _)| near)
-    }
-
     /// Where a ray from `origin` along unit `dir` enters this shape, and the outward unit normal
     /// of the face it enters through; `None` when it misses or the shape lies behind. A ray
     /// starting inside enters at 0 through no face, and reads as meeting one square on (`-dir`).
@@ -2664,13 +2658,9 @@ mod tests {
             Vec3::new(1.0, 0.5, 1.0),
         ])
         .expect("the wedge is a closed solid");
-        assert!(
-            wedge
-                .entry(Vec3::new(0.95, 0.95, 5.0), Vec3::NEG_Z)
-                .is_none()
-        );
-        let hit = wedge.entry(Vec3::new(0.25, 0.25, 5.0), Vec3::NEG_Z);
-        assert!((hit.expect("through the body") - 4.0).abs() < 1e-4);
+        let enters = |x| (wedge.span(Vec3::new(x, x, 5.0), Vec3::NEG_Z)).map(|(near, _)| near);
+        assert_eq!(enters(0.95), None);
+        assert!((enters(0.25).expect("through the body") - 4.0).abs() < 1e-4);
     }
 
     /// A LAW BLOCK IS THE SAME WHEREVER IT SITS (the game's environment destruction model): a hull
