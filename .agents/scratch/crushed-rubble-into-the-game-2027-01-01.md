@@ -55,6 +55,23 @@ Shuttle, 12 starts an arm (M): 99 % of ticks 18.1 → 24.3 ms; over the 31.25 ms
 - **Breakage, 420.** #637's landing 1 takes the support question out of the tick. Both held to 1 ms: 19.3 (D).
 - **Contact solve, 1,453,** of which 1,195 in two starts. A contact patch costs what it does on main, but pieces have twice as many on the ground, 66 → 136 (D).
 
+Measured again with #637's Carry on main, the same shuttle, 11 starts an arm and about 53,600 ticks each (M; single starts range from 15 to 59 ms at 99 %):
+
+| | Main with Carry | + the rubble | + directions within 8° |
+|---|---|---|---|
+| Mean tick, ms | 5.6 | 7.3 | 7.5 |
+| 99 % of ticks, ms | 29.0 | 30.6 | 28.8 |
+| Ticks over 31.25 ms | 490 | 504 | 406 |
+| Ticks over 20 ms | 925 | 1,830 | 1,831 |
+| led by pricing walls | 837 | 870 | 448 |
+| led by the physics step | 40 | 859 | 1,284 |
+| Pricing walls, mean ms | 0.59 | 0.65 | 0.40 |
+| Contact points a tick | 188 | 397 | 446 |
+| Pieces awake a tick | 8 | 13 | 14 |
+| Contact points a piece awake | 22 | 31 | 31 |
+
+The physics step leads now: more pieces are awake, 1.7 times as many, and each has 1.4 times the contact points. First to try: a pour wakes every piece asleep over the cells that rose, at any height (`src/fill/world.rs`); wake only those whose own contact it changed.
+
 **A coarser net is not proposed.** At 0.5 m the 99 % fell from 31 to 28 ms (M, 6 starts), only because fewer pieces stayed awake; at equal awake pieces it saved nothing (+0.40 ms, −0.44 to +1.30). Resting on fewer points saved nothing either (+0.2 ± 0.9). No lever on the solve is proven. Next place to look: 65 of the 93 pieces awake in its slow ticks hang together with a tank (M).
 
 This does not hold up landing 1: 24.3 ms is inside the budget, the mean is 9.2 against a bar of 18.75.
