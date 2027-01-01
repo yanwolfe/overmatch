@@ -136,13 +136,9 @@ impl Elimination {
     /// The order whose bodies are joined, as each goes, to `later` ones, ascending: every two of them
     /// are then joined to each other.
     pub(crate) fn new(later: Vec<Vec<usize>>) -> Self {
-        let mut starts = vec![0];
-        for joined in &later {
-            starts.push(starts[starts.len() - 1] + joined.len());
-        }
         let mut order = Self {
+            starts: Self::starts(&later),
             later,
-            starts,
             into: Vec::new(),
         };
         order.into = (order.later.iter())
@@ -156,6 +152,37 @@ impl Elimination {
             .map(|(a, b)| order.join(a, b))
             .collect();
         order
+    }
+
+    /// This order after new bodies of its own, each joined to the one or two of its bodies `first`
+    /// names, ascending, two of them being joined already. The new ones take the first places, and
+    /// every body of this order comes that many later.
+    pub(crate) fn preceded(&self, first: &[SmallVec<[usize; 2]>]) -> Self {
+        let bodies = first.len();
+        let on = |later: &[usize]| later.iter().map(|at| bodies + at).collect();
+        let later: Vec<Vec<usize>> = (first.iter().map(|first| on(first)))
+            .chain(self.later.iter().map(|later| on(later)))
+            .collect();
+        let starts = Self::starts(&later);
+        let joins = starts[bodies];
+        let pairs = first.iter().filter(|first| first.len() == 2);
+        let into = (pairs.map(|pair| self.join(pair[0], pair[1])))
+            .chain(self.into.iter().copied())
+            .map(|join| joins + join)
+            .collect();
+        Self {
+            later,
+            starts,
+            into,
+        }
+    }
+
+    fn starts(later: &[Vec<usize>]) -> Vec<usize> {
+        let mut starts = vec![0];
+        for joined in later {
+            starts.push(starts[starts.len() - 1] + joined.len());
+        }
+        starts
     }
 
     /// The join of two bodies, the earlier first.

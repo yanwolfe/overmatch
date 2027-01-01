@@ -1,6 +1,8 @@
 //! Hand-checkable gates for Carry, in the game's environment destruction model (game state only).
 //! Boxes, faces and strengths are labelled fixture data; each limit is DERIVED beside its test.
 
+use bevy::tasks::block_on;
+
 use super::*;
 use crate::construction::fracture::bondsolve::{Geometry, Patch, polygon};
 use crate::construction::fracture::{Bond, Chunk, Grained, Joint, Material, Seam};
@@ -86,9 +88,16 @@ impl Toy {
     }
 
     fn ask(&self) -> Answer {
+        self.seek(&[], &COURSES)
+    }
+
+    /// Asked with these joints cracked, by `courses`.
+    fn seek(&self, cracked: &[usize], courses: &Courses) -> Answer {
         let (structure, blocks) = self.structure();
-        let state = State::new(&structure);
-        ask(&structure, &blocks, &Plan::new(&structure), &state, None)
+        let mut state = State::new(&structure);
+        cracked.iter().for_each(|&j| state.cracked[j] = true);
+        let plan = Plan::new(&structure);
+        block_on(seek(&structure, &blocks, &plan, &state, None, courses))
     }
 
     /// The blocks and joints it lets go of.
@@ -104,7 +113,10 @@ impl Toy {
 fn gone(answer: Answer) -> (Vec<usize>, Vec<usize>) {
     match answer {
         Answer::Holds(_) => (Vec::new(), Vec::new()),
-        Answer::LetGo(gone, _) => (gone.blocks, gone.joints),
+        Answer::LetGo { gone, rests, .. } => {
+            assert!(rests, "a fixture's last round ends");
+            (gone.blocks, gone.joints)
+        }
         Answer::Open { .. } => panic!("a fixture's solve ends"),
     }
 }
@@ -213,18 +225,27 @@ fn a_wall_over_nothing_comes_down_as_it_bends() {
     }
 }
 
-/// STRENGTHS AND WEIGHTS SCALED TOGETHER CHANGE NOTHING: a hut and a hall answer alike. A mutant that
-/// ends a solve at a force, in newtons, reads the light wall's as balanced before it is.
+/// STRENGTHS AND WEIGHTS SCALED TOGETHER CHANGE NOTHING, the way to the answer included: a fence and a
+/// hall answer alike, whether they hold or fall. A mutant that ends a solve at a force, in newtons,
+/// reads the light wall's as balanced before it is; one whose joints answer in newtons alike whatever
+/// the blocks weigh never balances a light one that moves.
 #[test]
 fn a_wall_and_its_mortar_scale_together() {
     let bending = 0.69e6 * HIGH / (6.0 * f64::from(DENSITY) * gravity());
     let limit = bending / (LONG * LONG / 8.0 - LONG * LEDGE / 2.0);
-    for scale in [1.0 / 64.0, 64.0] {
+    let at_once = Courses {
+        interior: 0,
+        finish: NOT_GONE,
+        afresh: NOT_GONE,
+        ..COURSES
+    };
+    for scale in [1.0 / 1024.0, 1.0 / 64.0, 64.0] {
         let mut toy = hung(seam(scale * 0.69e6, scale * 0.165e6));
-        toy.heavier = scale * 0.99 * limit;
-        assert!(toy.holds(), "{scale}: under its limit");
-        toy.heavier = scale * 1.01 * limit;
-        assert!(!toy.holds(), "{scale}: over its limit");
+        for (share, held) in [(0.99, true), (1.01, false), (2.0, false)] {
+            toy.heavier = scale * share * limit;
+            let (blocks, _) = gone(toy.seek(&[], &at_once));
+            assert_eq!(blocks.is_empty(), held, "{scale}: at {share} of its limit");
+        }
     }
 }
 
@@ -305,10 +326,10 @@ fn the_answer_is_the_states_alone() {
     let (structure, whole) = toy.structure();
     let (plan, state) = (Plan::new(&structure), State::new(&structure));
     for last in [shelf(1.3).ask(), toy.ask()] {
-        let (Answer::Holds(forces) | Answer::LetGo(_, forces)) = last else {
+        let (Answer::Holds(forces) | Answer::LetGo { forces, .. }) = last else {
             panic!("a fixture's solve ends");
         };
-        let on = ask(&structure, &whole, &plan, &state, Some(&forces));
+        let on = block_on(ask(&structure, &whole, &plan, &state, Some(&forces)));
         assert_eq!(gone(on), toy.gone());
     }
 }
@@ -403,7 +424,7 @@ fn a_dry_face_presses_and_rubs_and_never_pulls() {
     for (cracked, separated) in [(false, false), (true, false), (false, true)] {
         let mut state = State::new(&structure);
         (state.cracked[0], state.separated[0]) = (cracked, separated);
-        let (blocks, _) = gone(ask(&structure, &whole, &plan, &state, None));
+        let (blocks, _) = gone(block_on(ask(&structure, &whole, &plan, &state, None)));
         assert_eq!(
             blocks.is_empty(),
             !cracked && !separated,
@@ -418,8 +439,124 @@ fn a_dry_face_presses_and_rubs_and_never_pulls() {
                 held,
                 "a slope of {share} of its friction, turned {turn}"
             );
+            let spent = slope((share * FRICTION).atan(), turn, Some(seam(1e6, 1e6)));
+            let (blocks, _) = gone(spent.seek(&[0], &COURSES));
+            assert_eq!(blocks.is_empty(), held, "spent: {share}, turned {turn}");
         }
     }
+}
+
+/// A CRACK NEVER HOLDS WHAT A WHOLE JOINT LETS GO: whatever goes goes too with any of its joints
+/// spent. Every collapse rests on it, since a building that loses joints would else stand firmer.
+/// Fixtures: a block between two that cannot move, over its faces' cohesion, which friction on a
+/// press between them would hold at any weight; one that leans past what its bond bears at its rim
+/// (its press a third of the face's side off the centre pulls there as hard as it presses, DERIVED),
+/// which the edge of a dry face would carry; and the walls and beams above. Mutants: the bond's
+/// ceiling dropped from a spent joint; its slide's alone kept.
+#[test]
+fn a_crack_never_holds_what_a_whole_joint_lets_go() {
+    let weight = f64::from(DENSITY) * gravity();
+    let slides = Some(seam(1e6, 0.99 * weight / 2.0));
+    let across = |x: f32| [Vec3::X * x, Vec3::Y / 2.0, Vec3::Z / 2.0];
+    let squeezed = Toy::new(&[
+        (Vec3::ZERO, Vec3::ONE, false),
+        (Vec3::NEG_X, Vec3::ONE, true),
+        (Vec3::X, Vec3::ONE, true),
+    ])
+    .face(0, Some(1), across(-0.5), slides)
+    .face(0, Some(2), across(0.5), slides);
+    let side = 0.9_f32;
+    let foot = [
+        Vec3::X * side / 3.0,
+        Vec3::X * side / 2.0,
+        Vec3::Z * side / 2.0,
+    ];
+    let pulls = 0.99 * weight / f64::from(side * side);
+    let leaning = Toy::new(&[(Vec3::Y / 2.0, Vec3::ONE, false)]);
+    let leaning = leaning.face(0, None, foot, Some(seam(pulls, 1e6)));
+    for (toy, name) in [
+        (squeezed, "squeezed"),
+        (leaning, "leaning"),
+        (shelf(0.8), "shelf"),
+        (hung(seam(0.2e6, 0.165e6)), "wall"),
+    ] {
+        let (goes, _) = toy.gone();
+        assert!(!goes.is_empty(), "{name}: fixture");
+        let all: Vec<usize> = (0..toy.faces.len()).collect();
+        for cracked in all.iter().map(std::slice::from_ref).chain([&all[..]]) {
+            let (blocks, _) = gone(toy.seek(cracked, &COURSES));
+            let kept: Vec<_> = goes.iter().filter(|c| !blocks.contains(c)).collect();
+            assert!(
+                kept.is_empty(),
+                "{name}, {cracked:?} cracked: holds {kept:?}"
+            );
+        }
+    }
+}
+
+/// A way that is given up at once.
+const NOT_GONE: Course = Course {
+    stiffer: 1.0,
+    rounds: 1,
+    steps: 0,
+};
+
+/// HOWEVER AN ASKING ENDS IT GIVES THE ONE ANSWER, OR SAYS THAT IT HAS NONE. Real states end by the
+/// first way nearly always, so nothing else would show the others wrong. By the interior point and
+/// Newton's method after it, or by that method from nothing, the beams go and the shelf stands
+/// ([`shelf`]). By the interior point alone the beams go by their fast motions, and that the shelf
+/// holds stays unsaid: what went is kept, and the rest is to be asked again. With no way left nothing
+/// goes. Nor is a block held because the one motion past the solver's error is locked to the ground: a
+/// 10 m arm whose 2 cm joint bears 0.96 of its moment turns at 0.006 g a metre (DERIVED), 0.06 g at its
+/// end and less than counts at its joint. Mutants: an open round that throws the ones before it away;
+/// one that reads as held.
+#[test]
+fn however_an_asking_ends_it_gives_the_one_answer() {
+    let toy = shelf(0.8);
+    let none = || Courses {
+        again: NOT_GONE,
+        interior: 0,
+        finish: NOT_GONE,
+        afresh: NOT_GONE,
+    };
+    let interior = COURSES.interior;
+    for (way, courses) in [
+        (
+            "the interior point's forces",
+            Courses {
+                interior,
+                finish: COURSES.finish,
+                ..none()
+            },
+        ),
+        (
+            "from nothing",
+            Courses {
+                afresh: COURSES.afresh,
+                ..none()
+            },
+        ),
+    ] {
+        assert_eq!(gone(toy.seek(&[], &courses)), toy.gone(), "{way}");
+    }
+    let alone = Courses { interior, ..none() };
+    let Answer::LetGo { gone, rests, .. } = toy.seek(&[], &alone) else {
+        panic!("the beams fall faster than the interior point may be wrong by");
+    };
+    assert_eq!((gone.blocks, rests), (vec![0, 1], false));
+    let Answer::Open { blocks, .. } = toy.seek(&[], &none()) else {
+        panic!("no way was gone");
+    };
+    assert_eq!(blocks, toy.boxes.len());
+
+    let (long, wide, face) = (10.0, 0.2, 0.01);
+    let moment = f64::from(DENSITY * long * wide * wide * long / 2.0) * gravity();
+    let bends = 0.96 * moment * 6.0 / f64::from(2.0 * face).powi(3);
+    let arm = Toy::new(&[(Vec3::X * long / 2.0, Vec3::new(long, wide, wide), false)]);
+    let at = [Vec3::ZERO, Vec3::Y * face, Vec3::Z * face];
+    let arm = arm.face(0, None, at, Some(seam(bends, 1e12)));
+    assert!(arm.holds(), "its joint passes no motion that counts");
+    assert!(matches!(arm.seek(&[], &alone), Answer::Open { .. }));
 }
 
 /// A BLOCK NOTHING CARRIES IS LET GO; ONE LOCKED TO WHAT STAYS NEVER IS, whatever its own motion reads,
@@ -518,9 +655,10 @@ fn a_bonds_bounds_are_its_reading() {
     }
 }
 
-/// THE PLAN KNOWS EVERY JOIN A FACTOR MAKES: bodies joined only through one taken out before them are
-/// solved together. A mutant that loses such a join, or gives a join its bodies the wrong way round,
-/// does not give back the motion the push was made of. Fixture: a ring of eight blocks and a hub.
+/// THE ORDER KNOWS EVERY JOIN A FACTOR MAKES: bodies joined only through one taken out before them are
+/// solved together, one put before the plan's included. A mutant that loses such a join, or gives a
+/// join its bodies the wrong way round, does not give back the motion the push was made of. Fixture: a
+/// ring of eight blocks and a hub, a sliver between two of the ring and one on the hub alone.
 #[test]
 fn a_factor_solves_what_was_put_in() {
     let boxes = [(Vec3::ZERO, Vec3::ONE, false); 9];
@@ -530,18 +668,25 @@ fn a_factor_solves_what_was_put_in() {
     toy.faces.extend((0..8).step_by(3).map(|k| spoke(8, k)));
     let (structure, _) = toy.structure();
     let Plan { order, place, .. } = Plan::new(&structure);
+    let mut pair = [place[0], place[1]];
+    pair.sort_unstable();
+    let order = order.preceded(&[SmallVec::from(pair), SmallVec::from_slice(&[place[8]])]);
+    let place = |c: usize| 2 + place[c];
+    let mut joined: Vec<(usize, usize)> = (toy.faces.iter())
+        .map(|&(a, b, ..)| (place(a), place(b.expect("a fixture face joins two"))))
+        .collect();
+    joined.extend([(0, place(0)), (place(1), 0), (1, place(8))]);
 
     let spread = |i: usize| (i as f64 * 0.618).fract() - 0.5;
     let some = |i: usize| -> Six { std::array::from_fn(|k| spread(7 * i + k + 1)) };
-    let motion: Vec<Six> = (0..9).map(|i| some(100 + i)).collect();
+    let motion: Vec<Six> = (0..11).map(|i| some(100 + i)).collect();
     let mut matrix = order.matrix();
     for own in &mut matrix.own {
         (0..SIX).for_each(|k| own[k][k] = 0.1);
     }
     let mut x: Vec<Six> = motion.iter().map(|m| m.map(|m| 0.1 * m)).collect();
-    for (i, &(a, b, ..)) in toy.faces.iter().enumerate() {
-        let b = b.expect("a fixture face joins two");
-        let push = order.push([(place[a], some(2 * i)), (place[b], some(2 * i + 1))]);
+    for (i, &(a, b)) in joined.iter().enumerate() {
+        let push = order.push([(a, some(2 * i)), (b, some(2 * i + 1))]);
         matrix.add(&push, 3.0);
         let owed = order.together(std::slice::from_ref(&push), &[3.0 * push.along(&motion)]);
         less(x.as_flattened_mut(), owed.as_flattened(), -1.0);

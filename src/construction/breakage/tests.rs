@@ -66,7 +66,7 @@ fn relaid(kind: ConstructionKind) -> Arc<ConstructionKind> {
     Arc::new(ConstructionKind {
         structure: law.structure,
         equilibrium: law.equilibrium,
-        carry: law.carry,
+        carry: default(),
         ..kind
     })
 }
@@ -1921,10 +1921,20 @@ fn a_standing_structure_hears_no_contact() {
 /// after the asking; until then the owner stands as last judged, and the answer itself asks nothing.
 /// Relied on by everything that takes a construction's support away. Mutants: a change nobody asks
 /// about; an answer laid on nothing; what an answer lets go marked as a change.
+/// An answer that is ticks late leaves the owner standing until the tick it ends in, and a change that
+/// came meanwhile is asked about in that tick. Mutant: an answer read before it ended, or dropped for
+/// the later change.
 /// Fixture: a wall two courses high and two cells long, a cell of the lower course dust and the one
 /// over it cracked from its neighbour: one upright face, which nothing presses.
 #[test]
 fn what_the_joints_cannot_hold_leaves_as_a_body() {
+    for late in [0, 5] {
+        what_leaves_after(late);
+    }
+}
+
+/// [`what_the_joints_cannot_hold_leaves_as_a_body`], its answer `late` ticks late.
+fn what_leaves_after(late: u32) {
     let upright = crate::construction::schema::SurfaceFrame::Upright;
     let size = Vec3::new(1.0, 1.0, 0.25);
     let kind = crate::construction::tests::wall_construction(size, [2, 2, 1], "Brick", upright);
@@ -1951,9 +1961,33 @@ fn what_the_joints_cannot_hold_leaves_as_a_body() {
     let fate = |app: &App| app.world().get::<Breakage>(root).unwrap().live.state.fate[over];
     assert_eq!(fate(&app), Fate::Standing, "its answer is out");
     assert!(!asking(&app, root).idle());
+    if late > 0 {
+        app.insert_resource(LateAnswers);
+        let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
+        let Hold::Placed(placed) = &mut owner.hold else {
+            panic!("a placed construction");
+        };
+        let tell = placed.asking.held();
+        for _ in 0..late {
+            app.world_mut().resource_mut::<Queue>().0.push(RawDeposit {
+                changed: vec![root],
+                ..default()
+            });
+            app.update();
+            assert_eq!(fate(&app), Fate::Standing, "its answer is still out");
+        }
+        tell.send(()).unwrap();
+        app.world_mut().remove_resource::<LateAnswers>();
+    }
     app.update();
     assert_eq!(fate(&app), Fate::Fallen);
-    assert!(asking(&app, root).idle(), "an answer asks nothing");
+    assert_eq!(
+        asking(&app, root).idle(),
+        late == 0,
+        "an answer asks nothing"
+    );
+    app.update();
+    assert!(asking(&app, root).idle());
     let record = &app.world().resource::<Record>().entries;
     let events: Vec<Event> = record.iter().map(|entry| entry.event).collect();
     assert_eq!(events, [Event::Separate(RecordJoint(structure.wire(held)))]);
@@ -2001,7 +2035,7 @@ fn an_answer_is_laid_on_what_still_stands() {
 fn a_site_on_its_own_ground_is_asked_at_its_first_tick() {
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
     let (mut app, root) = composed_at(false, &kind, pose, Site::Terrain(&grid, pose));
-    assert!(asking(&app, root).due().is_some());
+    assert!(asking(&app, root).due());
     for _ in 0..3 {
         app.update();
     }

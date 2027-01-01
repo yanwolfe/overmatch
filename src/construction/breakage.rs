@@ -1064,8 +1064,8 @@ impl Live {
             assert!(
                 !self.structure.buried(c) && held.is_none(),
                 "chunk {c} leaves held by the ground (buried: {}, closed ground joint: {held:?}): \
-                 the laws free no buried chunk, and the support check and the contact cut separate \
-                 every ground joint of what they free",
+                 the laws free no buried chunk, and what frees a chunk (an answer, the contact cut, a \
+                 moving group's springs) separates every ground joint of it",
                 self.structure.buried(c)
             );
         }
@@ -1148,12 +1148,12 @@ struct Placed {
 impl Placed {
     /// Of `live`, `kind` as its site holds it, untouched.
     fn new(kind: &ConstructionKind, live: &Live) -> Self {
-        let rests = kind.carry.rests.clone();
+        // On level ground its kind's bake asked already.
         let (asking, design) = if Arc::ptr_eq(&live.structure, &kind.structure) {
-            (Asking::answered(rests), kind.equilibrium.clone())
+            (Asking::default(), kind.equilibrium.clone())
         } else {
             let design = fracture::parts::Assessment::at_rest(&live.structure);
-            (Asking::unasked(rests), Arc::new(design))
+            (Asking::unasked(), Arc::new(design))
         };
         Self {
             asking,
@@ -1265,6 +1265,19 @@ impl Breakage {
             live,
             origin: Vec3::ZERO,
         })
+    }
+
+    /// The chunks its joints cannot hold as it stands.
+    #[cfg(test)]
+    pub(crate) async fn falls_untouched(&self) -> Vec<usize> {
+        use fracture::carry::{Answer, ask};
+        let (live, kept) = (&self.live, self.kind.carry());
+        let (blocks, last) = (&self.kind.layout.blocks, Some(&kept.rests));
+        match ask(&live.structure, blocks, &kept.plan, &live.state, last).await {
+            Answer::Holds(_) => Vec::new(),
+            Answer::LetGo { gone, .. } => gone.blocks,
+            Answer::Open { .. } => (0..live.structure.chunks.len()).collect(),
+        }
     }
 
     /// Asks beside the tick whether its joints hold what stands of it ([`asking`]).
@@ -1990,8 +2003,8 @@ struct OwnerEffects {
     split: Option<PendingSplit>,
     departures: Vec<PreparedDeparture>,
     solves: usize,
-    /// The tick of the change to ask about now ([`Asking::due`]).
-    asks: Option<u32>,
+    /// Whether its joints are to be asked about now ([`Asking::due`]).
+    asks: bool,
 }
 
 /// Immutable inputs for one owner's law run; shared-body effects are staged in `OwnerEffects`.
@@ -2037,7 +2050,8 @@ fn evaluate_owner(
     let element_of = &kind.layout.element_of;
     let (changes, asks) = match hold {
         Hold::Placed(placed) => {
-            let gone = placed.asking.ended(construction, tick);
+            let whose = (construction, &*kind, construction_pose.translation);
+            let gone = placed.asking.ended(whose, tick);
             let judge = Judge::Answer {
                 gone: gone.as_ref(),
                 changed: taken.changed,
@@ -2054,7 +2068,7 @@ fn evaluate_owner(
                 spin,
                 step,
             };
-            (run_laws(element_of, live, judge, &loads, holes), None)
+            (run_laws(element_of, live, judge, &loads, holes), false)
         }
     };
     if let Some(owned) = moving {
@@ -2219,7 +2233,7 @@ fn apply_deposits(mut p: DepositParam) {
     }
     if taken.is_empty() {
         return;
-    } // Every owner is equilibrated and received no changed loads.
+    } // No deposit reached an owner, and none was due.
     {
         let _structure = Stages::start(p.stages.as_deref(), Stage::Structure);
         let mut departures = Vec::new();
@@ -2285,13 +2299,8 @@ fn apply_deposits(mut p: DepositParam) {
                 "every deposit owner has complete construction state and a physics pose"
             );
             effects.sort_unstable_by_key(|effect| effect.root);
-            // One thread answers them in the order they are put: the oldest change first.
-            let mut asks: Vec<(u32, Entity)> = (effects.iter())
-                .filter_map(|effect| Some((effect.asks?, effect.root)))
-                .collect();
-            asks.sort_unstable();
-            for (_, root) in asks {
-                let (_, _, mut breakage, ..) = (p.constructions.get_mut(root))
+            for effect in effects.iter().filter(|effect| effect.asks) {
+                let (_, _, mut breakage, ..) = (p.constructions.get_mut(effect.root))
                     .expect("an owner whose laws ran this tick is still live");
                 breakage.bypass_change_detection().ask();
             }
@@ -3902,7 +3911,12 @@ pub(crate) fn sim_plugin(app: &mut App) {
     crate::collider_rehome::plugin(app);
     bounded::plugin(app);
     #[cfg(test)]
-    app.add_systems(FixedPostUpdate, wait_for_answers.before(LawSet));
+    app.add_systems(
+        FixedPostUpdate,
+        wait_for_answers
+            .before(LawSet)
+            .run_if(not(resource_exists::<LateAnswers>)),
+    );
     app.init_resource::<Queue>()
         .init_resource::<Record>()
         .add_observer(read_shell)
@@ -3937,6 +3951,11 @@ pub(crate) fn sim_plugin(app: &mut App) {
                 .run_if(resource_exists::<ClientReplica>),
         );
 }
+
+/// Fixture: answers enter when the test tells them ([`Asking::held`]).
+#[cfg(test)]
+#[derive(Resource)]
+struct LateAnswers;
 
 /// Every asking that is out ends before the laws read it ([`Asking::wait`]).
 #[cfg(test)]

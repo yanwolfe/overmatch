@@ -835,7 +835,7 @@ impl Structure {
     /// Whether joint `j` lies under the cut: a baked joint between a footed chunk and a buried one,
     /// soil on both sides. Every peer's site is born with it cracked and separated, which no entry
     /// records ([`Self::born_parted`]). It loses its hold, not its contact: the readers of a hold
-    /// (the support check, the part solve, the bound, the contact cut) find it parted, and every
+    /// (connectivity, Carry's question, the part solve, the bound, the contact cut) find it parted, and every
     /// footed chunk has a ground hold of its own, so nothing is loose by it; [`State::contacts`]
     /// finds it touching while both its chunks stand. Any other joint of a footed chunk bears its
     /// whole baked area, even where the ground crosses or covers its face: a stand-in, erring

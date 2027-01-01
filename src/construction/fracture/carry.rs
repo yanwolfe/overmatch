@@ -13,15 +13,18 @@
 //! motion: it locks its blocks into one body, and what is locked to the ground is held, whatever its
 //! own acceleration reads. A body goes when nothing it touches moves faster; the others are asked
 //! again without it, until nothing moves.
+//!
+//! An asking gives way after every step, so that those out on one thread share it.
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use bevy::math::{DMat3, DVec3, Vec3};
+use bevy::tasks::futures_lite::future::yield_now;
+use smallvec::SmallVec;
 
 use super::bondsolve::{self, Wrench};
 use super::elimination::{Elimination, Matrix, Push, SIX, Six, dot, less};
-use super::{Block, Side, State, Structure, root};
+use super::{Block, Plane, Side, State, Structure, root};
 
 /// Resolution, of g: the motion that counts as none, at a joint's faces and for a body. Five times
 /// what a finished solve leaves on a held block, a fiftieth of what blocks take 5 % past a limit
@@ -38,10 +41,15 @@ const ERROR: f64 = 0.05;
 const RAYS: usize = 8;
 const SPANS: usize = 4;
 
-/// Resolution, kg: the force a joint's faces answer an acceleration of 1 m/s² with, at first and at
-/// most. It paces [`Question::newton`]; its answer does not depend on it.
-const ANSWER: f64 = 3e7;
-const ANSWER_MOST: f64 = 3e9;
+/// Resolution, of the heaviest block's mass: what a sliver weighs into a motion
+/// ([`Question::hold`]). Next to nothing beside a block, and enough that `f64` finds its own motion
+/// under [`ANSWER_MOST`].
+const SLIVER: f64 = 1e-4;
+
+/// Resolution, of the heaviest block's mass: the force a joint's faces answer an acceleration of
+/// 1 m/s² with, at first and at most. It paces [`Question::newton`]; its answer does not depend on it.
+const ANSWER: f64 = 3e4;
+const ANSWER_MOST: f64 = 3e6;
 
 /// Resolution, of the heaviest block's weight: a motion's forces balance to within this.
 const BALANCED: f64 = 1e-9;
@@ -65,38 +73,47 @@ struct Course {
     steps: usize,
 }
 
-/// From the last asking's forces, or from nothing: about the steps the interior point takes
-/// ([`INTERIOR`]).
-const AGAIN: Course = Course {
-    stiffer: 3.0,
-    rounds: 200,
-    steps: 60,
+/// The ways a solve is sought, in turn ([`Question::settle`]).
+struct Courses {
+    /// From the last asking's forces, or from nothing.
+    again: Course,
+    /// The steps of [`Question::interior`].
+    interior: usize,
+    /// From the interior point's forces.
+    finish: Course,
+    /// From nothing, the last resort.
+    afresh: Course,
+}
+
+/// `again` goes about the steps the interior point takes, which were 97 at most on recorded states
+/// (MEASURED, the paper); an untouched wall of 820 blocks that does not end on at all, and Newton's
+/// method does from nothing, in 14 steps (MEASURED, hosted). `finish` answers at its own size of step
+/// from the start, since its forces are near.
+const COURSES: Courses = Courses {
+    again: Course {
+        stiffer: 3.0,
+        rounds: 200,
+        steps: 60,
+    },
+    interior: 150,
+    finish: Course {
+        stiffer: 1.0,
+        rounds: 100,
+        steps: 300,
+    },
+    afresh: Course {
+        stiffer: 3.0,
+        rounds: 400,
+        steps: 2500,
+    },
 };
 
-/// From the interior point's forces: at its own size of step from the start, since they are near.
-const FINISH: Course = Course {
-    stiffer: 1.0,
-    rounds: 100,
-    steps: 300,
-};
-
-/// From nothing, the last resort.
-const AFRESH: Course = Course {
-    stiffer: 3.0,
-    rounds: 400,
-    steps: 2500,
-};
-
-/// Resolution: [`Question::interior`]'s. The unit it counts forces in, N, scaling alone; the give it
-/// adds per unit of force, m/s², which keeps the forces of a wedged block finite; the motion, m/s²,
-/// and the mean product of room and price it ends at; and its steps, of which it took 97 at most on
-/// recorded states (MEASURED, the paper). An untouched wall of 820 blocks it does not end on at all:
-/// Newton's method does from nothing, in 14 steps (MEASURED, hosted).
-const UNIT: f64 = 1e4;
+/// Resolution: [`Question::interior`]'s, which counts forces in the heaviest block's weight. The give
+/// it adds per unit of force, m/s², which keeps the forces of a wedged block finite; and the motion,
+/// m/s², and the mean product of room and price it ends at.
 const GIVE: f64 = 1e-8;
 const PRICED: f64 = 1e-7;
 const CLOSED: f64 = 1e-13;
-const INTERIOR: usize = 150;
 
 fn gravity() -> f64 {
     f64::from(crate::physical_laws::gravity_mps2())
@@ -217,8 +234,8 @@ impl Few {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Kept {
     pub(crate) plan: Plan,
-    /// What holds it untouched on level ground: where the first asking of an owner there starts.
-    pub(crate) rests: Arc<Forces>,
+    /// What holds it untouched on level ground: where the first asking of each instance starts.
+    pub(crate) rests: Forces,
 }
 
 /// One asking's answer.
@@ -226,12 +243,15 @@ pub(crate) struct Kept {
 pub(crate) enum Answer {
     /// The joints can hold every block that stands.
     Holds(Forces),
-    LetGo(Gone, Forces),
-    /// A solve that did not end, of this many blocks and forces: it lets go of nothing.
-    Open {
-        blocks: usize,
-        forces: usize,
+    LetGo {
+        gone: Gone,
+        forces: Forces,
+        /// Whether the last round held the rest. Where it did not end, the rounds before it stand, and
+        /// the rest is to be asked about again.
+        rests: bool,
     },
+    /// A first round that did not end, of this many blocks and forces: it lets go of nothing.
+    Open { blocks: usize, forces: usize },
 }
 
 /// What the joints of an owner cannot hold.
@@ -254,27 +274,42 @@ pub(crate) struct Forces {
 /// Whether the joints of `structure` can hold the blocks that stand in `state`, and which must go;
 /// `whole` are the kind's blocks and `plan` its order. `last` is what the owner's last asking ended
 /// with.
-pub(crate) fn ask(
+pub(crate) async fn ask(
     structure: &Structure,
     whole: &[Block],
     plan: &Plan,
     state: &State,
     last: Option<&Forces>,
 ) -> Answer {
-    let bodies: Vec<Body> = (plan.chunk.iter())
+    seek(structure, whole, plan, state, last, &COURSES).await
+}
+
+/// [`ask`], by `courses`.
+async fn seek(
+    structure: &Structure,
+    whole: &[Block],
+    plan: &Plan,
+    state: &State,
+    last: Option<&Forces>,
+    courses: &Courses,
+) -> Answer {
+    let blocks: Vec<Body> = (plan.chunk.iter())
         .map(|&c| Body::of(structure, whole, c))
         .collect();
     let mut stands: Vec<bool> = (0..plan.chunk.len()).map(|c| state.standing(c)).collect();
     let (mut gone, mut before) = (Gone::default(), None);
-    let forces = loop {
-        let question = Question::new(structure, plan, &bodies, state, &stands);
+    let (forces, rests) = loop {
+        let question = Question::new(structure, plan, &blocks, state, &stands);
         let from = (before.as_ref().or(last))
             .map_or_else(|| question.nothing(), |last| question.onto(last));
-        let Some(solved) = question.settle(&from) else {
-            return Answer::Open {
-                blocks: stands.iter().filter(|stands| **stands).count(),
-                forces: question.pushes.len(),
+        let Some(solved) = question.settle(&from, courses).await else {
+            let Some(forces) = before else {
+                return Answer::Open {
+                    blocks: stands.iter().filter(|stands| **stands).count(),
+                    forces: question.pushes.len(),
+                };
             };
+            break (forces, false);
         };
         let (places, parted) = question.leaves(&solved);
         let forces = Forces {
@@ -282,7 +317,7 @@ pub(crate) fn ask(
             by: solved.forces,
         };
         if places.is_empty() {
-            break forces;
+            break (forces, true);
         }
         for place in places {
             stands[plan.chunk[place]] = false;
@@ -296,10 +331,14 @@ pub(crate) fn ask(
     }
     gone.blocks.sort_unstable();
     gone.joints.sort_unstable();
-    Answer::LetGo(gone, forces)
+    Answer::LetGo {
+        gone,
+        forces,
+        rests,
+    }
 }
 
-/// A block as a rigid body about its centre.
+/// A block, or a sliver between two faces ([`Question::hold`]), as a rigid body about its centre.
 struct Body {
     centre: DVec3,
     kg: f64,
@@ -324,6 +363,18 @@ impl Body {
             inertia,
             yields: inertia.inverse(),
             radius: block.points.iter().map(reach).fold(0.0, f64::max),
+        }
+    }
+
+    /// Of `kg` at `centre`, as wide about it as `radius`.
+    fn sliver(centre: DVec3, kg: f64, radius: f64) -> Self {
+        let turns = kg * radius * radius;
+        Self {
+            centre,
+            kg,
+            inertia: DMat3::from_diagonal(DVec3::splat(turns)),
+            yields: DMat3::from_diagonal(DVec3::splat(turns.recip())),
+            radius,
         }
     }
 
@@ -371,27 +422,38 @@ fn largest(v: &[f64]) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 struct Held {
     joint: usize,
-    /// The places of its two blocks, `a` first; `None` for the ground and what the soil holds whole.
+    /// The places in the plan of its two blocks, `a` first; `None` for the ground and what the soil
+    /// holds whole.
     ends: [Option<usize>; 2],
-    /// Whether it holds by contact alone.
-    dry: bool,
+    /// Whether it was asked about as a whole bond.
+    whole: bool,
     /// Its forces.
     forces: Range<usize>,
 }
 
-/// Can these forces hold these weights? One round of an asking, everything by its place in the plan.
+/// Can these forces hold these weights? One round of an asking.
 struct Question<'a> {
-    order: &'a Elimination,
-    bodies: &'a [Body],
-    /// What pulls on each body, N; nothing on one that is gone or that the soil holds whole.
+    /// The plan's order after the slivers.
+    order: Elimination,
+    /// Its bodies, by their places in that order: the slivers of its spent bonds ([`Self::hold`]), then
+    /// the blocks.
+    slivers: Vec<Body>,
+    blocks: &'a [Body],
+    /// What pulls on each body, N; nothing on a sliver, or on a block that is gone or that the soil
+    /// holds whole.
     weights: Vec<Six>,
+    /// The largest of them.
+    heaviest: f64,
     joints: Vec<Held>,
-    /// Per force, what a newton of it is to the blocks, and the least and most its joint bears, N.
+    /// Per force, what a newton of it is to the bodies, and the least and most its joint bears, N.
     pushes: Vec<Push>,
     bounds: Vec<[f64; 2]>,
 }
 
-/// What a solve came to: the forces, N, the blocks' motion, m/s² and 1/s², and whether it ended.
+/// What a joint's forces act between, `a` first: a body's place and centre, or what cannot move.
+type Ends = [Option<(usize, DVec3)>; 2];
+
+/// What a solve came to: the forces, N, the bodies' motion, m/s² and 1/s², and whether it ended.
 struct Solved {
     forces: Vec<f64>,
     motion: Vec<Six>,
@@ -401,12 +463,27 @@ struct Solved {
 impl<'a> Question<'a> {
     fn new(
         structure: &Structure,
-        plan: &'a Plan,
-        bodies: &'a [Body],
+        plan: &Plan,
+        blocks: &'a [Body],
         state: &State,
         stands: &[bool],
     ) -> Self {
         let free = |c: usize| (!structure.buried(c)).then(|| plan.place[c]);
+        let held: Vec<(usize, [Option<usize>; 2])> = (structure.joints.iter().enumerate())
+            .filter(|(_, joint)| stands[joint.a] && joint.across(joint.a).is_none_or(|b| stands[b]))
+            .map(|(j, joint)| (j, [free(joint.a), joint.across(joint.a).and_then(free)]))
+            // Between the ground and the ground there is nothing to hold.
+            .filter(|(_, ends)| *ends != [None, None])
+            .collect();
+        let spent = |j: usize| state.cracked[j] || state.separated[j];
+        let split: Vec<SmallVec<[usize; 2]>> = (held.iter())
+            .filter(|&&(j, _)| spent(j) && structure.joints[j].seam().is_some())
+            .map(|(_, ends)| {
+                let mut on: SmallVec<[usize; 2]> = ends.iter().flatten().copied().collect();
+                on.sort_unstable();
+                on
+            })
+            .collect();
         let weigh = |(body, &c): (&Body, &usize)| {
             let kg = if stands[c] && !structure.buried(c) {
                 body.kg
@@ -415,80 +492,116 @@ impl<'a> Question<'a> {
             };
             six(DVec3::NEG_Y * kg * gravity(), DVec3::ZERO)
         };
+        let weights: Vec<Six> = std::iter::repeat_n([0.0; SIX], split.len())
+            .chain(blocks.iter().zip(&plan.chunk).map(weigh))
+            .collect();
         let mut question = Self {
-            order: &plan.order,
-            bodies,
-            weights: bodies.iter().zip(&plan.chunk).map(weigh).collect(),
+            order: plan.order.preceded(&split),
+            slivers: Vec::with_capacity(split.len()),
+            blocks,
+            heaviest: largest(weights.as_flattened()),
+            weights,
             joints: Vec::new(),
             pushes: Vec::new(),
             bounds: Vec::new(),
         };
-        for (j, joint) in structure.joints.iter().enumerate() {
-            let across = joint.across(joint.a);
-            let ends = [free(joint.a), across.and_then(free)];
-            // Between the ground and the ground there is nothing to hold.
-            if stands[joint.a] && across.is_none_or(|b| stands[b]) && ends != [None, None] {
-                question.hold(structure, j, ends, state.cracked[j] || state.separated[j]);
-            }
+        for (j, ends) in held {
+            let on = ends.map(|end| end.map(|k| (split.len() + k, blocks[k].centre)));
+            let first = question.pushes.len();
+            let whole = question.hold(structure, j, on, spent(j));
+            question.joints.push(Held {
+                joint: j,
+                ends,
+                whole,
+                forces: first..question.pushes.len(),
+            });
         }
         question
     }
 
-    /// Adds every force joint `j` can bear between `ends`; it is dry where it is `spent` or no seam.
-    fn hold(&mut self, structure: &Structure, j: usize, ends: [Option<usize>; 2], spent: bool) {
+    /// Adds every force joint `j` can bear between `ends`, and says whether it is a whole bond. A
+    /// spent one is its dry face and the bond it was in a row, with a sliver between them: it bears
+    /// what the face bears and never more than the bond did, so no crack holds what a whole joint
+    /// lets go. Friction alone would, on a press the question chose (the design's "One slide law").
+    fn hold(&mut self, structure: &Structure, j: usize, ends: Ends, spent: bool) -> bool {
         let joint = &structure.joints[j];
         let normal = bondsolve::joint_normal(structure, joint);
         let patch = structure.geometry.patch(joint, j);
-        let first = self.pushes.len();
-        let mut force = |wrench: Wrench, bounds: [f64; 2]| {
-            let on = |(end, side): (Option<usize>, f64)| {
-                let felt = wrench.about(patch.centre - self.bodies[end?].centre);
-                Some((end?, six(felt.linear * side, felt.angular * side)))
-            };
-            let on = ends.into_iter().zip([1.0, -1.0]).filter_map(on);
-            self.pushes.push(self.order.push(on));
-            self.bounds.push(bounds);
-        };
+        let friction = bondsolve::pair_friction(structure, joint);
         // A seam holds while any of its planes does: it is held to the one that bears the most pull.
-        let pull = |plane: &super::Plane| plane.share * f64::from(plane.seam.tensile);
-        let plane = (joint.planes(normal).into_iter())
-            .filter(|_| !spent)
-            .max_by(|a, b| pull(a).total_cmp(&pull(b)));
-        if let Some(plane) = plane {
-            // Its slide is its cohesion's alone: friction on its press would be friction on a press
-            // the question chose (the design's "One slide law").
-            let bears = patch.bears(f64::from(joint.area), normal, &plane);
-            for &(at, pull) in &bears.pulls {
-                force(Wrench::at(plane.normal, at), [-pull, f64::INFINITY]);
-            }
-            let half = std::f64::consts::PI / SPANS as f64;
-            let span = bears.slide * (0.5 * half).sin();
-            for way in ways(plane.normal, SPANS, half) {
-                force(Wrench::at(way, DVec3::ZERO), [-span, span]);
-            }
-            let twist = Wrench {
-                linear: DVec3::ZERO,
-                angular: plane.normal * bears.arm,
-            };
-            force(twist, [-bears.slide, bears.slide]);
-        } else {
-            let friction = bondsolve::pair_friction(structure, joint);
-            let round = std::f64::consts::TAU / RAYS as f64;
-            for at in patch.corners(normal) {
-                for way in ways(normal, RAYS, round) {
-                    force(
-                        Wrench::at(normal + way * friction, at),
-                        [0.0, f64::INFINITY],
-                    );
-                }
+        let pull = |plane: &Plane| plane.share * f64::from(plane.seam.tensile);
+        let plane = (joint.planes(normal).into_iter()).max_by(|a, b| pull(a).total_cmp(&pull(b)));
+        let Some(plane) = plane else {
+            self.face(patch.centre, &patch.corners(normal), normal, friction, ends);
+            return false;
+        };
+        let bears = patch.bears(f64::from(joint.area), normal, &plane);
+        let [a, mut b] = ends;
+        if spent {
+            let sliver = SLIVER * self.heaviest / gravity();
+            let between = Some((self.slivers.len(), patch.centre));
+            (self.slivers).push(Body::sliver(patch.centre, sliver, bears.arm));
+            self.face(
+                patch.centre,
+                &patch.corners(normal),
+                normal,
+                friction,
+                [between, b],
+            );
+            b = between;
+        }
+        self.bond(patch.centre, plane.normal, &bears, [a, b]);
+        !spent
+    }
+
+    /// Adds what a dry face about `centre` bears: a push at any of its `corners`, and `friction` on it.
+    fn face(&mut self, centre: DVec3, corners: &[DVec3], normal: DVec3, friction: f64, ends: Ends) {
+        let round = std::f64::consts::TAU / RAYS as f64;
+        for &at in corners {
+            for way in ways(normal, RAYS, round) {
+                let ray = Wrench::at(normal + way * friction, at);
+                self.force(centre, ends, ray, [0.0, f64::INFINITY]);
             }
         }
-        self.joints.push(Held {
-            joint: j,
-            ends,
-            dry: plane.is_none(),
-            forces: first..self.pushes.len(),
-        });
+    }
+
+    /// Adds what a whole bond about `centre` `bears`, along `normal` and across it. Its slide is its
+    /// cohesion's alone: friction on its press would be friction on a press the question chose.
+    ///
+    /// Resolution: a slide and a twist are each allowed in full, together up to 1.6 times what the
+    /// cohesion of a square face bears (DERIVED, that cohesion everywhere against the motion). The
+    /// solve bounds each force by itself, and spans that lean into the twist and stay as round are twice
+    /// as many.
+    fn bond(&mut self, centre: DVec3, normal: DVec3, bears: &bondsolve::Bearing, ends: Ends) {
+        for &(at, pull) in &bears.pulls {
+            self.force(centre, ends, Wrench::at(normal, at), [-pull, f64::INFINITY]);
+        }
+        let half = std::f64::consts::PI / SPANS as f64;
+        let span = bears.slide * (0.5 * half).sin();
+        for way in ways(normal, SPANS, half) {
+            self.force(centre, ends, Wrench::at(way, DVec3::ZERO), [-span, span]);
+        }
+        let twist = Wrench {
+            linear: DVec3::ZERO,
+            angular: normal * bears.arm,
+        };
+        self.force(centre, ends, twist, [-bears.slide, bears.slide]);
+    }
+
+    /// Adds the force `wrench`, about `centre`, on the first of `ends` and back on the other.
+    fn force(&mut self, centre: DVec3, ends: Ends, wrench: Wrench, bounds: [f64; 2]) {
+        let on = |(end, side): (Option<(usize, DVec3)>, f64)| {
+            let (body, about) = end?;
+            let felt = wrench.about(centre - about);
+            Some((body, six(felt.linear * side, felt.angular * side)))
+        };
+        let on = ends.into_iter().zip([1.0, -1.0]).filter_map(on);
+        self.pushes.push(self.order.push(on));
+        self.bounds.push(bounds);
+    }
+
+    fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.slivers.iter().chain(self.blocks)
     }
 
     /// The forces of `last` on the joints that still hold as they did, and none on the others. A site's
@@ -500,7 +613,7 @@ impl<'a> Question<'a> {
                 .joints
                 .binary_search_by_key(&held.joint, |was| was.joint);
             if let Ok(was) = was.map(|at| &last.joints[at])
-                && was.dry == held.dry
+                && was.whole == held.whole
                 && was.forces.len() == held.forces.len()
             {
                 by[held.forces.clone()].copy_from_slice(&last.by[was.forces.clone()]);
@@ -523,7 +636,7 @@ impl<'a> Question<'a> {
 
     /// Per body, what `of` makes of its `x`.
     fn each(&self, x: &[Six], of: impl Fn(&Body, &Six) -> Six) -> Vec<Six> {
-        (self.bodies.iter().zip(x))
+        (self.bodies().zip(x))
             .map(|(body, x)| of(body, x))
             .collect()
     }
@@ -539,7 +652,7 @@ impl<'a> Question<'a> {
     /// whether it could be.
     fn factored(&self, m: &mut Matrix, share: f64, by: impl Iterator<Item = f64>) -> bool {
         m.clear();
-        for (own, body) in m.own.iter_mut().zip(self.bodies) {
+        for (own, body) in m.own.iter_mut().zip(self.bodies()) {
             for k in 0..3 {
                 own[k][k] = share * body.kg;
                 let column = (body.inertia.col(k) * share).to_array();
@@ -552,28 +665,28 @@ impl<'a> Question<'a> {
         self.order.factor(m, 0.0)
     }
 
-    /// The answer from the forces `from`; none where no solve ends. One the interior point alone ended
-    /// is not `ended`: Newton's forces could not be finished, but a block moves faster than what the
-    /// interior point may be wrong by, so its fast motions can be read.
-    fn settle(&self, from: &[f64]) -> Option<Solved> {
-        let solved = self.newton(from, &AGAIN);
+    /// The answer from the forces `from`, by `courses`; none where no solve ends. One the interior
+    /// point alone ended is not `ended`: Newton's forces could not be finished, but blocks go by its
+    /// fast motions, past what it may be wrong by.
+    async fn settle(&self, from: &[f64], courses: &Courses) -> Option<Solved> {
+        let solved = self.newton(from, &courses.again).await;
         if solved.ended {
             return Some(solved);
         }
-        let near = self.interior();
-        let solved = self.newton(&near.forces, &FINISH);
+        let near = self.interior(courses.interior).await;
+        let solved = self.newton(&near.forces, &courses.finish).await;
         if solved.ended {
             return Some(solved);
         }
-        let moves = (self.bodies.iter().zip(&near.motion))
-            .any(|(body, motion)| body.speed(motion) > ERROR * gravity());
-        if near.ended && moves {
-            return Some(Solved {
-                ended: false,
-                ..near
-            });
+        let read = near.ended;
+        let near = Solved {
+            ended: false,
+            ..near
+        };
+        if read && !self.leaves(&near).0.is_empty() {
+            return Some(near);
         }
-        let solved = self.newton(&self.nothing(), &AFRESH);
+        let solved = self.newton(&self.nothing(), &courses.afresh).await;
         solved.ended.then_some(solved)
     }
 
@@ -581,7 +694,7 @@ impl<'a> Question<'a> {
     /// fast its joint's faces give way and clipped to its bounds, balance the bodies; the forces it
     /// ends with are what the next answers from. Newton's method finds a round's motion, each step
     /// going as far its way as lowers the whole most.
-    fn newton(&self, from: &[f64], course: &Course) -> Solved {
+    async fn newton(&self, from: &[f64], course: &Course) -> Solved {
         let within = |i: usize, force: f64| {
             let [least, most] = self.bounds[i];
             // Not `clamp`: it checks the bounds, forty times a force a step.
@@ -599,11 +712,12 @@ impl<'a> Question<'a> {
                 .collect()
         };
         let weights = self.weights.as_flattened();
-        let balanced = BALANCED * largest(weights);
+        let balanced = BALANCED * self.heaviest;
         let mut forces = clipped(from);
-        let mut motion = vec![[0.0; SIX]; self.bodies.len()];
+        let mut motion = vec![[0.0; SIX]; self.order.bodies()];
         let mut matrix = self.order.matrix();
-        let (mut answer, mut steps) = (ANSWER, 0);
+        let mass = self.heaviest / gravity();
+        let (mut answer, mut steps) = (ANSWER * mass, 0);
         let answered = |forces: &[f64], motion: &[Six], answer: f64| {
             let mut forces = forces.to_vec();
             less(&mut forces, &self.speeds(motion), answer);
@@ -632,6 +746,7 @@ impl<'a> Question<'a> {
                     break 'rounds;
                 }
                 steps += 1;
+                yield_now().await;
                 let mut way = owed;
                 self.order.solve(&matrix, &mut way);
                 let by = self.speeds(&way);
@@ -665,7 +780,7 @@ impl<'a> Question<'a> {
                     ended: true,
                 };
             }
-            answer = (answer * course.stiffer).min(ANSWER_MOST);
+            answer = (answer * course.stiffer).min(ANSWER_MOST * mass);
         }
         Solved {
             forces,
@@ -675,11 +790,12 @@ impl<'a> Question<'a> {
     }
 
     /// Near the same answer by an interior point (Mehrotra's predictor and corrector), in about as
-    /// many steps whether the blocks hold or move.
-    fn interior(&self) -> Solved {
+    /// many steps whether the blocks hold or move, `steps` at most.
+    async fn interior(&self, steps: usize) -> Solved {
+        let unit = self.heaviest;
         let (mut forces, mut bounds) = (Vec::new(), Vec::new());
         for (force, limits) in self.bounds.iter().enumerate() {
-            let [least, most] = limits.map(|limit| limit / UNIT);
+            let [least, most] = limits.map(|limit| limit / unit);
             let room = if most.is_finite() {
                 0.5 * (most - least)
             } else {
@@ -691,12 +807,12 @@ impl<'a> Question<'a> {
                 bounds.push(Bound::new(force, -1.0, room));
             }
         }
-        let newtons = |forces: &[f64]| forces.iter().map(|force| force * UNIT).collect::<Vec<_>>();
+        let newtons = |forces: &[f64]| forces.iter().map(|force| force * unit).collect::<Vec<_>>();
         let count = bounds.len() as f64;
         let mean = |products: f64| products / count;
         let mut matrix = self.order.matrix();
         let mut ended = false;
-        for _ in 0..INTERIOR {
+        for _ in 0..steps {
             // What each force's faces give way by past its bounds' prices.
             let mut short = self.speeds(&self.given(&newtons(&forces)));
             (short.iter_mut().zip(&forces)).for_each(|(v, force)| *v = -(*v + GIVE * force));
@@ -714,9 +830,10 @@ impl<'a> Question<'a> {
                 break; // Nothing has a bound, or (Resolution) the motion comes no nearer than this.
             }
             let gives: Vec<f64> = stiff.iter().map(|stiff| stiff.recip()).collect();
-            if !self.factored(&mut matrix, UNIT.recip(), gives.iter().copied()) {
+            if !self.factored(&mut matrix, unit.recip(), gives.iter().copied()) {
                 break;
             }
+            yield_now().await;
             // First at no room or no price at all, then at as much of both as that step leaves.
             bounds.iter_mut().for_each(|b| b.toward = -b.room * b.price);
             self.step(&matrix, &gives, &short, &mut bounds);
@@ -781,7 +898,7 @@ impl<'a> Question<'a> {
     /// The places of the blocks that go now, and those of their joints that pass motion.
     fn leaves(&self, solved: &Solved) -> (Vec<usize>, Vec<usize>) {
         let none = NONE * gravity();
-        let ground = self.bodies.len();
+        let ground = self.blocks.len();
         let speeds = self.speeds(&solved.motion);
         let passes = |held: &Held| speeds[held.forces.clone()].iter().any(|v| v.abs() > none);
         let mut parent: Vec<usize> = (0..=ground).collect();
@@ -792,8 +909,9 @@ impl<'a> Question<'a> {
             parent[a] = b;
         }
         let body: Vec<usize> = (0..=ground).map(|k| root(&mut parent, k)).collect();
+        let moves = &solved.motion[self.slivers.len()..];
         let mut fastest = vec![0.0_f64; ground + 1];
-        for (k, (block, motion)) in self.bodies.iter().zip(&solved.motion).enumerate() {
+        for (k, (block, motion)) in self.blocks.iter().zip(moves).enumerate() {
             fastest[body[k]] = fastest[body[k]].max(block.speed(motion));
         }
         fastest[body[ground]] = 0.0;
