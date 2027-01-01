@@ -9,8 +9,9 @@
 //! while they push harder, until what they did on it is the work that opens every unit face in it.
 //! It is then crushed: in that tick, or the next where rounding left a remainder of its budget. Its
 //! rubble stands on the ground (`crate::fill`), so it leaves (`debris::retire`), recorded where it
-//! lay, once it lies on ground or on rubble ([`lies_on_ground`]). Until then, on a tank's deck or
-//! on another piece, it stays a body and goes on giving: no work makes it carry more. It is asked:
+//! lay, once it lies on ground, on rubble or on a part of a building that still stands
+//! ([`lies_on_ground`]). Until then, on a tank's deck or on another piece, it stays a body and goes on
+//! giving: no work makes it carry more. It is asked:
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
@@ -25,7 +26,8 @@
 //! The bound follows the load by a step: a chunk returns next step what the last step it was asked
 //! in would leave its presses at its strength (`fracture::sections::Sections::share`).
 //!
-//! **StandIns**: a crushed chunk that lies on no ground yet keeps its shape and its strength; a
+//! **StandIns**: a crushed chunk that lies on no ground yet keeps its shape and its strength; no
+//! floor holds rubble, so that of a chunk crushed upstairs stands on the ground below at once; a
 //! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
 //! rest on it, is a press for that step, and a shorter one asks nothing; and those of
 //! [`Met::contacts`] and `fracture::sections`.
@@ -104,7 +106,8 @@ fn pushes_down(normal: Vec3) -> bool {
     normal.y > LEVEL
 }
 
-/// Whether ground, or rubble, held `piece` up through the last step, itself or with other bodies.
+/// Whether ground, rubble or a standing part of a building held `piece` up through the last step,
+/// itself or with other bodies.
 pub(super) fn lies_on_ground(
     transfers: &ContactTransfers,
     piece: Entity,

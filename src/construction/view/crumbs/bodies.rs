@@ -90,10 +90,10 @@ const NEAR_M: f32 = 0.15;
 const SAME_POINT_M: f32 = 0.035;
 
 /// Resolution: how many bodies may move at once: past it a crushed chunk's clumps are loose bricks from
-/// the start. DERIVED: what four or five chunks under two tanks leave, at a guess of 1.8 ms a frame.
+/// the start. DERIVED: what 16 chunks leave, at 8 each ([`KEPT`]), for a guessed 1.8 ms a frame.
 pub(super) const MOVING: usize = 128;
-/// Resolution: how many bodies there may be: what 40 m³ of crushed wall leaves at 12 half-size pieces
-/// a cubic metre (DERIVED).
+/// Resolution: how many bodies there may be, half-size pieces and clumps: about those of one village house.
+/// MEASURED: 214 and 301 of the 66 chunks of `house_1`, each crushed alone on level ground.
 const KEPT: usize = 512;
 
 /// A body's pose: where its middle lies, and its turn from the frame it was cut in.

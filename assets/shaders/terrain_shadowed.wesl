@@ -25,8 +25,6 @@ import bevy_pbr::render::pbr_bindings;
 import super::contact::{ground_open, under_sky};
 @if(BELT_CONTACT)
 import super::contact::{part_open, under_sky};
-@if(MARK_CONTACT)
-import super::contact::ground_open;
 @if(BELT_CONTACT)
 import super::surface_noise::surface_sampler;
 @if(BELT_CONTACT)
