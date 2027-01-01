@@ -1685,7 +1685,8 @@ pub(crate) mod tests {
     /// Compatibility must change with the bytes of the boundary, the surface, the list of skies, the ponds or
     /// a mask, including edits that still pass admission: a client whose painted mud is another ground would
     /// drive on a map the server does not have, one with its skies in another order would stand under another
-    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use the same snapshot and neither may skip its checks.
+    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use
+    /// the same snapshot and neither may skip its checks.
     #[test]
     fn mutations_of_the_maps_root_files_change_the_admitted_digest() {
         let fixture = MapFixture::new();
