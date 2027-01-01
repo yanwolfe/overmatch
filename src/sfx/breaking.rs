@@ -147,8 +147,9 @@ impl Body {
 fn stuff_of(kind: &ConstructionKind, c: usize) -> Stuff {
     let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
     let substance = &kind.asset.materials[usize::from(element.material)];
-    *(mix().breaking.stuff.0.get(substance))
+    (mix().breaking.stuff.0.get(substance))
         .expect("the mix is refused unless every substance a construction is made of has a row")
+        .0
 }
 
 /// A piece on the move.

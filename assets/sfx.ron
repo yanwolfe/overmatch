@@ -119,14 +119,14 @@
     // through in Hz; and how its level and its speed go with the size.
     breaking: (
         stuff: {
-            "Brick": Masonry,
-            "Wood": Timber,
-            "Boarding": Timber,
-            "Cordwood": Timber,
-            "Straw": Timber,
-            "GreenNorwaySpruce": GreenTimber,
-            "GreenSoftBroadleaf": GreenTimber,
-            "GreenHardBroadleaf": GreenTimber,
+            "Brick": (Masonry, Taste("what breaks: bricks laid in mortar")),
+            "Wood": (Timber, Taste("what breaks: beams and posts")),
+            "Boarding": (Timber, Taste("what breaks: planks")),
+            "Cordwood": (Timber, Taste("what breaks: split logs")),
+            "Straw": (Timber, StandIn("the rustle of straw pressed down, which no recording here has: it cracks as wood does")),
+            "GreenNorwaySpruce": (GreenTimber, Taste("what breaks: a living trunk")),
+            "GreenSoftBroadleaf": (GreenTimber, Taste("what breaks: a living trunk")),
+            "GreenHardBroadleaf": (GreenTimber, Taste("what breaks: a living trunk")),
         },
         joules: (1000.0, Unit("the energy of a break of size 1, 1 kJ: a round figure, near that of 100 kg landing from a height of 1 m")),
         near_m: (5.0, Taste("what breaks: how near it grows no louder")),
