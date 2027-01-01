@@ -1050,6 +1050,12 @@ impl Gravity {
         }
     }
 
+    /// Whether its field and `other`'s are one, solved once.
+    #[cfg(test)]
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.field, &other.field)
+    }
+
     pub(crate) fn get(&mut self, structure: &Structure, state: &State) -> &[f64] {
         let signature = Signature::of(structure, state);
         if (self.cached.as_ref()).is_none_or(|(old, _)| *old != signature) {

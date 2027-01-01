@@ -1185,7 +1185,8 @@ struct Placed {
 }
 
 /// A placed construction on its own ground, untouched: what every Battle starts with
-/// ([`Self::start`]). Its rest state is solved as it is sited, for a map's while the map loads.
+/// ([`Self::start`]). Its rest state is solved as it is sited, for a map's while the map loads; that its
+/// joints hold it is found in play, once ([`asking`]).
 #[derive(Clone)]
 pub(crate) struct Sited {
     pub(crate) kind: Arc<ConstructionKind>,
@@ -1193,6 +1194,7 @@ pub(crate) struct Sited {
     live: Live,
     /// What its joints bear at rest.
     design: Arc<fracture::parts::Assessment>,
+    untouched: asking::Untouched,
 }
 
 impl Sited {
@@ -1213,16 +1215,17 @@ impl Sited {
             construction,
             live,
             design,
+            untouched: asking::Untouched::default(),
         })
     }
 
-    /// It as a Battle starts it. Its first tick asks whether its joints hold it, unless it stands on
-    /// level ground, about which its kind's bake asked.
+    /// It as a Battle starts it. Its first tick asks whether its joints hold it, unless that was found in
+    /// an earlier Battle or it stands on level ground, about which its kind's bake asked.
     pub(crate) fn start(&self) -> Breakage {
         let asking = if Arc::ptr_eq(&self.live.structure, &self.kind.structure) {
             Asking::default()
         } else {
-            Asking::unasked()
+            Asking::untouched(&self.untouched)
         };
         Breakage {
             kind: self.kind.clone(),
@@ -1334,6 +1337,17 @@ impl Breakage {
         site: Site,
     ) -> Result<Self, Unsited> {
         Ok(Sited::new(kind, construction, site)?.start())
+    }
+
+    /// Whether it stands on the rest state that `other` does, solved once for both: its structure, and what
+    /// its joints bear in it.
+    #[cfg(test)]
+    pub(crate) fn shares_rest_state(&self, other: &Self) -> bool {
+        let (Hold::Placed(own), Hold::Placed(others)) = (&self.hold, &other.hold) else {
+            panic!("only a placed owner stands on a rest state");
+        };
+        Arc::ptr_eq(&self.live.structure, &other.live.structure)
+            && own.preload.shares(&others.preload)
     }
 
     /// The chunks its joints cannot hold as it stands.

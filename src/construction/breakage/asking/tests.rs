@@ -2,8 +2,10 @@
 
 use std::sync::mpsc;
 
+use bevy::math::Isometry3d;
 use bevy::tasks::TaskPool;
 
+use super::super::{FIXTURE_FOOTS, Hold, Site, Sited};
 use super::*;
 
 /// ONE ASKING IS OUT AT A TIME, AND NO CHANGE IS LOST TO IT. While it is out nothing enters and
@@ -78,4 +80,57 @@ fn one_asking_is_out_at_a_time_and_no_change_is_lost_to_it() {
         "an open answer is asked again on a change alone"
     );
     assert_eq!(asking.last, last);
+}
+
+/// WHAT ONE BATTLE FOUND OF THE MAP SERVES THE NEXT. Once an asking found that the joints of a construction
+/// hold it untouched on its own ground, it starts every later Battle with that answer and is not asked. One
+/// that lost blocks there is asked again, or it would stand in the next Battle on joints that cannot hold
+/// it; so is one whose asking stayed open, and one that was hit before it was asked. The server relies on it
+/// at every Battle's start. Mutants: an answer of its own for every start; any answer kept as one that
+/// holds; the forces left behind.
+#[test]
+fn a_construction_that_holds_untouched_is_asked_about_in_one_battle_alone() {
+    let kind = crate::construction::tests::column_construction_from(-2.6);
+    let forces = kind.carry().rests.clone();
+    let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
+    // Fixture: level ground further under grade than the ground line, so it is a site of its own.
+    let under = 1.1 * crate::avian_ext::narrow_phase::touching_distance();
+    let grid = crate::construction::tests::planar_ground(0.0);
+    let site = Site::Terrain(&grid, Isometry3d::from_translation(Vec3::Y * under));
+    let sited = Sited::new(kind.clone(), 0, site).expect(FIXTURE_FOOTS);
+    let start = || {
+        let Hold::Placed(placed) = sited.start().hold else {
+            unreachable!("a construction starts placed");
+        };
+        placed.asking
+    };
+    let battle = |changed: Since, answer: Answer| {
+        let mut asking = start();
+        assert_eq!(asking.changed.take(), Some(Since::Spawn), "it is due");
+        // Fixture: its asking, begun since `changed`, ends in `answer`.
+        let task = pool.spawn(async move { (answer, Duration::ZERO) });
+        asking.out = Some(Out { changed, task });
+        asking.wait();
+        asking.ended((0, &*kind, Vec3::ZERO), 1);
+    };
+    let gone = Gone {
+        blocks: vec![1],
+        joints: vec![0],
+    };
+    let let_go = Answer::LetGo {
+        gone,
+        forces: forces.clone(),
+        rests: true,
+    };
+    let open = Answer::Open {
+        blocks: 3,
+        forces: 9,
+    };
+    battle(Since::Spawn, let_go);
+    battle(Since::Spawn, open);
+    battle(Since::Tick(1), Answer::Holds(forces.clone()));
+    battle(Since::Spawn, Answer::Holds(forces.clone()));
+    let later = start();
+    assert!(later.idle());
+    assert_eq!(later.last.as_deref(), Some(&forces));
 }

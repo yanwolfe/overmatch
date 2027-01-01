@@ -561,8 +561,8 @@ mod tests {
 
     /// A LATER BATTLE SOLVES NO REST STATE: what stands on the map again is what loading sited, so
     /// players wait for no construction's law at a Battle's start. Fixture: a tree on ground rising one in
-    /// five, which no kind's level state fits. A mutant that sites at the boundary holds a structure of
-    /// its own.
+    /// five, which no kind's level state fits. Mutants: siting it at the boundary, which makes it a
+    /// structure of its own; solving what its joints bear as it starts.
     #[test]
     fn a_later_battle_stands_the_constructions_that_loading_sited() {
         let mut manifest = construction_fixture_manifest();
@@ -580,10 +580,11 @@ mod tests {
         let [first, later] = standing[..] else {
             panic!("one tree a Battle, not {}", standing.len());
         };
-        let same =
-            |a: &Breakage, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(&a.live.structure, b);
-        assert!(!same(first, &first.kind.structure), "fixture: a slope");
-        assert!(same(later, &first.live.structure));
+        assert!(
+            !Arc::ptr_eq(&first.live.structure, &first.kind.structure),
+            "fixture: a slope"
+        );
+        assert!(later.shares_rest_state(first));
     }
 
     /// The fixture map with a second instance of each construction it places.
