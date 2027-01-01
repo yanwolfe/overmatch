@@ -1,0 +1,12 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+// The middle of each lane between two farms, from the road to the fields, world [x, z] in metres, and how
+// wide it stays clear. Only scripts/map/check_map.py reads it.
+[
+    (from: (-508.38, -29.06), to: (-549.05, -27.48), clear_m: 4.7),
+    (from: (-508.95, -65.97), to: (-470.15, -65.62), clear_m: 4.7),
+    (from: (-505.80, 12.84), to: (-466.61, 9.59), clear_m: 4.7),
+    (from: (-494.80, 96.96), to: (-453.72, 89.28), clear_m: 4.7),
+    (from: (-501.29, -305.88), to: (-542.55, -309.02), clear_m: 4.7),
+    (from: (-501.45, -303.72), to: (-459.09, -300.52), clear_m: 4.7),
+    (from: (419.12, -591.76), to: (465.51, -649.69), clear_m: 4.7),
+]

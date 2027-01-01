@@ -845,6 +845,7 @@ impl Plugin for ClientPlugin {
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            construction::view::wires::plugin,
             ponds::plugin,
             grass::plugin,
         ));
@@ -929,6 +930,7 @@ impl Plugin for NetClientPlugin {
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            construction::view::wires::plugin,
             ponds::plugin,
             grass::plugin,
             drive_hud::plugin,

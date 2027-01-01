@@ -20,6 +20,20 @@ class Placed(NamedTuple):
     yaw: float
 
 
+class Lane(NamedTuple):
+    """A way that a tank takes between two plots: the middle of it from one place to another, [x, z] each, and how
+    wide it stays clear."""
+
+    start: tuple
+    end: tuple
+    clear_m: float
+
+    def outline(self, grown=0.0):
+        (x0, z0), (x1, z1) = self.start, self.end
+        half = self.clear_m / 2, math.dist(self.start, self.end) / 2
+        return outline(wider(half, grown), (x0 + x1) / 2, (z0 + z1) / 2, math.atan2(x1 - x0, z1 - z0))
+
+
 def out_of(yaw, x, z):
     """What lies `x` and `z` from the origin in the frame of a thing turned by `yaw`, in the map's: how far
     east and how far south."""
@@ -38,6 +52,24 @@ def accidents(drawing, *names):
     that a refused one shifts none of the others."""
     marks = (zlib.crc32(str(name).encode()) for name in names)
     return np.random.default_rng([drawing.placing.seed, *marks])
+
+
+def one_of(shares, lot):
+    """The name that a `lot` from 0 to 1 falls on, each by its share; None for what the shares leave over."""
+    so_far = 0.0
+    for name, share in shares.items():
+        so_far += share
+        if lot < so_far or math.isclose(so_far, 1):
+            return name
+    return None
+
+
+def reach(along, most_m):
+    """For each place along a road the two ends of its plot: half way to the next place, and at most so far."""
+    for k, metres in enumerate(along):
+        first = max([metres - most_m, *((one + metres) / 2 for one in along[max(k - 1, 0) : k])])
+        last = min([metres + most_m, *((metres + one) / 2 for one in along[k + 1 : k + 2])])
+        yield first, last
 
 
 def outline(half, x, z, yaw):

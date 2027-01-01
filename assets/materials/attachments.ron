@@ -230,6 +230,21 @@
         shear_cohesion_pa: (61500.0, Derived("3.62 x 17 kPa: the stakes' hold on a web pushed at the ground")),
         shear_fracture_energy_j_per_m2: (922.0, Unknown("0.3 x 0.05 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
     ),
+    // The stem of a living bush, by the same two laws: its roots ASSUMED to hold it as a stake twelve times as deep as
+    // it is thick, d, which is how deep its solid reaches. No pull on a hedge was read. The soil at the middle of such a
+    // foot, 0.45 m, holds 16 kPa + 8 kPa tan 16° = 18 kPa, c.
+    // - Pushed at the ground: 32.4 c d², over a round stem's section 41.3 c.
+    // - Turned with no push: 248 c d³, over that section's modulus 2530 c.
+    // Green wood so thick breaks at 0.8 to 1.2 of that turn, which is asked at the ground, and the stem's foot deeper
+    // down: so it is mostly the foot that gives. What follows d is taken at 0.08 m, a hedge's stem.
+    "grown_in_mud": Stated(
+        normal_stiffness_n_per_m3: (5.69e9, Derived("half the strength below over 0.05 x 0.08 m")),
+        shear_stiffness_n_per_m3: (9.29e7, Derived("half the cohesion below over 0.05 x 0.08 m")),
+        tensile_pa: (4.55e7, Derived("2530 x 18 kPa: the soil's hold on a stem that turns in it")),
+        fracture_energy_j_per_m2: (1.09e6, Unknown("0.3 x 0.08 m of the strength above, a low bound: no work past the maximum read. Settled by pulling a bush over, load against slip, until it is out")),
+        shear_cohesion_pa: (743000.0, Derived("41.3 x 18 kPa: the soil's hold on a stem pushed at the ground")),
+        shear_fracture_energy_j_per_m2: (17800.0, Unknown("0.3 x 0.08 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
+    ),
     // A soft broadleaf's limb in its trunk, a fork's arm on its stem.
     "soft_broadleaf_union": Union(
         substance: "GreenSoftBroadleaf",

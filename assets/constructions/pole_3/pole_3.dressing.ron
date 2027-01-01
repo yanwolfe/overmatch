@@ -1,6 +1,7 @@
 // Written by scripts/prop/poles.py, with this prop's solids and shapes. Change that script and run it again.
 (
     coats: [],
+    wires: Some([]),
     crown: Limbs(
         bark: "constructions/wood_planks_grey/wood_planks_grey",
         bark_foot_srgb: ((0.8, 0.76, 0.7), Taste("a pole's wood at the ground: damp, with mud splashed on it")),

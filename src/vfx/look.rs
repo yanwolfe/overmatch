@@ -357,6 +357,17 @@ pub(crate) fn construction_joinery() -> &'static ConstructionJoinery {
     &load().construction_joinery
 }
 
+look_table! { pub(crate) WiresLook {
+    thick_m: f32 => positive,
+    srgb: Vec3 => fraction_vec3,
+    taut_m: (f32, f32) => sampled_pair,
+    torn_m: (f32, f32) => sampled_pair,
+    torn_deg: (f32, f32) => sampled_pair,
+}}
+pub(crate) fn wires() -> &'static WiresLook {
+    &load().wires
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -381,6 +392,7 @@ pub(super) struct VfxLook {
     construction_pressed: ConstructionPressed,
     construction_coat: ConstructionCoat,
     construction_joinery: ConstructionJoinery,
+    wires: WiresLook,
     rubble_dust: RubbleDustLook,
 }
 

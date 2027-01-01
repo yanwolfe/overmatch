@@ -1,18 +1,19 @@
 {
  "from": {
-  "scripts/map/hreblyn.toml": "a1cef1d8d524e7d59934018071681e09201e2855bd52912ae024c19bf9bb858a",
+  "scripts/map/hreblyn.toml": "17e43aef4a5c0fe50e1b4c24a88dcfe7fef1e4e22ae63b555595413a045d0ab2",
   "scripts/map/build_map.py": "e8eff4ae9219ddca4fdc77a6094c69daf88dfd140d9dbb810db1c2ee32d82a06",
-  "scripts/map/land/drawing.py": "ce60bc9d68e1e8d0641c4c29e3a7f68210b216d906ceb65dc6d5780bb575b40e",
+  "scripts/map/land/drawing.py": "ebe0d68a63755a5d18413526461f56c55da16f3ce02b7065c778a61ff506f948",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
-  "scripts/map/land/folder.py": "659265e6ba411ca34485c8c25483f49eb1a6e5cba3d0d1a188d6da3794e72ad7",
+  "scripts/map/land/farms.py": "6d14021fca4dd389a0c894dda46b224d943cbe6f39d9c846de88b521141f9bf8",
+  "scripts/map/land/folder.py": "224c530e92f1696147d42c11593f80ea803a7b402e9232dfda20b302967181b0",
   "scripts/map/land/heights.py": "aea25ad2b9cd3dcf1eaf95709240bb768cf18e310e3acd80ef00244f33bdf8b9",
-  "scripts/map/land/paint.py": "fa68f52c36d8db944bf4ac49bc9d9e02c73ab3fa50e614c98ec2298375126223",
-  "scripts/map/land/placing.py": "228419e43e76cc57e8eebb3b0f0a4e5043942df25c71a701329d90e8ba811983",
+  "scripts/map/land/paint.py": "698f9e6abbf0b5308206dbc311d96ba219b9f3e84bd7d37cd375c358f5dee832",
+  "scripts/map/land/placing.py": "a5f1ba04bd77dbf5a40a9d26586c03e78e6f3cb12b1de957e0f2e300424283a6",
   "scripts/map/land/plane.py": "fd6e5ed909daabc608401074564d21424c64e303905ca86844fec95b8ebaaf64",
-  "scripts/map/land/props.py": "f69cc7fb72d8eb8cf28875a16210e12d71f16c47f71315b0fa92fe8a9a9ed9ef",
-  "scripts/map/land/room.py": "c6ce5d5914e09b44eff183344b4104c8edbce96f632190382a5dab04bec74c82",
+  "scripts/map/land/props.py": "663b69b91f1d007fb9b59a5c99eb8cac56f20cb624ffd55ba65d3ee89c491158",
+  "scripts/map/land/room.py": "f3f8a8e814f778b5252d463082db6a3fecad8b5b73e53520162c7be12ab33daf",
   "scripts/map/land/straw.py": "f92c46b33b31c763d504a81445e70f74e5897a21be4b8b32bc39e97cec6f153e",
-  "scripts/map/land/yards.py": "096fdcdb3373282c3526c0a630ec6382451f7a6ab37a91cd9c42873d391329ae",
+  "scripts/map/land/yards.py": "fb924eed13cd56fec301857a76ba729579ba27d6ddebb553230039de1386d48d",
   "scripts/prop/ron.py": "a2c635603ea4e9b8f64da157e8af7916965205e96b9d0ed2d5a2436caea421be"
  },
  "footprints_m": {
@@ -153,19 +154,63 @@
    -1.975485,
    2.162086,
    2.18973
+  ],
+  "cordwood_1": [
+   -1.5,
+   -0.21,
+   1.5,
+   0.21
+  ],
+  "dung_1": [
+   -1.85,
+   -1.25,
+   1.9,
+   1.3
+  ],
+  "hives_1": [
+   -1.304762,
+   -0.247609,
+   1.365022,
+   0.247609
+  ],
+  "hedge_1": [
+   -0.12044,
+   -2.979212,
+   0.110442,
+   2.979211
+  ],
+  "hedge_2": [
+   -0.107256,
+   -2.98895,
+   0.137246,
+   2.98895
+  ],
+  "bush_1": [
+   -0.25065,
+   -0.143819,
+   0.25064,
+   0.14382
+  ],
+  "brush_1": [
+   -1.0,
+   -1.7,
+   1.0,
+   1.45
   ]
  },
  "files": {
-  "terrain_height.png": "b6bdfa5509b13f6335787707c56a64feb4061127f27efb25472f8f3c8f9f548e",
-  "derived/map_ui.png": "e69297ed3ce76d661e9edf4524c09c8496c02d31e5e8186c43a8e32e701a7733",
-  "terrain_masks.png": "97afc7ecb68398028450b8b77540fd2d0363340a548444e0b0209aba96ab44d0",
-  "derived/worked.png": "df986ff9355bc13a9280fa77b12daf6a65ae59a2538dae7a1dca25b176dc9bef",
-  "derived/terrain_straw.png": "4142827de26022fcb75bd04a832f27e6fc678da8e997b72fe73bf52e46b0f1ef",
-  "level.json": "5409e530decaa51c911488edb279d74f8606890a7113d4cfff59d08f8d7f0952",
-  "prototypes.ron": "fd05189435c9fbe6d46c8d9b35b9f823378c4a2a58b0d8508aacc26dd330f98e",
+  "terrain_height.png": "f4bc24462465dd17626cd97fde1be3006ba49e5ff516182e326f6757ce8691b0",
+  "derived/map_ui.png": "cfa6cdf17a893a6de039ea76e8fc704d38a9853466619b51bb0a861c2e559fdc",
+  "terrain_masks.png": "8dac3846ae739afbee0e78cb2fd4ef857da90b5d9973b357fdbd1c6ec592f150",
+  "derived/worked.png": "0897c17dd24ca447c1afe532e6420cf44f9cdeaaa99cedd42e14de47db23eefc",
+  "derived/terrain_straw.png": "c08b2f8d98af4645eecd3d88f1c814c28419a5ddc18e881702658770992e1420",
+  "level.json": "5f5746b004559dba81a2d0f39a2c2846932304ac0e7a64973e3343d22baf3421",
+  "prototypes.ron": "26c06ee978a5ee10b23fa547eb17dc535ee9e23abcbd34cf0e8f7b381fc82402",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
-  "derived/ways.ron": "4f72b3687d03e761ef3b0f0c1c4188ac47df111ec70d758aebe7b1e944c2e435",
+  "derived/ways.ron": "52833b00963949ad87893b7bd65c12c238afb0d9ac0f9aa7e43db94e7db1bd27",
+  "derived/wires.ron": "87ceb94fc8b728fc0bb5d665ca7196b69f9094485217a156de5fcbd2be6cbb4c",
+  "derived/lanes.ron": "8a40b7833d3f9dad9040f3a45478ccf3370e4e1758aae24adb628263c8c5ac4d",
   "ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",
-  "derived/grounds.ron": "3c0805833f55290d2fb4306925c2cf0f4afaf32b4160a5f4cc5b1a61937b008b"
+  "derived/grounds.ron": "8be36e7d8bcaebb49d31a522c0d58b3ef5c421efa6039541485fa1725824df81"
  }
 }

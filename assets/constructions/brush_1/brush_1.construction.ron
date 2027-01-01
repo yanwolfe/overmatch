@@ -1,0 +1,26 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/brush_1.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "brush_1",
+    format: 10,
+    foundation_y_m: -0.2,
+    materials: [
+        "Brushwood",
+    ],
+    attachments: [
+        "resting",
+    ],
+    components: [
+        "heap",
+    ],
+    elements: [
+        Element(name: "heap", part: "heap", component: 0, material: 0, surface_frame: Grain((0.0, 0.0, 1.0)), hull: [(0.55, -0.2, 1.45), (0.95, -0.2, 0.9), (1.0, -0.2, -1.1), (0.6, -0.2, -1.7), (-0.6, -0.2, -1.7), (-1.0, -0.2, -1.1), (-0.95, -0.2, 0.9), (-0.55, -0.2, 1.45), (0.3025, 0.6, 0.7525), (0.5225, 0.6, 0.45), (0.55, 0.6, -0.65), (0.33, 0.6, -0.98), (-0.33, 0.6, -0.98), (-0.55, 0.6, -0.65), (-0.5225, 0.6, 0.45), (-0.3025, 0.6, 0.7525)], run: (0.0, 1.0), chunks: (0, 1)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(0.55, -0.2, 1.45), (0.95, -0.2, 0.9), (1.0, -0.2, -1.1), (0.6, -0.2, -1.7), (-0.6, -0.2, -1.7), (-1.0, -0.2, -1.1), (-0.95, -0.2, 0.9), (-0.55, -0.2, 1.45), (0.3025, 0.6, 0.7525), (0.5225, 0.6, 0.45), (0.55, 0.6, -0.65), (0.33, 0.6, -0.98), (-0.33, 0.6, -0.98), (-0.55, 0.6, -0.65), (-0.5225, 0.6, 0.45), (-0.3025, 0.6, 0.7525)], volume_m3: 2.80839, centroid: (0.0, 0.124696, -0.132439), mass_kg: 140.4195),
+    ],
+    joints: [],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 5.685, centroid: (0.0, -0.2, -0.139688)),
+    ],
+)

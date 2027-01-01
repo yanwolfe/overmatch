@@ -63,7 +63,8 @@
 //! construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
 //! Coats and crown follow the shown shape and piece visibility, so they move at the shared
 //! presentation cursor with the matter and never on a packet's arrival. A crown's tints are the
-//! dressing's own and ride in the vertex colour; a hull face's is white.
+//! dressing's own and ride in the vertex colour; a hull face's is white. Beside them a dressing says where
+//! wires are tied to it ([`wires`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,6 +108,8 @@ pub(crate) mod joinery;
 /// Thin wood that a track presses flat.
 pub(crate) mod pressed;
 mod relief;
+/// The wires along a line of poles.
+pub(crate) mod wires;
 mod wood;
 pub(crate) use halves::Halves;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
@@ -129,6 +132,10 @@ pub(crate) struct Files<'a> {
 struct DressingFile {
     /// What covers its matter, each on parts of its own.
     coats: Vec<CoatFile>,
+    /// Of a pole of a line, where wires are tied to it: none where it has lost them all. Left out of what no wire
+    /// runs to.
+    #[serde(default)]
+    wires: Option<Vec<wires::SeatFile>>,
     crown: CrownFile,
 }
 
@@ -212,6 +219,8 @@ struct Kite {
 pub(crate) struct Dressing {
     /// Per element: the planes of its hull that wear a coat, and what lies there.
     coats: Vec<Vec<((Vec3, f32), Cover)>>,
+    /// None for what no wire runs to.
+    wires: Option<Vec<wires::Seat>>,
     crown: Crown,
     halves: Halves,
 }
@@ -292,6 +301,7 @@ impl Dressing {
     pub(crate) fn bare(layout: &Layout) -> Self {
         Self {
             coats: vec![Vec::new(); layout.element_blocks.len()],
+            wires: None,
             crown: Crown::Bare,
             halves: Halves::none(layout),
         }
@@ -300,7 +310,7 @@ impl Dressing {
     /// The coats, crown and halves that `files` declare for the construction `asset` laid out as `layout`,
     /// whose own text is `construction`. Refuses a coat beside limbs, a crown without the view file that
     /// draws it, a view file its crown is not drawn by, kites on a crown that has no twigs, and what
-    /// [`coats`], [`Twigs::resolve`], [`Limb::resolve`], [`refuse_bricks`], [`joinery::Joinery::resolve`],
+    /// [`coats`], [`wires::Seat::all`], [`Twigs::resolve`], [`Limb::resolve`], [`refuse_bricks`], [`joinery::Joinery::resolve`],
     /// [`tint`] and [`Halves::resolve`] refuse; and, naming the file `blamed` for it, what
     /// [`drawn::View::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`], [`Kite::resolve`] and
     /// [`Cut::resolve`] refuse.
@@ -428,6 +438,9 @@ impl Dressing {
         }
         Ok(Self {
             coats: coats(&file.coats, asset, layout)?,
+            wires: (file.wires.as_ref())
+                .map(|seats| wires::Seat::all(seats, layout))
+                .transpose()?,
             crown,
             halves: Halves::resolve(files.halves, &asset.id, layout)?,
         })

@@ -4,8 +4,8 @@
 //!
 //! The file is the map's `derived/ways.ron`, which `scripts/map/build_map.py` writes from the drawing the
 //! roads were laid from. It names the kinds of wheels that ran there and how often each went along a way. A
-//! pass presses its kind's tread twice, half a gauge to either side of the way, every [`STEP_M`] of it, and
-//! strays about it. Mud has fallen back into every rut since, here more and there less, and its floor stands as
+//! pass presses its kind's tread twice, half a gauge to either side of the way, as often as the rut farthest out
+//! of each bend has gone another [`STEP_M`], and strays about it. Mud has fallen back into every rut since, here more and there less, and its floor stands as
 //! high as that: so a pool ends in a tongue where the floor climbs out of it, and no two ruts' pools end
 //! together. The tread is flat to its width and rises to either side by the slope a rut's wall slumps to: a sheer
 //! wall jumps from texel to texel where a way runs askew to them, and each jump catches a low sun. All passes
@@ -26,12 +26,12 @@ use crate::checked::{Amount, Positive, Positives, Share};
 use crate::map::DRAW_AGAIN;
 use crate::provenance::{Sourced, from_shipped_str};
 
-/// From one pressing of the tread to the next along the way, m. Resolution: twenty near texels, so few
-/// texels are pressed twice in a pass.
+/// From one pressing of the tread to the next, m, along the rut farthest out of each bend. Resolution: twenty near
+/// texels, so few texels are pressed twice in a pass.
 const STEP_M: f32 = 1.0;
-/// The tread's length, m. Resolution: a tenth over the step, so that the outer rut of a bend closes while
-/// the bend's radius is ten times that rut's distance from the way, or more. A straight tread this long
-/// strays 19 mm from a bend of 8 m, under half a near texel.
+/// The tread's length, m. Resolution: a tenth over the step, so that a rut closes while its pass strays less than
+/// 0.45 m a step (DERIVED). A straight tread this long strays 19 mm from a bend of 8 m, under half a near texel, and
+/// as much more from a tighter one, whose ruts it widens.
 const PLATE_M: f32 = 1.1;
 /// How many slopes of a rut's floor a tread is made for, from level to the steepest each way. Resolution: a floor
 /// 50 mm high over 6 m is met within 1.2 mm from one pressing to the next (DERIVED). A
@@ -133,6 +133,8 @@ struct Point {
     ahead: Vec2,
     /// Metres along the line from its start.
     along: f32,
+    /// Metres that the rut farthest out of each bend has gone from there.
+    outer: f32,
 }
 
 impl Point {
@@ -233,8 +235,6 @@ impl Ways {
         }
         let mut ways = Vec::with_capacity(written.ways.len());
         for (index, way) in written.ways.into_iter().enumerate() {
-            let line = line(&way.points, 0.5 * world_size_m)
-                .map_err(|fault| format!("{file}: ways[{index}].points{fault}"))?;
             let passes = way.passes.0;
             if passes.len() != wheels.len() {
                 return refuse(
@@ -255,6 +255,11 @@ impl Ways {
                     "author a pass of one kind or more, or drop the way",
                 );
             }
+            let farthest_m = went(&passes, &wheels)
+                .map(Wheels::farthest_m)
+                .fold(0.0, f32::max);
+            let line = line(&way.points, 0.5 * world_size_m, farthest_m)
+                .map_err(|fault| format!("{file}: ways[{index}].points{fault}"))?;
             ways.push(Way { passes, line });
         }
         Ok(Self { kpa, wheels, ways })
@@ -264,25 +269,27 @@ impl Ways {
     /// apart and clear of fallen mud.
     #[cfg(test)]
     pub(super) fn fixture(lines: &[&[[f32; 2]]]) -> Self {
+        let wheels = Wheels {
+            tread_m: 0.15,
+            wall_m: Vec2::new(0.1, 0.05),
+            bars: (0, 0.0),
+            fallen_m: 0.0,
+            fallen_over_m: 6.0,
+            closed: 0.8,
+            gauge_m: 2.4,
+            wander_m: 0.0,
+            wander_over_m: 1.0,
+        };
+        let ways = (lines.iter())
+            .map(|points| Way {
+                passes: vec![1],
+                line: line(points, f32::MAX, wheels.farthest_m()).expect("a fixture's line"),
+            })
+            .collect();
         Self {
             kpa: 200.0,
-            wheels: vec![Wheels {
-                tread_m: 0.15,
-                wall_m: Vec2::new(0.1, 0.05),
-                bars: (0, 0.0),
-                fallen_m: 0.0,
-                fallen_over_m: 6.0,
-                closed: 0.8,
-                gauge_m: 2.4,
-                wander_m: 0.0,
-                wander_over_m: 1.0,
-            }],
-            ways: (lines.iter())
-                .map(|points| Way {
-                    passes: vec![1],
-                    line: line(points, f32::MAX).expect("a fixture's line"),
-                })
-                .collect(),
+            wheels: vec![wheels],
+            ways,
         }
     }
 
@@ -340,7 +347,17 @@ impl Ways {
     }
 }
 
+/// The kinds of `wheels` that went along a way with these `passes`.
+fn went<'a>(passes: &'a [u8], wheels: &'a [Wheels]) -> impl Iterator<Item = &'a Wheels> {
+    (wheels.iter().zip(passes)).filter_map(|(kind, &count)| (count > 0).then_some(kind))
+}
+
 impl Wheels {
+    /// How far from its way a rut of a pass may lie, m.
+    fn farthest_m(&self) -> f32 {
+        0.5 * self.gauge_m + self.wander_m
+    }
+
     /// The farthest a pass strays to a side over one [`STEP_M`], m, by the steepest of [`stray`].
     fn strays_a_step(&self) -> f32 {
         3.0 * self.wander_m * STEP_M / self.wander_over_m
@@ -412,31 +429,33 @@ impl Wheels {
 }
 
 impl Way {
-    /// The places a tread is pressed at: every [`STEP_M`] of the line or a little closer, both ends
-    /// among them.
+    /// The places a tread is pressed at: one for every [`STEP_M`] that the rut farthest out goes or a little less,
+    /// both ends among them.
     fn steps(&self) -> impl Iterator<Item = Point> {
-        let length = self.line.last().expect("an admitted way has points").along;
+        let length = self.line.last().expect("an admitted way has points").outer;
         let count = (length / STEP_M).ceil();
         let mut pieces = self.line.windows(2).peekable();
         (0..=count as u32).map(move |step| {
-            let along = length * (step as f32 / count);
+            let outer = length * (step as f32 / count);
             // The last piece takes the end, whatever the sum above rounds to.
-            while pieces.len() > 1 && pieces.peek().is_some_and(|piece| piece[1].along < along) {
+            while pieces.len() > 1 && pieces.peek().is_some_and(|piece| piece[1].outer < outer) {
                 pieces.next();
             }
             let piece = pieces.peek().expect("an admitted way has a piece");
-            let share = (along - piece[0].along) / (piece[1].along - piece[0].along);
+            let share = (outer - piece[0].outer) / (piece[1].outer - piece[0].outer);
             Point {
                 at: piece[0].at.lerp(piece[1].at, share),
                 ahead: (piece[0].ahead.lerp(piece[1].ahead, share)).normalize(),
-                along,
+                along: piece[0].along + share * (piece[1].along - piece[0].along),
+                outer,
             }
         })
     }
 }
 
-/// The line through `points`, or what is wrong with them, worded to follow the field's name.
-fn line(points: &[[f32; 2]], half_m: f32) -> Result<Vec<Point>, String> {
+/// The line through `points`, whose ruts lie up to `farthest_m` to a side of it, or what is wrong with them, worded
+/// to follow the field's name.
+fn line(points: &[[f32; 2]], half_m: f32, farthest_m: f32) -> Result<Vec<Point>, String> {
     let points: Vec<Vec2> = points.iter().copied().map(Vec2::from_array).collect();
     if points.len() < 2 {
         return Err(": author two points or more".to_owned());
@@ -459,8 +478,7 @@ fn line(points: &[[f32; 2]], half_m: f32) -> Result<Vec<Point>, String> {
         };
         pieces.push((ahead, piece.length()));
     }
-    let mut along = 0.0;
-    let mut line = Vec::with_capacity(points.len());
+    let mut line: Vec<Point> = Vec::with_capacity(points.len());
     for (index, &at) in points.iter().enumerate() {
         let before = pieces[index.saturating_sub(1)];
         let after = pieces[index.min(pieces.len() - 1)];
@@ -469,10 +487,19 @@ fn line(points: &[[f32; 2]], half_m: f32) -> Result<Vec<Point>, String> {
                 "[{index}]: the way turns back on itself here; end it, or round the bend"
             ));
         };
-        if index > 0 {
-            along += before.1;
+        let mut point = Point {
+            at,
+            ahead,
+            along: 0.0,
+            outer: 0.0,
+        };
+        if let Some(last) = line.last() {
+            let goes = |right_m: f32| last.beside(right_m).distance(point.beside(right_m));
+            let outer = goes(-farthest_m).max(goes(farthest_m));
+            point.along = last.along + before.1;
+            point.outer = last.outer + outer;
         }
-        line.push(Point { at, ahead, along });
+        line.push(point);
     }
     Ok(line)
 }
@@ -665,7 +692,8 @@ mod tests {
     /// THE PLAYED MAP'S RUTS ARE UNBROKEN: its file is admitted, and in every bend of its ways the rut
     /// farthest out, straying as fast as it may, moves less from one pressing to the next than the tread is long.
     /// And they bear more than a print that the ground's look takes for a tank's own, or they would lose their lumps.
-    /// Mutant: a tread as long as the step, which leaves a gap at each pressing.
+    /// Mutants: a tread as long as the step, which leaves a gap at each pressing; the steps counted along the way,
+    /// which leave one where a cart turns into a yard.
     #[test]
     fn the_shipped_ways_are_laid_without_a_gap() {
         let size_m = crate::map::tests::shipped_manifest().extent.world_size_m;
@@ -675,9 +703,8 @@ mod tests {
         for (index, way) in shipped.ways.iter().enumerate() {
             let steps: Vec<Point> = way.steps().collect();
             for pair in steps.windows(2) {
-                for wheels in &shipped.wheels {
-                    let farthest_m = 0.5 * wheels.gauge_m + wheels.wander_m;
-                    for right_m in [-farthest_m, farthest_m] {
+                for wheels in went(&way.passes, &shipped.wheels) {
+                    for right_m in [-wheels.farthest_m(), wheels.farthest_m()] {
                         let bent_m = pair[0].beside(right_m).distance(pair[1].beside(right_m));
                         let moved_m = bent_m.hypot(wheels.strays_a_step());
                         assert!(

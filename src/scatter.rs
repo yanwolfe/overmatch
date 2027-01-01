@@ -287,20 +287,19 @@ mod tests {
         let manifest = crate::map::tests::shipped_manifest();
         let grid = crate::terrain_grid::tests::shipped_grid();
         let (placements, grid) = (&place(&manifest, &grid), &grid);
-        let falls = bevy::tasks::ComputeTaskPool::get().scope(|scope| {
-            for placement in placements {
-                let kind = placement.kind.clone();
-                let site = Site::Terrain(grid, placement.pose);
-                scope.spawn(async move {
-                    let placed = Breakage::sited(kind, placement.identity.ordinal, site);
-                    let falls = placed.unwrap().falls_untouched().await;
-                    (placement.identity.id.clone(), falls)
-                });
-            }
+        let untouched = |placement: &Placement| {
+            let site = Site::Terrain(grid, placement.pose);
+            let (kind, ordinal) = (placement.kind.clone(), placement.identity.ordinal);
+            let placed = Breakage::sited(kind, ordinal, site).unwrap();
+            let falls = bevy::tasks::block_on(placed.falls_untouched());
+            (placement.identity.id.clone(), falls)
+        };
+        // A run of placements a task, as where the game sites them.
+        let falls = placements.par_splat_map(ComputeTaskPool::get(), None, |_, placements| {
+            placements.iter().map(untouched).collect::<Vec<_>>()
         });
         assert!(!falls.is_empty(), "the shipped map places constructions");
-        let falls: Vec<_> = falls
-            .iter()
+        let falls: Vec<_> = (falls.iter().flatten())
             .filter(|(_, falls)| !falls.is_empty())
             .collect();
         assert!(

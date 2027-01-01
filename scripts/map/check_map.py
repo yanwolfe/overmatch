@@ -4,8 +4,8 @@
     python3 scripts/map/check_map.py <map folder> <assets folder>
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
-objects, level ground, start points, the bots' homes, the map picture, the depth of its ponds, the duel's
-places and the battle strip.
+objects, level ground, start points, the bots' homes, the lanes between farms, the map picture, the depth of its
+ponds, the duel's places and the battle strip.
 Of what the game refuses to load, only the files that a person authors are looked for: `src/map.rs`
 owns the other rules. An authoring tool, not a CI gate; needs numpy and Pillow. Exits 1 on a fault;
 a warning is for an author to look at. The game accepts some of the faults too.
@@ -37,12 +37,13 @@ APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
 PAD_M = 0.02
 # How a thing holds to the ground, by the row of `attachments.ron` its foot has: a bed of mortar, the soil
-# round a post, a tree's roots, or nothing but its weight.
+# round a post, a tree's or a bush's roots, or nothing but its weight.
 HOLDS = {
     "resting": "loose",
     "mortared": "laid",
     "dug_in_mud": "dug",
     "staked_in_mud": "dug",
+    "grown_in_mud": "grown",
     "broadleaf_root_plate": "grown",
 }
 # StandIn for a law of a foot by its depth: the game holds one alike however deep it stands. This share of the
@@ -54,6 +55,9 @@ WIDEST_M = 3.7
 # From a parked tank to an object, m. Stricter than the start points' test, which asks for the
 # widest tank's radius along one axis: 10 m leaves at least 7 m there, and that tank needs `WIDEST_M`.
 CLEAR_M = 10.0
+# What begins higher over the ground than this hangs over a lane, as a bough does: a tank goes under it or pushes it
+# aside, m.
+HANGS_M = 1.0
 # A slope to look at under the duel's parked tanks, degrees (ASSUMED).
 LEVEL_DEG = 3.0
 # How far the ground may rise over the line between the duel's places, m: well under the 1.2 m
@@ -298,6 +302,26 @@ def crowded(points, placed):
                 yield f"{spot(point)} is {room:.1f} m from {thing.id}, under {CLEAR_M} m"
 
 
+def in_a_lane(folder, placed):
+    """What stands in the width that `land/farms.py` keeps clear for a tank in a lane between two farms."""
+    file = folder / "derived/lanes.ron"
+    if not file.is_file():
+        yield f"{file.name} is not there; build the folder again with build_map.py"
+        return
+    for lane in ron.load(file):
+        start, end = np.array(lane["from"]), np.array(lane["to"])
+        ahead = (end - start) / math.dist(start, end)
+        side = lane["clear_m"] / 2 * np.array([-ahead[1], ahead[0]])
+        clear = np.array([start - side, start + side, end + side, end - side])
+        for thing in placed:
+            standing = (solid for solid in thing.kind.solids if solid[0][1] < HANGS_M)
+            if min((gap(clear, thing.round(*solid)) for solid in standing), default=math.inf) < 0:
+                yield (
+                    f"{thing.id} at {spot(thing.at)} stands in the middle {lane['clear_m']} m of the lane from "
+                    f"{spot(start)} to {spot(end)}"
+                )
+
+
 def lobby_size():
     return source("net/spawn_placement.rs", "capacity")
 
@@ -526,6 +550,7 @@ def check(folder, assets):
         ("start point", crowded(spawns, placed)),
         ("start points", lobby_short(spawns, assets)),
         ("bot's home", crowded(homes(assets), placed)),
+        ("lane", in_a_lane(folder, placed)),
         ("map picture", misdrawn(folder, ground)),
         ("pond", too_deep(folder, assets)),
         ("duel", bad_duel(placed, ground)),

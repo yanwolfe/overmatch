@@ -1,5 +1,5 @@
 """What people set up out of doors: single things drawn by hand, lines of poles along the roads, a fence
-before each house of a street and what stands in its yard.
+before each house of a street in town, the fences of the farms and what stands in all their yards.
 
 Props come after the buildings, whose plots they keep off, and before the trees and the start points,
 which keep off them. What is drawn by hand stands where it is drawn or is refused; a line takes as many as
@@ -15,9 +15,9 @@ import math
 
 import numpy as np
 
-from .drawing import Bounds, WrongDrawing, road_ends
-from .room import Placed, accidents, apart, covers, open_ground, out_of, outline, wider
-from .yards import House, Plot, way_from_road
+from .drawing import Bounds, Lots, WrongDrawing, road_ends
+from .room import Placed, accidents, apart, covers, one_of, open_ground, out_of, outline, reach, wider
+from .yards import House, town_plot
 
 
 # Resolution: how often a chord's end is put right along a bending road; each time leaves a hundredth.
@@ -25,11 +25,12 @@ CHORD_STEPS = 4
 
 
 class Fitter:
-    """Sets props up one by one, each clear of the roads' beds and junctions, water, buildings and the
+    """Sets props up one by one, each clear of the roads' beds and junctions, the lanes, water, buildings and the
     props before it."""
 
-    def __init__(self, drawing, grid, ground, builder, sizes):
+    def __init__(self, drawing, grid, ground, builder, sizes, lanes):
         self.drawing, self.grid, self.ground, self.builder = drawing, grid, ground, builder
+        self.lanes = lanes
         self.building_sizes = sizes
         #: Each kind's `Bounds`, with what stands beside it.
         self.sizes = {
@@ -40,7 +41,9 @@ class Fitter:
         junctions = [end.nearest for end in road_ends(drawing) if end.off_m < end.other.half_width_m]
         self.junctions = np.array(junctions).reshape(-1, 2)
         self.placed = []
-        #: What each house beside a street has behind its fence.
+        #: The poles that a wire runs along, one after the other: a line's, in pieces where one is missing.
+        self.wired = []
+        #: The plots, those of the town's houses first.
         self.plots = []
 
     def standing(self):
@@ -49,7 +52,7 @@ class Fitter:
             for kind in (one.kind, *self.drawing.prop_kinds[one.kind].beside):
                 yield one._replace(kind=kind)
 
-    def set_up(self):
+    def set_up(self, farms):
         for drawn in self.drawing.props.by_hand:
             one = Placed(drawn.kind, *drawn.at, math.radians(drawn.heading_deg))
             if not self.has_room(one):
@@ -65,11 +68,17 @@ class Fitter:
             before = len(self.placed)
             braced = self.set_line(line)
             print(f"props, {line.name}: {len(self.placed) - before}, {braced} of them braced")
-        for front in self.drawing.props.fronts.front:
+        for (settlement, road, side), houses in self.builder.sides.items():
             before = len(self.placed)
-            gates = self.fence_street(front)
-            count = len(self.placed) - before
-            print(f"props, {front.settlement}, {front.road}: {count} of fences, {gates} gates")
+            self.fence_street(settlement, road, side, houses)
+            if count := len(self.placed) - before:
+                where = "right" if side > 0 else "left"
+                print(f"props, before the houses of {settlement}, {road}, {where}: {count} of fences")
+        before = len(self.placed)
+        for farm in farms:
+            farm.fence(self)
+            self.plots.append(farm.plot())
+        print(f"props, farms: {len(self.placed) - before} of fences")
         before = len(self.placed)
         for plot in self.plots:
             self.furnish(plot)
@@ -87,9 +96,9 @@ class Fitter:
         half, *place = covers(self.sizes[prop.kind], prop)
         return outline(wider(half, grown), *place)
 
-    def has_room(self, prop):
+    def has_room(self, prop, relief_m=None):
+        """`relief_m` takes the place of the kind's own."""
         rules, read = self.drawing.props, self.grid.sample
-        kind = self.drawing.prop_kinds[prop.kind]
         corners, reach = self.outline(prop), math.hypot(*self.sizes[prop.kind].half())
         around = np.concatenate([corners, [[prop.x, prop.z]]]).T
         if np.abs(around).max() > self.grid.side / 2 - rules.from_map_edge_m:
@@ -102,13 +111,14 @@ class Fitter:
         if read(self.builder.water_m, *around).min() < rules.from_water_m:
             return False
         *corner_m, middle_m = read(self.builder.heights, *around)
-        lowest, highest = kind.relief_m
+        lowest, highest = relief_m or self.drawing.prop_kinds[prop.kind].relief_m
         if min(corner_m) < middle_m + lowest or max(corner_m) > middle_m + highest:
             return False
         buildings = self.builder.near(prop.x, prop.z, reach + math.sqrt(2) * rules.from_wall_m)
         walls = [self.builder.outline(one, rules.from_wall_m) for one in buildings]
         props = [self.outline(one) for one in self.near(prop.x, prop.z, reach)]
-        return all(apart(one, corners) for one in walls + self.open + props)
+        lanes = [one.outline() for one in self.lanes]
+        return all(apart(one, corners) for one in walls + self.open + props + lanes)
 
     def set_line(self, line):
         """Sets the line up; returns how many of its props are braced."""
@@ -125,75 +135,73 @@ class Fitter:
                     x, z, yaw = way.at(metres + step)
                     one = Placed(kind, x + stray[0], z + stray[1], yaw + math.pi * turned)
                     if self.has_room(one):
-                        places.append((one, gone))
                         break
+                else:
+                    gone = True
+                places.append((one, gone))
                 metres += line.every_m * rng.uniform(1 - line.uneven, 1 + line.uneven)
             metres -= way.length_m
-        braced = 0
+        braced, wired = 0, [[]]
         # Every place counts for the line's bends: what is missing stood there once.
         for (one, gone), brace in zip(places, braces(line, [one for one, _ in places])):
             if gone:
+                wired.append([])
                 continue
             if brace is not None:
                 propped = one._replace(kind=line.braced, yaw=brace)
                 if self.has_room(propped):
                     one, braced = propped, braced + 1
             self.placed.append(one)
+            wired[-1].append(one)
+        self.wired += (run for run in wired if len(run) > 1)
         return braced
 
-    def fence_street(self, front):
-        """Fences both sides of the street, house by house; returns how many gates it has."""
-        rules, gates = self.drawing.props.fronts, 0
-        walk = self.drawing.walk(front.road)
-        names, shares = [*front.fences, None], list(front.fences.values())
-        shares.append(max(0.0, 1 - sum(shares)))
-        for side in (1, -1):
-            rng = accidents(self.drawing, "fronts", front.settlement, front.road, side)
-            line = Edging(walk, side, front.off_m)
-            houses = self.builder.sides[front.settlement, front.road, side]
-            along = [metres for metres, _ in houses]
-            for k, (metres, house) in enumerate(houses):
-                # A plot ends half way to the next house.
-                first = max([metres - rules.plot_m, *((along[k - 1] + metres) / 2 for _ in along[:k][:1])])
-                last = min([metres + rules.plot_m, *((metres + one) / 2 for one in along[k + 1 : k + 2])])
-                name = rng.choice(len(names), p=shares)
-                own = np.random.default_rng(rng.integers(1 << 32))
-                if names[name] is None:
-                    way_in = metres + own.choice([-1, 1]) * own.uniform(*rules.beside_m)
-                else:
-                    fence = rules.fences[names[name]]
-                    way_in, gated = self.fence_plot(fence, line, (first, metres, last), own)
-                    gates += gated
-                where = front.settlement, front.road, side, first, last
-                self.plots.append(Plot(house, *where, line.at(way_in)[:2]))
-        return gates
+    def fence_street(self, settlement, road, side, houses):
+        """Fences before the town's houses on one side of a street."""
+        rules = self.drawing.props.fronts
+        walk, sizes = self.drawing.walk(road), self.building_sizes
+        rng = accidents(self.drawing, "fronts", settlement, road, side)
+        for (metres, house), (first, last) in zip(houses, reach([one for one, _ in houses], rules.plot_m)):
+            row = self.drawing.density_at(*walk.at(metres)[0])
+            lot, own = rng.random(), np.random.default_rng(rng.integers(1 << 32))
+            if not isinstance(row, Lots):
+                continue
+            line, name = Edging(walk, side, row.fence_m), one_of(row.fences, lot)
+            if name is None:
+                way_in = metres + own.choice([-1, 1]) * own.uniform(*rules.beside_m)
+            else:
+                way_in = self.fence_plot(rules.fences[name], line, (first, metres, last), row.gap, own)
+            way_in = line.at(way_in)[:2]
+            self.plots.append(town_plot(self.drawing, sizes, row, house, road, side, first, last, way_in))
 
     def furnish(self, plot):
-        """Sets up what stands in a yard, off the way from the road to the door."""
+        """Sets up what stands in a yard, off the ways through it and what is dug."""
         rules, walk = self.drawing.props.yards, self.drawing.walk(plot.road)
         doors = self.drawing.building_kinds[plot.house.kind].doors
         house = House(plot.house, doors, self.building_sizes[plot.house.kind])
-        ways = [np.array(one) for way in way_from_road(walk, plot, house) for one in itertools.pairwise(way)]
-        rng = accidents(self.drawing, "yards", plot.road, plot.side, round(plot.first))
-        for thing in (*rules.at_walls, *rules.loose):
-            own = np.random.default_rng(rng.integers(1 << 32))
-            names, shares = [*thing.kinds, None], list(thing.kinds.values())
-            kind = names[own.choice(len(names), p=[*shares, max(0.0, 1 - sum(shares))])]
-            if kind is None or plot.settlement not in thing.settlements:
+        drive = [np.array(one) for one in itertools.pairwise(plot.drive)]
+        ways = [np.array(one) for way in plot.ways for one in itertools.pairwise(way)]
+        beds = [outline(*bed) for bed in plot.dug]
+        for name, thing in (rules.at_walls | rules.loose).items():
+            own = accidents(self.drawing, "yards", plot.road, plot.side, round(plot.first), name)
+            lot, share = own.random(), plot.things.get(name, 0)
+            if lot >= share:
                 continue
-            stand = at_wall if hasattr(thing, "off_wall_m") else loose
+            kind = one_of(thing.kinds, lot / share)
+            stand = at_wall if name in rules.at_walls else loose
             for _ in range(rules.tries):
-                one = Placed(kind, *stand(thing, house, walk, plot.side, self.sizes[kind].half(), own))
+                one = Placed(kind, *stand(thing, house, walk, plot, self.sizes[kind].half(), own))
                 held = self.outline(one)
-                within = all(plot.first < walk.nearest(*corner)[0] < plot.last for corner in held)
+                within = all(plot.own[0] < walk.nearest(*corner)[0] < plot.own[1] for corner in held)
                 clear = all(apart(self.outline(one, rules.off_way_m), way) for way in ways)
-                if within and clear and self.has_room(one):
+                clear &= all(apart(self.outline(one, self.drawing.farms.drive_m / 2), way) for way in drive)
+                if within and clear and all(apart(held, bed) for bed in beds) and self.has_room(one):
                     self.placed.append(one)
                     break
 
-    def fence_plot(self, fence, line, plot, rng):
-        """An opening beside the house, and panels from it to both ends of the plot. Returns the metres along
-        the road at which one comes in, and whether a gate stands there."""
+    def fence_plot(self, fence, line, plot, torn, rng):
+        """An opening beside the house, and panels from it to both ends of the plot, a piece of them gone by the
+        share `torn`. Returns the metres along the road at which one comes in."""
         rules = self.drawing.props.fronts
         first, house, last = plot
         aside, before = rng.uniform(*rules.beside_m), rng.random() < 0.5
@@ -217,16 +225,15 @@ class Fitter:
         panels = [
             panel
             for at, to in ((start, first), (end, last))
-            for panel in self.fence_run(fence, line, at, to, fewest, rng)
+            for panel in self.fence_run(fence, line, at, to, fewest, torn, rng)
         ]
-        gated = bool(gate and panels)
-        self.placed += [one, *panels] if gated else panels
-        return middle, gated
+        self.placed += [one, *panels] if gate and panels else panels
+        return middle
 
-    def fence_run(self, fence, line, at, to, fewest, rng):
-        """Panels one after another from `at` as far as `to`, forward or back. None stands alone: what is
-        left between two gaps, or a gap and an end, is `least_run` of them or goes too; a plot with room for
-        less keeps `fewest`."""
+    def fence_run(self, fence, line, at, to, fewest, torn, rng, relief_m=None):
+        """Panels one after another from `at` as far as `to`, forward or back, one piece of them gone by the
+        share `torn`. None stands alone: what is left between two gaps, or a gap and an end, is its `least_run`
+        of them or goes too; a plot with room for less keeps `fewest`."""
         rules, back, row = self.drawing.props.fronts, -1 if to < at else 1, []
         kinds, shares, left = list(fence.panels), list(fence.panels.values()), 0
         while True:
@@ -237,30 +244,20 @@ class Fitter:
                 break
             row.append(Placed(kind, *stands))
             at, left = end, left - 1
-        gone, broken = self.gap(len(row), rng), str(rng.choice(fence.broken)) if fence.broken else None
-        stands = [self.has_room(one) for one in row]
+        gone, broken = gap(fence, len(row), torn, rng), str(rng.choice(fence.broken)) if fence.broken else None
+        stands = [self.has_room(one, relief_m) for one in row]
         if all(stands):
             stands = [k not in gone for k in range(len(row))]
         # A broken panel falls off along its +z.
         falls = line.side * back
         for there, run in itertools.groupby(range(len(row)), stands.__getitem__):
             run = list(run)
-            if not there or len(run) < min(rules.least_run, max(len(row), fewest)):
+            if not there or len(run) < min(fence.least_run, max(len(row), fewest)):
                 continue
             last = run[0 if falls < 0 else -1]
             if broken and 0 <= last + falls < len(row):
                 row[last] = row[last]._replace(kind=broken)
             yield from (row[k] for k in run)
-
-    def gap(self, count, rng):
-        """The places of a row of `count` panels whose panels are gone: one piece, away from the opening."""
-        rules, least = self.drawing.props.fronts.gap, self.drawing.props.fronts.least_run
-        torn, long, lot = rng.random() < rules.share, rng.integers(*rules.panels, endpoint=True), rng.random()
-        firsts = [k for k in range(least, count - long + 1) if not 0 < count - long - k < least]
-        if not torn or not firsts:
-            return range(0)
-        first = firsts[int(lot * len(firsts))]
-        return range(first, first + long)
 
     def open_before(self, line, middle, wide):
         """Whether no prop stands in the way from the road into an opening."""
@@ -272,7 +269,17 @@ class Fitter:
         return self.sizes[kind].south - self.sizes[kind].north
 
 
-def at_wall(thing, house, _walk, _side, half, rng):
+def gap(fence, count, share, rng):
+    """The places of a row of `count` panels whose panels are gone: one piece, away from the opening."""
+    torn, long, lot = rng.random() < share, rng.integers(*fence.gap_panels, endpoint=True), rng.random()
+    firsts = [k for k in range(fence.least_run, count - long + 1) if not 0 < count - long - k < fence.least_run]
+    if not torn or not firsts:
+        return range(0)
+    first = firsts[int(lot * len(firsts))]
+    return range(first, first + long)
+
+
+def at_wall(thing, house, _walk, _plot, half, rng):
     """Before one of a house's four walls, its -z to it."""
     turn = rng.integers(4)
     wall, off = house.half[::-1] if turn % 2 else house.half, rng.uniform(*thing.off_wall_m)
@@ -283,12 +290,14 @@ def at_wall(thing, house, _walk, _side, half, rng):
     return x + float(east), z + float(south), yaw
 
 
-def loose(thing, house, walk, side, _half, rng):
-    """Beside a house and behind it as the road has it, along that, either way round."""
+def loose(thing, house, walk, plot, _half, rng):
+    """Beside a house, on its yard where it has one, and behind it as the road has it; along that, either way
+    round."""
     metres, _ = walk.nearest(*house.at)
     _, ahead, right = walk.at(metres)
-    beside = rng.choice([-1, 1]) * rng.uniform(*thing.beside_m)
-    x, z = house.at + ahead * beside + right * side * rng.uniform(*thing.behind_m)
+    lot = rng.choice([-1, 1])
+    beside = (plot.yard or lot) * rng.uniform(*thing.beside_m)
+    x, z = house.at + ahead * beside + right * plot.side * rng.uniform(*thing.behind_m)
     stray = math.radians(rng.uniform(-1, 1) * thing.stray_deg)
     return float(x), float(z), math.atan2(*ahead) + stray + math.pi * rng.integers(2)
 

@@ -19,6 +19,7 @@ use bevy::window::PrimaryWindow;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction::view::joinery::GlassMaterial;
+use crate::construction::view::wires::WireMaterial;
 use crate::construction_surface::ConstructionMaterial;
 use crate::damage_cam::Stance;
 use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
@@ -71,13 +72,15 @@ const MATERIALS: [Known; 11] = [
 ];
 
 /// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
-/// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
-const ELSEWHERE: [Known; 5] = [
+/// ponds', the straw's and the wires' (`ponds::tests`, `grass::tests`, `construction::view::wires::tests`), which
+/// not every map has.
+const ELSEWHERE: [Known; 6] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
     known::<ShadeMaterial>(),
     known::<PondMaterial>(),
     known::<TuftMaterial>(),
+    known::<WireMaterial>(),
 ];
 
 /// What a mesh asks a view and the lights for.
@@ -211,6 +214,7 @@ pub(crate) fn drawn_battle() -> App {
             crate::ballistics::view_plugin,
             crate::construction::view::plugin,
             crate::construction::view::crumbs::plugin,
+            crate::construction::view::wires::plugin,
             crate::ponds::plugin,
             crate::grass::plugin,
             crate::track::view_plugin,

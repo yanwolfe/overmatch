@@ -1,5 +1,6 @@
-What the straw stacks and the rest of a haystack are made of: straw that hangs, hay in layers, straw strewn on the
-ground, and single stalks. All our own work, drawn stalk by stalk by scripts, from no photograph, scan or model.
+What the straw stacks, the rest of a haystack and the dung heap are made of: straw that hangs, hay in layers,
+straw strewn on the ground, and single stalks. All our own work, drawn stalk by stalk by scripts, from no photograph,
+scan or model.
 
 Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
 `scripts/encode-terrain-ktx2.sh straw_and_hay_sheet`.

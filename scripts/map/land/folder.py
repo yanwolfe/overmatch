@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .drawing import REPO, TEXELS, WrongDrawing
+from .drawing import REPO, TEXELS, WrongDrawing, spot
 from .straw import TONE_ONE
 
 LEVEL = "level.json"
@@ -23,6 +23,8 @@ STRAW = "derived/terrain_straw.png"
 STANDING = "derived/straw.ron"
 WORKED = "derived/worked.png"
 WAYS = "derived/ways.ron"
+WIRES = "derived/wires.ron"
+LANES = "derived/lanes.ron"
 PONDS = "ponds.ron"
 GROUNDS = "derived/grounds.ron"
 MADE = "derived/made.json"
@@ -46,7 +48,9 @@ def write(folder, drawing, source, sizes, standing, painted, across, worked, str
         LEVEL: json.dumps(level(drawing, standing), indent=1),
         KINDS: prototypes(drawing, source.name),
         STANDING: standing_straw(drawing.straw, source.name),
-        WAYS: ways(drawing, source.name),
+        WAYS: ways(drawing, source.name, standing.plots),
+        WIRES: wires(standing, source.name),
+        LANES: lanes(standing.lanes, source.name),
         PONDS: ponds(sheets, source.name),
         GROUNDS: cover(painted, straw.tone, source.name),
     }
@@ -190,26 +194,26 @@ def level(drawing, standing):
             "masks": {"asset": MASKS, "resolution": [TEXELS, TEXELS]},
         },
         "spawn_points": standing.starts,
-        "instances": instances(standing.buildings + standing.props + standing.trees),
+        "instances": [instance(id_, one) for id_, one in named(standing)],
     }
 
 
-def instances(objects):
-    """Ids count up within a kind, padded so that they sort by number."""
-    seen, records = Counter(), []
-    for one in objects:
+def named(standing):
+    """Every thing placed, with its id. Ids count up within a kind, padded so that they sort by number."""
+    seen = Counter()
+    for one in standing.buildings + standing.props + standing.trees:
         seen[one.kind] += 1
-        turn = [0.0, round(math.sin(one.yaw / 2), 7), 0.0, round(math.cos(one.yaw / 2), 7)]
-        records.append(
-            {
-                "prototype": one.kind,
-                # The game stands an object on the ground under it and ignores this height.
-                "translation": [one.x, 0.0, one.z],
-                "rotation": turn,
-                "id": f"{one.kind}_{seen[one.kind]:04d}",
-            }
-        )
-    return records
+        yield f"{one.kind}_{seen[one.kind]:04d}", one
+
+
+def instance(id_, one):
+    return {
+        "prototype": one.kind,
+        # The game stands an object on the ground under it and ignores this height.
+        "translation": [one.x, 0.0, one.z],
+        "rotation": [0.0, round(math.sin(one.yaw / 2), 7), 0.0, round(math.cos(one.yaw / 2), 7)],
+        "id": id_,
+    }
 
 
 def prototypes(drawing, source):
@@ -225,7 +229,7 @@ def written_from(source):
     return f"// Written by scripts/map/build_map.py from {source}: change the drawing, not this."
 
 
-def ways(drawing, source):
+def ways(drawing, source, plots):
     """Where wheels have run before the match, as `src/track_prints/ways.rs` lays them."""
     ruts = drawing.ruts
     lines = [
@@ -252,15 +256,50 @@ def ways(drawing, source):
             "        ),",
         ]
     lines += ["    ],", "    ways: ["]
-    for road in drawing.roads.road:
-        passes = [road.passes.get(name, 0) for name in ruts.wheels]
+    driven = [(road.name, road.passes, drawing.roads.way(road)) for road in drawing.roads.road]
+    driven += [
+        (f"{plot.house.kind} at {spot(round(plot.house.x), round(plot.house.z))}", drawing.farms.passes, plot.drive)
+        for plot in plots
+        if plot.drive
+    ]
+    for name, passes, line in driven:
+        passes = [passes.get(wheels, 0) for wheels in ruts.wheels]
         if any(passes):
-            points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in drawing.roads.way(road))
+            points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in line)
             lines += [
-                f"        // {road.name}",
+                f"        // {name}",
                 f'        (passes: ({passes}, Taste("road ruts: how many times each kind of wheels has gone along it")), points: [{points}]),',
             ]
     return "\n".join([*lines, "    ],", ")", ""])
+
+
+def wires(standing, source):
+    """The poles that wires run along, as `src/construction/view/wires.rs` hangs them."""
+    ids = {one: id_ for id_, one in named(standing)}
+    lines = [
+        written_from(source),
+        "// The poles that wires run along, by their ids in level.json: from each of a run to the next.",
+        "(",
+        "    runs: [",
+    ]
+    for run in standing.wired:
+        names = ", ".join(f'"{ids[one]}"' for one in run)
+        lines += [f"        [{names}],"]
+    return "\n".join([*lines, "    ],", ")", ""])
+
+
+def lanes(standing, source):
+    """The lanes between the farms, as `check_map.py` asks whether a tank passes them."""
+    lines = [
+        written_from(source),
+        "// The middle of each lane between two farms, from the road to the fields, world [x, z] in metres, and how",
+        "// wide it stays clear. Only scripts/map/check_map.py reads it.",
+        "[",
+    ]
+    for one in standing:
+        start, end = (f"({x:.2f}, {z:.2f})" for x, z in (one.start, one.end))
+        lines += [f"    (from: {start}, to: {end}, clear_m: {one.clear_m}),"]
+    return "\n".join([*lines, "]", ""])
 
 
 def ponds(sheets, source):

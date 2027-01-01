@@ -1,0 +1,48 @@
+// Written by scripts/prop/yard.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.8, 0.8, 0.78), Taste("a hive's blue paint, old, wet at the ground")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("a hive's blue paint, old")),
+                near: {
+                    "hive 1 blue": (-1.05, 0.405, 0.0),
+                    "hive 3 blue": (1.1, 0.405, 0.0),
+                },
+                far: [
+                    "hive 1 blue",
+                    "hive 3 blue",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.3, 0.27, 0.24), Taste("the way into a hive, wet at the ground")),
+                top_srgb: ((0.3, 0.27, 0.24), Taste("the way into a hive")),
+                near: {
+                    "hive 1 way in": (-1.05, 0.405, 0.0),
+                    "hive 2 way in": (0.0, 0.405, 0.0),
+                    "hive 3 way in": (1.1, 0.405, 0.0),
+                },
+                far: [
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.7, 0.66, 0.6), Taste("boards in the weather, wet at the ground")),
+                top_srgb: ((0.92, 0.9, 0.86), Taste("boards in the weather")),
+                near: {
+                    "hive 1 boards": (-1.05, 0.405, 0.0),
+                    "hive 2 boards": (0.0, 0.405, 0.0),
+                    "hive 3 boards": (1.1, 0.405, 0.0),
+                },
+                far: [
+                    "hive 1 boards",
+                    "hive 2 boards",
+                    "hive 3 boards",
+                ],
+            ),
+        ],
+    ),
+)
