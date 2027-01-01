@@ -3520,7 +3520,8 @@ fn march_shell_step(
                 flight.position = moving.point;
                 let burst = burst_here(shell, &context, &flight, 0.0, None, health, tick.commands);
                 damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
-                publish_path_state(shell, tick, &budget, &flight, true, None, burst.is_some());
+                let place = burst.map_or(path::PathBurst::None, |burst| burst.place);
+                publish_path_state(shell, tick, &budget, &flight, true, None, place);
                 stopped = true;
                 break;
             };
