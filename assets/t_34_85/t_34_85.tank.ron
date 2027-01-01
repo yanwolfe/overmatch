@@ -85,7 +85,17 @@ TankSheet(
             ),
             requires: [Gunner],
         ),
-        commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
+        commander: (
+            field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")),
+            // The model's node stands 1.554 m up on the turret's axis, the cupola's lid is 2.604 m up and
+            // the periscope in it 2.704 m.
+            eyes: (
+                left_m: (0.370, Measured("the middle of the cupola, on the model")),
+                up_m: (1.31, Taste("head and shoulders out of the hatch: eyes 0.26 m over the closed lid, clear of the periscope in it")),
+                ahead_m: (-0.447, Measured("the middle of the cupola, on the model")),
+            ),
+            requires: [Commander],
+        ),
         hull_keeps_out_db: (18.0, Unknown("a guess: armoured vehicles are said to keep out 18 to 25 dB, and this hull's 45 mm plates are thin; a level measured inside and outside a preserved tank would settle it")),
         track: (
             // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.

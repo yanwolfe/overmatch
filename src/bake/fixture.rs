@@ -261,7 +261,7 @@ TankSheet(versions: [1], varies: {{}}, shared: (
     inertia_extents: (20.0, 40.0, 20.0),
     turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\"))),
     gunner: None,
-    commander: (field_deg: (60.0, Fixture(\"view\")), requires: []),
+    commander: (field_deg: (60.0, Fixture(\"view\")), eyes: (left_m: (0.3, Fixture(\"eyes\")), up_m: (1.5, Fixture(\"eyes\")), ahead_m: (-0.2, Fixture(\"eyes\"))), requires: []),
     hull_keeps_out_db: (20.0, Fixture(\"a hull\")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),

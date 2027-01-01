@@ -378,6 +378,11 @@ impl Body {
             },
             servos: TankServos::for_count(spec.servos.len()),
         };
+        let collision_solids = collision_solids(geometry, &track_colliders);
+        let bounds = (collision_solids.iter().flat_map(CollisionSolid::corners))
+            .fold([Vec3::INFINITY, Vec3::NEG_INFINITY], |[low, high], at| {
+                [low.min(at), high.max(at)]
+            });
         let root = RootBody {
             hull: hull_body,
             mass: spec.mass,
@@ -388,18 +393,13 @@ impl Body {
                 requirements: spec.capabilities.clone(),
                 drive_controls: spec.drive_controls.clone(),
             },
-            views: views(file, spec, geometry, assembly.root_position),
+            views: views(file, spec, geometry, assembly.root_position, bounds[1].y),
             sim: TankSim {
                 weapons: vec![WeaponState::default(); rig.weapon_entries.len()],
             },
         };
         let air = Air::all(geometry, spec, |index| member[index].is_some());
         let contact_radius = contact_radius(geometry, &track_colliders);
-        let collision_solids = collision_solids(geometry, &track_colliders);
-        let bounds = (collision_solids.iter().flat_map(CollisionSolid::corners))
-            .fold([Vec3::INFINITY, Vec3::NEG_INFINITY], |[low, high], at| {
-                [low.min(at), high.max(at)]
-            });
         Self {
             geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
@@ -1182,13 +1182,30 @@ fn spawn_proxy_parts(
     }
 }
 
-/// Both player views, the Commander's about `pivot`. The bake builds the Gunner's as its gate
-/// (`bake::aim_chain_contract`).
-fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry, pivot: Vec3) -> TankViews {
+/// Both player views, the Commander's about `pivot` and, at its nearest, over the `roof` of the box about
+/// the tank ([`Body::bounds`]). The bake builds the Gunner's as its gate (`bake::aim_chain_contract`).
+fn views(
+    file: &str,
+    spec: &TankSpec,
+    geometry: &TankGeometry,
+    pivot: Vec3,
+    roof: f32,
+) -> TankViews {
     let gunner = spec
         .gunner
         .as_ref()
         .expect("resolve_rig_nodes admits a tank with its Gunner's station");
+    let commander = &spec.commander;
+    let eyes = Vec3::new(
+        -commander.eyes.left_m.0,
+        commander.eyes.up_m.0,
+        -commander.eyes.ahead_m.0,
+    );
+    assert!(
+        eyes.is_finite() && pivot.y + eyes.y > roof,
+        "{file}: commander.eyes: {eyes} beside the turret's node at {pivot} is not over the tank's roof, \
+         {roof} m up; author the eyes of a commander with their head out of the hatch"
+    );
     TankViews {
         gunner: GunnerView::shipped(spec, gunner, geometry).unwrap_or_else(|fault| {
             panic!(
@@ -1197,9 +1214,10 @@ fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry, pivot: Vec3) -> T
             )
         }),
         commander: CommanderView {
-            fov: spec.commander.field_deg.0.to_radians(),
+            fov: commander.field_deg.0.to_radians(),
             pivot,
-            requires: spec.commander.requires.clone(),
+            eyes,
+            requires: commander.requires.clone(),
         },
     }
 }
@@ -1277,6 +1295,16 @@ mod tests {
             crate::bake::TankAsset::fixture(spec, geometry),
         );
         Body::new(&blueprint, colliders, belts)
+    }
+
+    /// The outside camera's nearest place is at the commander's eyes: a sheet that has them in the tank is
+    /// refused as it is loaded, by its file and field.
+    #[test]
+    #[should_panic(expected = "fixture.tank.ron: commander.eyes")]
+    fn eyes_under_the_roof_are_refused() {
+        let mut spec = fixture_sheet();
+        spec.commander.eyes.up_m.0 = 0.0;
+        body_on(spec);
     }
 
     /// A structural node and a yaw actuator are distinct roles. Complete construction

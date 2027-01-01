@@ -194,6 +194,8 @@ pub struct CommanderView {
     /// Where the turret was built on the tank (m, in the root's frame), which the camera turns about.
     /// It holds for a launched turret too, which hangs on the tank no more.
     pub pivot: Vec3,
+    /// The commander's eyes, head out of the hatch (m, in the turret's frame): the camera's nearest place.
+    pub eyes: Vec3,
     pub requires: Requirement,
 }
 

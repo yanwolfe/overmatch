@@ -64,6 +64,7 @@ pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
         commander: crate::tank::CommanderView {
             fov: crate::camera::COMMANDER_FOV_BEFORE_BIND,
             pivot: Vec3::Y,
+            eyes: Vec3::Y,
             requires: Vec::new(),
         },
     }
