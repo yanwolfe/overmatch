@@ -790,13 +790,13 @@
                     village house's mortar is like those buildings' is ASSUMED. Read as the
                     direct pull too: the source states one strength for both. A seam is the wall
                     material's: mortar is no separate material"))),
-                fracture_energy: Some((10.0, Unknown("ASSUMED to hold at this row's bond, weaker
-                    than any tested: the brick-mortar interface's mode-I fracture energy in van
-                    der Pluijm's (1999) tests, 5 to 35 J/m² and not dependent on the bond
-                    strength, 12 J/m² recommended, as Angelillo, Lourenço and Milani, 'Masonry
-                    behaviour and modelling', restate them (read 2026-12-31); the wall
-                    prototype's 10 J/m² kept. Settled by a couplet test in a lime mortar of
-                    about 1 MPa"))),
+                fracture_energy: Some((10.0, Unknown("ASSUMED: the brick-mortar interface's
+                    mode-I fracture energy in van der Pluijm's (1999) tests, 5 to 35 J/m² and not
+                    dependent on the bond strength, 12 J/m² recommended, as Angelillo, Lourenço
+                    and Milani, 'Masonry behaviour and modelling', restate them (read
+                    2026-12-31). Under that 12 since this row's bond is weaker than any it
+                    tested, and inside what was measured. Settled by a couplet test in a lime
+                    mortar of about 1 MPa"))),
                 // Blast inputs: the crush law reads this block. Unit compression and
                 // grain density describe local compaction; E is the effective assemblage's.
                 blast: Some((
