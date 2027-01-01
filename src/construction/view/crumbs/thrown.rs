@@ -3,7 +3,7 @@
 //! alone ([`Hole`]) and shed by [`super::beds::Crumbs::shed`].
 //!
 //! - A round crushed the matter of its channel to dust, and throws out what stood about it; a burst
-//!   throws out all it took. What leaves no faster than a whole m/s is not thrown.
+//!   throws out all it took. What the entry rounds to no speed at all is not thrown.
 //! - ASSUMED, of the mean speed the entry tells: a unit leaves the faster the nearer the middle it
 //!   stood, as the push that reached it, and barely at the rim, where the last one came out of its beds;
 //!   and the more aside the nearer the rim, as the opening widens.
