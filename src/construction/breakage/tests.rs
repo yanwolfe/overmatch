@@ -1177,7 +1177,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
     let line = line_through_chunk(&live.structure, across(&kind, e), c, 1.0);
     let loads = line_loads(&live.structure, &[line]);
     let changes = placed_laws(&kind, &mut live, &loads, Cuts::default());
-    assert!(changes.events.contains(&Event::Dust(c as u16)));
+    assert!(changes.events.contains(&Event::Dust(c as u16, [0; 3])));
 }
 
 /// THE POOL GIVES WHAT THE OPENING TAKES, ONCE: a second round down the first one's bore finds nothing
