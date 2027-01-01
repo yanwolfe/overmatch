@@ -181,9 +181,11 @@ class Farm:
         )
 
     def fence(self, fitter):
-        """Sets up the fence along the road with its gate, and those that run back between the plots."""
+        """Sets up the fence along the road with its gate, those that run back between the plots, and the hedges: at
+        the back of the plot, open where carts go out to the fields, and where a border between plots has no fence."""
         rules, row, rng = self.rules, self.row, self.rng
-        fence = fitter.drawing.props.fronts.fences[one_of(row.fences, rng.random())]
+        fences = fitter.drawing.props.fronts.fences
+        fence = fences[one_of(row.fences, rng.random())]
         # A panel's thickness on the road's fence, which those that run back begin behind.
         thick_m = max(fitter.sizes[kind].half()[0] for kind in fence.panels)
         first_u, last_u = self.first + self.pulled[0], self.last - self.pulled[1]
@@ -196,13 +198,18 @@ class Farm:
             end, stands = front.chord(start, wide)
             if gate and fitter.has_room(Placed(gate, *stands)):
                 fitter.placed.append(Placed(gate, *stands))
-            runs += [(front, start, first_u), (front, end, last_u)]
+            runs += [(fence, front, start, first_u), (fence, front, end, last_u)]
         for u, fenced in ((first_u, self.fenced[0]), (last_u, self.fenced[1])):
-            if fenced and rng.random() < row.sides:
+            closed = fence if rng.random() < row.sides else fences.get(one_of(row.hedges, rng.random()))
+            if fenced and closed:
                 line = np.array([self.at(u, self.fence_v + 2 * thick_m), self.at(u, self.deep_v)])
-                runs.append((Edging(Walk(line), 1, 0.0), 0.0, math.dist(*line)))
-        for line, at, to in runs:
-            fitter.placed += fitter.fence_run(fence, line, at, to, 1, row.gap, rng, rules.fence_relief_m)
+                runs.append((closed, Edging(Walk(line), 1, 0.0), 0.0, math.dist(*line)))
+        if hedge := fences.get(one_of(row.hedges, rng.random())):
+            back = Edging(self.walk, self.side, self.deep_v)
+            for off, u in ((-rules.drive_m, first_u), (rules.drive_m, last_u)):
+                runs.append((hedge, back, self.drive_u + off, u))
+        for closed, line, at, to in runs:
+            fitter.placed += fitter.fence_run(closed, line, at, to, 1, row.gap, rng, rules.fence_relief_m)
 
     def plant(self, planter):
         """The orchard in rows behind the garden and the house, and tall trees along the plot's ends and back."""

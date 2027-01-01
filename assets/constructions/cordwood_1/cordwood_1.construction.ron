@@ -1,0 +1,30 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/cordwood_1.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "cordwood_1",
+    format: 10,
+    foundation_y_m: -0.06,
+    materials: [
+        "Cordwood",
+    ],
+    attachments: [
+        "resting",
+    ],
+    components: [
+        "stack 1",
+        "stack 2",
+    ],
+    elements: [
+        Element(name: "stack 1", part: "stack 1", component: 0, material: 0, surface_frame: Upright, hull: [(-1.5, -0.06, 0.21), (-0.004, -0.06, 0.21), (-0.004, -0.06, -0.21), (-1.5, -0.06, -0.21), (-1.45512, 1.25, 0.1848), (-0.04888, 1.25, 0.1848), (-0.04888, 1.25, -0.21), (-1.45512, 1.25, -0.21)], run: (0.0, 1.0), chunks: (0, 1)),
+        Element(name: "stack 2", part: "stack 2", component: 1, material: 0, surface_frame: Upright, hull: [(0.004, -0.06, 0.21), (1.5, -0.06, 0.21), (1.5, -0.06, -0.21), (0.004, -0.06, -0.21), (0.04888, 1.25, 0.1848), (1.45512, 1.25, 0.1848), (1.45512, 1.25, -0.21), (0.04888, 1.25, -0.21)], run: (0.0, 1.0), chunks: (1, 2)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(-1.5, -0.06, 0.21), (-0.004, -0.06, 0.21), (-0.004, -0.06, -0.21), (-1.5, -0.06, -0.21), (-1.45512, 1.25, 0.1848), (-0.04888, 1.25, 0.1848), (-0.04888, 1.25, -0.21), (-1.45512, 1.25, -0.21)], volume_m3: 0.774701, centroid: (-0.752, 0.581499, -0.00617), mass_kg: 216.91628),
+        Chunk(element: 1, material: 0, hull: [(0.004, -0.06, 0.21), (1.5, -0.06, 0.21), (1.5, -0.06, -0.21), (0.004, -0.06, -0.21), (0.04888, 1.25, 0.1848), (1.45512, 1.25, 0.1848), (1.45512, 1.25, -0.21), (0.04888, 1.25, -0.21)], volume_m3: 0.774701, centroid: (0.752, 0.581499, -0.00617), mass_kg: 216.91628),
+    ],
+    joints: [],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 0.62832, centroid: (-0.752, -0.06, 0.0)),
+        Anchor(chunk: 1, attachment: 0, area_m2: 0.62832, centroid: (0.752, -0.06, 0.0)),
+    ],
+)

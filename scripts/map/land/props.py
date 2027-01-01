@@ -230,8 +230,8 @@ class Fitter:
 
     def fence_run(self, fence, line, at, to, fewest, torn, rng, relief_m=None):
         """Panels one after another from `at` as far as `to`, forward or back, one piece of them gone by the
-        share `torn`. None stands alone: what is left between two gaps, or a gap and an end, is `least_run` of
-        them or goes too; a plot with room for less keeps `fewest`."""
+        share `torn`. None stands alone: what is left between two gaps, or a gap and an end, is its `least_run`
+        of them or goes too; a plot with room for less keeps `fewest`."""
         rules, back, row = self.drawing.props.fronts, -1 if to < at else 1, []
         kinds, shares, left = list(fence.panels), list(fence.panels.values()), 0
         while True:
@@ -242,7 +242,7 @@ class Fitter:
                 break
             row.append(Placed(kind, *stands))
             at, left = end, left - 1
-        gone, broken = self.gap(len(row), torn, rng), str(rng.choice(fence.broken)) if fence.broken else None
+        gone, broken = gap(fence, len(row), torn, rng), str(rng.choice(fence.broken)) if fence.broken else None
         stands = [self.has_room(one, relief_m) for one in row]
         if all(stands):
             stands = [k not in gone for k in range(len(row))]
@@ -250,22 +250,12 @@ class Fitter:
         falls = line.side * back
         for there, run in itertools.groupby(range(len(row)), stands.__getitem__):
             run = list(run)
-            if not there or len(run) < min(rules.least_run, max(len(row), fewest)):
+            if not there or len(run) < min(fence.least_run, max(len(row), fewest)):
                 continue
             last = run[0 if falls < 0 else -1]
             if broken and 0 <= last + falls < len(row):
                 row[last] = row[last]._replace(kind=broken)
             yield from (row[k] for k in run)
-
-    def gap(self, count, share, rng):
-        """The places of a row of `count` panels whose panels are gone: one piece, away from the opening."""
-        panels, least = self.drawing.props.fronts.gap_panels, self.drawing.props.fronts.least_run
-        torn, long, lot = rng.random() < share, rng.integers(*panels, endpoint=True), rng.random()
-        firsts = [k for k in range(least, count - long + 1) if not 0 < count - long - k < least]
-        if not torn or not firsts:
-            return range(0)
-        first = firsts[int(lot * len(firsts))]
-        return range(first, first + long)
 
     def open_before(self, line, middle, wide):
         """Whether no prop stands in the way from the road into an opening."""
@@ -275,6 +265,16 @@ class Fitter:
 
     def long_m(self, kind):
         return self.sizes[kind].south - self.sizes[kind].north
+
+
+def gap(fence, count, share, rng):
+    """The places of a row of `count` panels whose panels are gone: one piece, away from the opening."""
+    torn, long, lot = rng.random() < share, rng.integers(*fence.gap_panels, endpoint=True), rng.random()
+    firsts = [k for k in range(fence.least_run, count - long + 1) if not 0 < count - long - k < fence.least_run]
+    if not torn or not firsts:
+        return range(0)
+    first = firsts[int(lot * len(firsts))]
+    return range(first, first + long)
 
 
 def at_wall(thing, house, _walk, _plot, half, rng):

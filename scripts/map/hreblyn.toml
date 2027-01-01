@@ -619,6 +619,42 @@ construction = "hay_rest_1"
 beside = []
 relief_m = [-0.12, 0.3]
 
+[prop_kinds.cordwood]
+construction = "cordwood_1"
+beside = []
+relief_m = [-0.06, 0.2]
+
+[prop_kinds.dung_heap]
+construction = "dung_1"
+beside = []
+relief_m = [-0.12, 0.35]
+
+[prop_kinds.hives]
+construction = "hives_1"
+beside = []
+relief_m = [-0.05, 0.2]
+
+# The roots of a hedge, a bush and a heap of brush reach down to falling ground.
+[prop_kinds.withy_hedge]
+construction = "hedge_1"
+beside = []
+relief_m = [-0.25, 0.4]
+
+[prop_kinds.thorn_hedge]
+construction = "hedge_2"
+beside = []
+relief_m = [-0.25, 0.4]
+
+[prop_kinds.bush]
+construction = "bush_1"
+beside = []
+relief_m = [-0.25, 0.4]
+
+[prop_kinds.brush_heap]
+construction = "brush_1"
+beside = []
+relief_m = [-0.2, 0.3]
+
 # A tree is one of its kind's shapes, by lot. Each is a baked construction, whose name is also its id in
 # prototypes.ron, and stands here with how far its twigs reach from the middle of its trunk (measured on its
 # kites). `water_m` is how near to water the kind stands.
@@ -757,7 +793,7 @@ fence_m = 7.2
 fences = { stakes = 0.6, woven = 0.1 }
 gap = 0.3
 orchard = 0.72
-things = { firewood = 0.55, wagon = 0.32 }
+things = { firewood = 0.55, wagon = 0.32, cordwood = 0.3, bush = 0.4, brush = 0.1 }
 
 [density.lot.side_street]
 every_m = [19, 27]
@@ -766,7 +802,7 @@ fence_m = 6.4
 fences = { stakes = 0.5, woven = 0.25 }
 gap = 0.3
 orchard = 0.72
-things = { firewood = 0.55, wagon = 0.32 }
+things = { firewood = 0.55, wagon = 0.32, cordwood = 0.3, bush = 0.4, brush = 0.1 }
 
 [density.lot.town_edge]
 every_m = [25, 38]
@@ -775,10 +811,11 @@ fence_m = 6.5
 fences = { stakes = 0.5, woven = 0.25 }
 gap = 0.3
 orchard = 0.72
-things = { firewood = 0.55, wagon = 0.32 }
+things = { firewood = 0.55, wagon = 0.32, cordwood = 0.3, bush = 0.4, brush = 0.1 }
 
 # Farms. So many have a fence along the road (`front`), and so many of the borders between two plots one or a farm's
-# own at a row's end (`sides`). The yard is so wide. So many gardens are dug, so many of an orchard's trees still
+# own at a row's end (`sides`). Each other border, and the back of the plot, has one of the `hedges` by its share, or
+# nothing by what is left over. The yard is so wide. So many gardens are dug, so many of an orchard's trees still
 # stand, and so many tall trees stand about a plot, fewest and most. Behind it a farm's `strips` run on: dug, orchard
 # or old grass, each by its share and nothing but the field by what is left over, to `strip_m` from the road.
 # MEASURED on photographs from the air of 1944 and maps of the 1880s: neighbouring buildings of a village stand 17 to
@@ -791,13 +828,14 @@ fences = { woven = 0.55, stakes = 0.45 }
 gap = 0
 front = 1
 sides = 1
+hedges = { withies = 0.45, thorn = 0.35 }
 yard_m = [9, 12.5]
 garden = 1
 fruit = 0.85
 tall = [2, 5]
 strips = { dug = 0.5, orchard = 0.3, grass = 0.2 }
 strip_m = [65, 90]
-things = { firewood = 0.7, table = 0.35, straw = 0.5, wagon = 0.55, well = 0.35 }
+things = { firewood = 0.7, table = 0.35, cordwood = 0.7, bush = 0.6, straw = 0.5, wagon = 0.55, well = 0.35, dung = 0.85, brush = 0.55, hives = 0.35 }
 
 [density.farm.ends]
 every_m = [40, 56]
@@ -807,13 +845,14 @@ fences = { woven = 0.55, stakes = 0.45 }
 gap = 0.35
 front = 0.9
 sides = 0.7
+hedges = { withies = 0.3, thorn = 0.35 }
 yard_m = [10, 14]
 garden = 1
 fruit = 0.7
 tall = [1, 4]
 strips = { dug = 0.6, orchard = 0.15, grass = 0.15 }
 strip_m = [75, 110]
-things = { firewood = 0.5, table = 0.25, straw = 0.35, wagon = 0.4, well = 0.25 }
+things = { firewood = 0.5, table = 0.25, cordwood = 0.5, bush = 0.5, straw = 0.35, wagon = 0.4, well = 0.25, dung = 0.6, brush = 0.4, hives = 0.25 }
 
 [density.farm.single]
 every_m = [70, 120]
@@ -823,13 +862,14 @@ fences = { woven = 0.35, stakes = 0.65 }
 gap = 0.5
 front = 0.7
 sides = 0
+hedges = { withies = 0.25, thorn = 0.45 }
 yard_m = [12, 16]
 garden = 0.6
 fruit = 0.45
 tall = [3, 6]
 strips = { dug = 0.3, orchard = 0.2 }
 strip_m = [60, 75]
-things = { firewood = 0.55, table = 0.3, straw = 0.4, wagon = 0.45, well = 0.3 }
+things = { firewood = 0.55, table = 0.3, cordwood = 0.55, bush = 0.65, straw = 0.4, wagon = 0.45, well = 0.3, dung = 0.65, brush = 0.5, hives = 0.35 }
 
 # What a farm is, whatever its density (`land/farms.py`).
 [farms]
@@ -928,31 +968,49 @@ stretches = [
 # The fences before a town's houses. A plot reaches half way to the next house and `plot_m` at the most. An opening
 # `opening_m` wide, or a gate, is `beside_m` along the road from the house's middle, where no prop stands within
 # `clear_m` of it.
-# Panels stand `apart_m` from each other, at least `least_run` in a row unless the plot has no room for so
-# many. Where a piece of a fence is gone it is so many panels long, fewest and most.
+# Panels stand `apart_m` from each other.
 [props.fronts]
 plot_m = 17
 beside_m = [5, 7.5]
 opening_m = 3.2
 clear_m = 2.5
 apart_m = 0.03
-least_run = 3
-gap_panels = [2, 4]
 
 # A fence is made of `panels`, each kind by its share and `alike` of them, fewest and most, in a row. One of
 # `broken`, which fall off toward their +z, stands where it breaks off. One of `gates` stands in its opening;
-# without any that is a gap.
+# without any that is a gap. At least `least_run` panels stand in a row unless the plot has no room for so many, and
+# where a piece of it is gone that is `gap_panels` long, fewest and most.
 [props.fronts.fences.woven]
 panels = { wattle = 1 }
 alike = [1, 1]
 broken = ["broken_wattle"]
 gates = []
+least_run = 3
+gap_panels = [2, 4]
 
 [props.fronts.fences.stakes]
 panels = { stakes = 0.6, leaning_stakes = 0.4 }
 alike = [2, 5]
 broken = []
 gates = ["stakes_gate"]
+least_run = 3
+gap_panels = [2, 4]
+
+[props.fronts.fences.withies]
+panels = { withy_hedge = 1 }
+alike = [1, 1]
+broken = []
+gates = []
+least_run = 1
+gap_panels = [1, 1]
+
+[props.fronts.fences.thorn]
+panels = { thorn_hedge = 1 }
+alike = [1, 1]
+broken = []
+gates = []
+least_run = 1
+gap_panels = [1, 1]
 
 # What may stand in a yard, in this order, as often as its density says: one of `kinds` by its share. It stands at the
 # first of `tries` places drawn by lot that has room in the house's plot and lies `off_way_m` from the way to its door.
@@ -964,6 +1022,8 @@ off_way_m = 0.5
 [props.yards.at_walls]
 firewood = { kinds = { firewood = 1 }, off_wall_m = [0.8, 1.1] }
 table = { kinds = { yard_table = 1 }, off_wall_m = [0.8, 1.4] }
+cordwood = { kinds = { cordwood = 1 }, off_wall_m = [0.8, 1] }
+bush = { kinds = { bush = 1 }, off_wall_m = [1.1, 1.8] }
 
 # So far from the house's middle along the road, on a farm's yard or to either side in a town, and so far away from the
 # road, along the road give or take `stray_deg`.
@@ -971,6 +1031,9 @@ table = { kinds = { yard_table = 1 }, off_wall_m = [0.8, 1.4] }
 straw = { kinds = { round_straw_stack = 0.5, hay_rest = 0.5 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 }
 wagon = { kinds = { wagon = 0.6875, broken_wagon = 0.3125 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 }
 well = { kinds = { well_curb = 1 }, beside_m = [6, 12], behind_m = [-7, 2], stray_deg = 20 }
+dung = { kinds = { dung_heap = 1 }, beside_m = [0, 14], behind_m = [8, 15], stray_deg = 30 }
+brush = { kinds = { brush_heap = 1 }, beside_m = [-9, 12], behind_m = [8, 21], stray_deg = 80 }
+hives = { kinds = { hives = 1 }, beside_m = [-12, 8], behind_m = [7, 20], stray_deg = 20 }
 
 [trees]
 from_map_edge_m = 10

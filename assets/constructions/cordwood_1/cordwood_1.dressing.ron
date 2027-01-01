@@ -1,0 +1,60 @@
+// Written by scripts/prop/yard.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.84, 0.77, 0.68), Taste("split wood, one winter old, wet at the ground")),
+                top_srgb: ((1.0, 0.95, 0.87), Taste("split wood, one winter old")),
+                near: {
+                    "stack 1 ends": (-0.752, 0.581, -0.006),
+                    "stack 2 ends": (0.752, 0.581, -0.006),
+                },
+                far: [
+                    "stack 1 ends",
+                    "stack 2 ends",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.72, 0.65, 0.57), Taste("the sides of split logs, wet at the ground")),
+                top_srgb: ((0.92, 0.85, 0.76), Taste("the sides of split logs")),
+                near: {
+                    "stack 1 sides": (-0.752, 0.581, -0.006),
+                    "stack 2 sides": (0.752, 0.581, -0.006),
+                },
+                far: [
+                    "stack 1 sides",
+                    "stack 2 sides",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.3, 0.27, 0.24), Taste("the dark between stacked logs, wet at the ground")),
+                top_srgb: ((0.3, 0.27, 0.24), Taste("the dark between stacked logs")),
+                near: {
+                    "stack 1 core": (-0.752, 0.581, -0.006),
+                    "stack 2 core": (0.752, 0.581, -0.006),
+                },
+                far: [
+                    "stack 1 core",
+                    "stack 2 core",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.7, 0.66, 0.6), Taste("boards in the weather, wet at the ground")),
+                top_srgb: ((0.92, 0.9, 0.86), Taste("boards in the weather")),
+                near: {
+                    "stack 1 boards": (-0.752, 0.581, -0.006),
+                    "stack 2 boards": (0.752, 0.581, -0.006),
+                },
+                far: [
+                    "stack 1 boards",
+                    "stack 2 boards",
+                ],
+            ),
+        ],
+    ),
+)

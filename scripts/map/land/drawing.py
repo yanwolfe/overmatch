@@ -330,6 +330,7 @@ class Farms(Houses):
     fences: Shares
     front: Share
     sides: Share
+    hedges: Mix
     yard_m: Range
     garden: Share
     fruit: Share
@@ -412,6 +413,8 @@ class Fence:
     alike: Counts
     broken: list[str]
     gates: list[str]
+    least_run: Whole
+    gap_panels: Counts
 
 
 @dataclass(frozen=True)
@@ -421,8 +424,6 @@ class Fronts:
     opening_m: Above0
     clear_m: From0
     apart_m: Above0
-    least_run: Whole
-    gap_panels: Counts
     fences: dict[str, Fence]
 
 
@@ -1116,6 +1117,8 @@ def check_density_names(drawing):
         for thing in row.things:
             known(thing, [*yards.at_walls, *yards.loose], f"things of the density {name!r}", "things in yards")
     for name, row in density.farm.items():
+        for hedge in row.hedges:
+            known(hedge, fences, f"density.farm.{name}.hedges", "fences")
         for kind in row.strips:
             known(kind, STRIPS, f"density.farm.{name}.strips", "strips of land")
 
