@@ -1452,7 +1452,8 @@ mod tests {
                 Isometry3d::from_translation(Vec3::new(x, 0.5, 0.1))
             };
             for k in 0..60 {
-                bench.frame(&ram, (at(k), at(k + 1)));
+                let ends = bench.frame(&ram, (at(k), at(k + 1)));
+                assert_eq!(ends, None, "{mps} m/s goes into it");
                 let fast = bench.body().velocity.length();
                 // What it falls in a step is not the blow's.
                 let most = (mps * bounce).max(BLOW_M_S) + G * STEP_S;
@@ -1467,7 +1468,8 @@ mod tests {
     }
 
     /// ONE FOUND INSIDE SOMETHING COMES OUT OF IT AND IS NOT THROWN: pieces are born across each other and
-    /// across the ground, and a heap would burst. Mutant: what the putting out added kept in its speed.
+    /// across the ground, and a heap would burst. It slides here, for one that hardly moves is held by
+    /// [`Body::hold_back`] alone. Mutant: what the putting out added kept in its speed.
     #[test]
     fn a_body_found_in_the_ground_is_not_thrown_out() {
         let far = Isometry3d::from_translation(Vec3::X * 20.0);
@@ -1476,10 +1478,11 @@ mod tests {
         let mut bench = Bench::with(Isometry3d::from_translation(
             Vec3::Y * (SIDES.y / 2.0 - 0.03),
         ));
-        for _ in 0..60 {
+        bench.bodies.all[0].velocity = Vec3::X * 3.0;
+        for _ in 0..120 {
             bench.frame(&sole, (far, far));
-            let fast = bench.body().velocity.length();
-            assert!(fast < EASE_M_S / 2.0, "it goes {fast} m/s");
+            let up = bench.body().velocity.y;
+            assert!(up < EASE_M_S / 2.0, "it goes up at {up} m/s");
         }
         let (_, low) = bench.body().span();
         assert!(low.abs() < 0.01, "its foot lies at {low} m");
