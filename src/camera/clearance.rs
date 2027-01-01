@@ -6,7 +6,7 @@
 //! ([`OrbitCamera::past_pivot`](super::OrbitCamera::past_pivot)).
 //!
 //! One thing is in its way, and the law asks of nothing what it is ([`Surroundings::along`]): what hides
-//! the tank from the player, and what the line runs in for longer than the camera steps unnoticed
+//! the tank from the player, and what holds more of the line than the camera steps past unnoticed
 //! ([`STEP_PAST`]), a roof along the look or a wall met end-on. The camera stands before it, and one
 //! remembered distance follows that place, in quickly and out slowly ([`Room`]); nothing else writes it.
 //! What is not in its way (a post, a beam, a wall crossed, its own tank) it only never stands in
@@ -55,6 +55,10 @@ const _: () = assert!(
 /// the first to see it.
 const LOOKS: usize = 3;
 
+/// Resolution: how near (m) to where its way ends the remembered distance is there. An easing never
+/// arrives: in `f32` it stops short by some of its last digits, and the camera would never rest.
+const THERE: f32 = 1e-3;
+
 /// The line the camera stands on.
 #[derive(Clone, Copy)]
 pub(super) struct Line {
@@ -79,6 +83,8 @@ impl Line {
 pub(super) struct Met {
     /// How far back what is in the camera's way lets it stand.
     pub(super) way: f32,
+    /// How far back it stands in none of that: from `way` to here the tank is only hidden.
+    wall: f32,
     /// The stretches in which the ball touches what is not in its way: what it steps past, its own tank,
     /// and the ground, from where that stops it on.
     posts: Vec<[f32; 2]>,
@@ -178,9 +184,11 @@ impl Surroundings<'_, '_> {
             }
         }
         // In the way by its length: what reaches behind the pivot and holds more of the line, as far as
-        // the line goes, than the camera steps.
+        // the line goes, than the camera steps past. The ball's own size across does not count: the
+        // thinnest wire holds that much.
         let long = |[near, far]: &[f32; 2]| {
-            *far > 0.0 && far.min(ORBIT_FAR) - near.max(-PIVOT_AHEAD) > STEP_PAST
+            let held = far.min(ORBIT_FAR) - near.max(-PIVOT_AHEAD);
+            *far > 0.0 && held > STEP_PAST + 2.0 * line.ball
         };
         let wall = (runs.iter().find(|run| long(run)))
             .map_or(ORBIT_FAR, |run| run[NEAR].max(-PIVOT_AHEAD));
@@ -208,7 +216,7 @@ impl Surroundings<'_, '_> {
             };
             way = before(&posts, cut.min(way));
         }
-        Met { way, posts }
+        Met { way, wall, posts }
     }
 }
 
@@ -313,11 +321,17 @@ impl Room {
         }
     }
 
-    /// `dt` seconds on, with the way free as far back as `way`. In quickly, once it has ended nearer for
-    /// the wait, so that a look swept past a wall's end moves nothing; out slowly, once it has gone on
-    /// farther for the hold without a break, so that a house's rooms do not pump it. Resting where the
-    /// way ends counts toward neither: however long a wall stands, the hold begins when it is gone.
-    pub(super) fn follow(&mut self, way: f32, dt: f32) {
+    /// `dt` seconds on, with `met` in the way. In once the way has ended nearer for the wait, so that a
+    /// look swept past a wall's end moves nothing: at once out of what it would stand in, which outruns
+    /// an easing as it comes nearer, and quickly on to where the tank is in sight. Out slowly, once the
+    /// way has gone on farther for the hold without a break, so that a house's rooms do not pump it.
+    /// Within [`THERE`] of where the way ends the camera is there, and resting there counts toward
+    /// neither: however long a wall stands, the hold begins when it is gone.
+    pub(super) fn follow(&mut self, met: &Met, dt: f32) {
+        let way = met.way;
+        if (way - self.back).abs() < THERE {
+            self.back = way;
+        }
         let per_s = if way < self.back {
             self.hidden_s = (self.hidden_s + dt).min(HIDDEN_WAIT_S);
             self.seen_s = 0.0;
@@ -332,7 +346,8 @@ impl Room {
             (self.seen_s >= SEEN_HOLD_S).then_some(RETURN_PER_S)
         };
         if let Some(per_s) = per_s {
-            self.back += (way - self.back) * super::eased(per_s, dt);
+            let from = self.back.min(met.wall);
+            self.back = from + (way - from) * super::eased(per_s, dt);
         }
     }
 }
@@ -486,6 +501,11 @@ mod tests {
             (behind, body.translation)
         }
 
+        /// The farthest the camera steps at once: past what it steps past, and its own size across.
+        fn step(&self) -> f32 {
+            STEP_PAST + 2.0 * self.line(Vec3::ZERO).ball
+        }
+
         /// How far behind its pivot the camera stands on each frame of `seconds`.
         fn wait(&mut self, seconds: f32) -> Vec<f32> {
             let frames = (seconds / FRAME).ceil() as usize;
@@ -495,6 +515,11 @@ mod tests {
 
     /// Slack (m) for `f32` roundings of places told from one another.
     const SAME: f32 = 1e-3;
+
+    /// How far `eye` is from the box about `centre`.
+    fn off(eye: Vec3, centre: Vec3, size: Vec3) -> f32 {
+        ((eye - centre).abs() - size / 2.0).max(Vec3::ZERO).length()
+    }
 
     /// Whether the camera went nowhere but out, to the far end of the wheel.
     fn went_out(went: &[f32]) -> bool {
@@ -506,10 +531,10 @@ mod tests {
     /// less: it comes in front of a wall, a heap of drawn pieces and another tank, the last two without a
     /// collider, and stays where it was for a thin post, a few bricks, rubble on the tank's own deck, and
     /// a wall that is gone before the wait is over. Once the way is free it holds, however long it has
-    /// rested, then goes back, slower than it came.
+    /// rested and though it went out to where it rests, then goes back, slower than it came.
     /// Mutants: pieces or tanks left out; any hidden sample enough; the samples in the tank's middle; the
-    /// wait or the hold skipped; the hold counted while the camera rests where its way ends; the way out
-    /// at the way in's pace.
+    /// wait or the hold skipped; the hold counted while the camera rests where its way ends; a camera
+    /// that never arrives there; the way out at the way in's pace.
     #[test]
     fn the_camera_comes_in_for_what_hides_the_tank_alone() {
         // Fixture: how far behind the tank it all stands (m).
@@ -566,11 +591,12 @@ mod tests {
         passing.app.world_mut().despawn(gone);
         stays(passing, "a wall that flies past");
 
+        // Thin enough to step past: in the way by what it hides alone, which the camera glides in for.
         let mut heap = bed();
         heap.frame(Vec3::ZERO);
         drawn_box(
             heap.app.world_mut(),
-            (Vec3::new(-8.0, 0.0, AT), Vec3::new(8.0, 7.0, AT + 3.0)),
+            (Vec3::new(-8.0, 0.0, AT), Vec3::new(8.0, 7.0, AT + 0.5)),
             (Vec3::ZERO, Transform::IDENTITY),
         );
         let came = heap.wait(SETTLED);
@@ -591,16 +617,25 @@ mod tests {
         let stood = other.wait(SETTLED);
         assert!(stood.last().unwrap() < &AT, "another tank: {stood:?}");
 
-        // From the first frame, so that the camera rests where its way ends.
-        let mut bed = bed();
-        let standing = bed.stand(Vec3::Z * AT, wall);
-        let near = *bed.wait(SETTLED).last().unwrap();
-        assert!((AT - 1.5..AT).contains(&near), "a wall: {near} m");
-        bed.app.world_mut().despawn(standing);
-        let went = bed.wait(SETTLED);
-        let held = &went[..(SEEN_HOLD_S / 2.0 / FRAME) as usize];
-        let rests = held.iter().all(|at| (at - near).abs() < SAME);
-        assert!(rests && went_out(&went), "{went:?}");
+        // The camera rests where its way ends: before a wall from the first frame, and gone out to that
+        // wall from a nearer one.
+        let mut went = Vec::new();
+        for nearer in [None, Some(AT - 2.0)] {
+            let mut bed = bed();
+            if let Some(at) = nearer {
+                let first = bed.stand(Vec3::Z * at, wall);
+                bed.wait(SETTLED);
+                bed.app.world_mut().despawn(first);
+            }
+            let standing = bed.stand(Vec3::Z * AT, wall);
+            let near = *bed.wait(SETTLED).last().unwrap();
+            assert!((AT - 1.5..AT).contains(&near), "a wall: {near} m");
+            bed.app.world_mut().despawn(standing);
+            went = bed.wait(SETTLED);
+            let held = &went[..(SEEN_HOLD_S / 2.0 / FRAME) as usize];
+            let rests = held.iter().all(|at| (at - near).abs() < SAME);
+            assert!(rests && went_out(&went), "from {nearer:?}: {went:?}");
+        }
         // For how many frames it goes until half of the way is behind it.
         let half_way = |stood: &[f32]| {
             let (from, to) = (stood[0], stood[stood.len() - 1]);
@@ -661,10 +696,6 @@ mod tests {
             fov: crate::kind::fixture().body().views().commander.fov,
             ..default()
         });
-        // How far `eye` is from the box about `centre`.
-        let off = |eye: Vec3, centre: Vec3, size: Vec3| {
-            ((eye - centre).abs() - size / 2.0).max(Vec3::ZERO).length()
-        };
         let [low, high] = crate::kind::fixture().body().bounds();
         let looks = [-45.0, 0.0, 45.0, 135.0, 180.0]
             .into_iter()
@@ -934,7 +965,7 @@ mod tests {
         while z > WALLS[2] - 5.0 {
             let (behind, _) = bed.frame(Vec3::Z * z);
             assert!(
-                behind <= nearest + STEP_PAST,
+                behind <= nearest + bed.step(),
                 "at {z}: {nearest} m, then {behind} m"
             );
             nearest = nearest.min(behind);
@@ -978,7 +1009,7 @@ mod tests {
                     bed.look(phase - 30.0 + 120.0 * FRAME * f32::from(frame), -8.0);
                     let (behind, _) = bed.frame(Vec3::ZERO);
                     let step = (behind - before).abs();
-                    assert!(step < STEP_PAST, "{case}, frame {frame}: {step} m");
+                    assert!(step < bed.step(), "{case}, frame {frame}: {step} m");
                 }
                 bed.look(0.0, -8.0);
                 bed.wait(2.0 * SEEN_HOLD_S);
@@ -998,5 +1029,45 @@ mod tests {
             RayCast3d::from_ray(way, place.distance(eye)).aabb_intersection_at(&wall)
         });
         assert!(hidden(cut).is_none(), "{behind} m back: {cut:?}");
+    }
+
+    /// A wall in the camera's way that keeps coming nearer, as the look turns onto it or the tank backs to
+    /// it, has the camera's ball in it for the wait at most: then the camera stands before it, however
+    /// fast it comes.
+    /// Mutant: the camera eased out of a wall, which one that comes on outruns.
+    #[test]
+    fn a_wall_that_comes_nearer_has_the_camera_in_it_no_longer_than_the_wait() {
+        let [_, high] = crate::kind::fixture().body().bounds();
+        // Fixture: a wall 0.25 m thick along the tank, 2.5 m off its side, that the look turns onto at 15
+        // degrees a second, and one 0.9 m thick across, 22 m behind it, that it backs to at 3 m/s: the
+        // wall, the turn, the speed and for how long (s).
+        let beside = (
+            Vec3::new(high.x + 2.5, 8.0, 4.0),
+            Vec3::new(0.25, 16.0, 30.0),
+        );
+        let behind = (
+            Vec3::new(0.0, 8.0, high.z + 22.45),
+            Vec3::new(20.0, 16.0, 0.9),
+        );
+        for ((centre, size), turn, speed, seconds) in [
+            (beside, 15.0, 0.0, 40.0 / 15.0),
+            (behind, 0.0, 3.0, 20.0 / 3.0),
+        ] {
+            let mut bed = Bed::new(0.0, -8.0);
+            bed.stand(centre, size);
+            let ball = bed.line(Vec3::ZERO).ball;
+            let within = (0..(seconds / FRAME) as usize).filter(|&frame| {
+                let gone = frame as f32 * FRAME;
+                bed.look(turn * gone, -8.0);
+                let (_, eye) = bed.frame(Vec3::Z * speed * gone);
+                // Slack: the sweep's own tolerance.
+                off(eye, centre, size) < ball - 2e-3
+            });
+            let within = within.count() as f32 * FRAME;
+            assert!(
+                within <= HIDDEN_WAIT_S + FRAME,
+                "turning {turn} degrees a second, backing at {speed} m/s: in it {within} s"
+            );
+        }
     }
 }

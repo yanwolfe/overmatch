@@ -441,7 +441,7 @@ fn orbit_eye(
     let mut room = (orbit.room)
         .filter(|room| room.tank == tank && !mode.is_changed())
         .unwrap_or_else(|| Room::new(tank, met.way));
-    room.follow(met.way, dt);
+    room.follow(&met, dt);
     orbit.behind = met.stand(orbit.radius().min(room.back));
     orbit.room = Some(room);
     Some(line.at(orbit.behind))
