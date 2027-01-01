@@ -111,13 +111,16 @@ struct Pole<'a> {
 }
 
 impl Pole<'_> {
-    /// Its seats to the left of `along` and to the right, each side from the top down.
+    /// Its seats to the left of `along` and to the right, each side from the top down. A pole's hooks point across its
+    /// line, or along it where the pole braces the end of one; those that point ahead count as left. So the sides part
+    /// half way between, where no hook of either kind lies and no rounding picks its side.
     fn sides(&self, along: Vec3) -> [Vec<Seat>; 2] {
-        [1.0, -1.0].map(|side| {
-            let of_it = |seat: &&Seat| side * along.cross(self.stands.rotation * seat.out).y > 0.0;
-            let mut seats: Vec<_> = self.seats.iter().filter(of_it).copied().collect();
-            seats.sort_by(|a, b| b.at.y.total_cmp(&a.at.y));
-            seats
+        let ahead_left = along + Vec3::Y.cross(along);
+        let (left, right): (Vec<_>, Vec<_>) = (self.seats.iter().copied())
+            .partition(|seat| ahead_left.dot(self.stands.rotation * seat.out) > 0.0);
+        [left, right].map(|mut side| {
+            side.sort_by(|a, b| b.at.y.total_cmp(&a.at.y));
+            side
         })
     }
 
@@ -329,7 +332,7 @@ fn load(root: &Path, manifest: &MapManifest, grid: &HeightGrid) -> Vec<Span> {
 }
 
 /// The wires along `runs`, each between the poles that `manifest` places on `grid` under those ids. Refuses an id it
-/// does not place.
+/// does not place, and that of a thing no wire runs to.
 fn strung(
     runs: &[Vec<String>],
     manifest: &MapManifest,
@@ -340,11 +343,13 @@ fn strung(
         .collect();
     let pole = |id: &String| {
         let one = (placed.get(&**id)).ok_or_else(|| format!("the map places no {id:?}"))?;
+        let seats = (manifest.kind(one).dressing().wires.as_deref())
+            .ok_or_else(|| format!("{id:?} is no pole: its dressing has no `wires`"))?;
         let Vec2 { x, y: z } = one.pose.xz();
         Ok(Pole {
             number: one.ordinal,
             stands: one.pose.at_height(grid.height_at(x, z)),
-            seats: &manifest.kind(one).dressing().wires,
+            seats,
         })
     };
     let mut spans = Vec::new();
@@ -392,7 +397,7 @@ fn tear(
     mut commands: Commands,
 ) {
     let drawn: HashMap<u16, Option<Shape>> = (poles.iter())
-        .filter(|(_, breakage, _)| !breakage.kind.dressing().wires.is_empty())
+        .filter(|(_, breakage, _)| breakage.kind.dressing().wires.is_some())
         .map(|(pole, _, shown)| {
             let shape = shown.map(|(shown, on_pieces)| drawn_shape(&shown.0, on_pieces));
             (pole.ordinal, shape)
@@ -494,7 +499,12 @@ mod tests {
             Some(along.clone().fold(f32::MIN, f32::max) - along.fold(f32::MAX, f32::min))
         };
         let whole = |reach: Option<f32>| reach.is_some_and(|reach| (reach - 40.0).abs() < 1.0);
-        let torn = |reach: Option<f32>| reach.is_some_and(|reach| reach < 5.0);
+        let (_, longest_m) = crate::vfx::wires().torn_m;
+        assert!(
+            longest_m < 39.0,
+            "what is left of a wire is told from a whole one"
+        );
+        let torn = |reach: Option<f32>| reach.is_some_and(|reach| reach <= longest_m);
 
         assert!(seats > 1);
         let first = stand(&mut app, 0);
@@ -518,21 +528,58 @@ mod tests {
         assert!(torn(reach(&mut app)), "fallen before its first frame");
     }
 
+    /// A HOOK'S SIDE NEVER HANGS ON ROUNDING, whichever of the ways a map turns a pole in: hooks across the line or
+    /// along it. The player relies on it: a wire that swapped sides would cross its neighbour. Mutant: the sides parted
+    /// by the line itself, on which the hooks of a pole that braces the line's end lie.
+    #[test]
+    fn a_pole_has_as_many_wires_on_either_side_however_it_is_turned() {
+        let out = |side: f32| Vec3::new(0.2 * side, 0.1, 0.0);
+        let seats = [1.0, -1.0, 1.0, -1.0].map(|side| Seat {
+            at: out(side),
+            out: out(side),
+            held_by: 0,
+        });
+        for quarter in 0..4_u8 {
+            let sides = [-1e-3, 0.0, 1e-3].map(|by: f32| {
+                let yaw = f32::from(quarter) * std::f32::consts::FRAC_PI_2 + by;
+                let pole = Pole {
+                    number: 0,
+                    stands: Isometry3d::from_rotation(Quat::from_rotation_y(yaw)),
+                    seats: &seats,
+                };
+                pole.sides(Vec3::Z)
+            });
+            assert_eq!(sides[0].each_ref().map(Vec::len), [2, 2], "{quarter}");
+            assert!(sides.iter().all(|one| *one == sides[0]), "{quarter}");
+        }
+    }
+
     /// THE SHIPPED MAP'S RUNS NAME ITS POLES: two files that nothing else compares, one of them by the ids that the
-    /// other counts up. Mutants: a run that names an id the map no longer places, and one that names a thing without a
-    /// seat, whose wires would end in the air.
+    /// other counts up. Mutants: a run that names an id the map no longer places; one that names a thing no wire runs
+    /// to; and a hook of one pole left without its like on the next, whose wire would hang torn between two whole poles.
     #[test]
     fn the_shipped_runs_go_from_pole_to_pole() {
         let (manifest, grid) = (shipped_manifest(), shipped_grid());
         manifest.constructions.dress(&shipped_assets());
         let spans = load(&shipped_assets(), &manifest, &grid);
         assert!(!spans.is_empty(), "the shipped map has wires");
-        let hung =
-            |span: &Span| (span.wires.iter()).any(|wire| wire.ends.iter().all(Option::is_some));
-        assert!(spans.iter().any(hung));
-        let gone = [vec!["pole_0000".to_owned()]];
-        let refused = strung(&gone, &manifest, &grid).err();
-        assert!(refused.is_some_and(|error| error.contains("pole_0000")));
+        let lost_all = |pole: &u16| {
+            let one = (manifest.instances.iter()).find(|one| one.ordinal == *pole);
+            let one = one.expect("a span's pole is the map's");
+            (manifest.kind(one).dressing().wires.as_ref()).is_some_and(Vec::is_empty)
+        };
+        for span in spans.iter().filter(|span| !span.poles.iter().any(lost_all)) {
+            let hung = |wire: &Wire| wire.ends.iter().all(Option::is_some);
+            let whole = !span.wires.is_empty() && span.wires.iter().all(hung);
+            assert!(whole, "poles {:?}", span.poles);
+        }
+        let house = (manifest.instances.iter())
+            .find(|one| manifest.kind(one).dressing().wires.is_none())
+            .expect("more than poles stands on the map");
+        for id in ["pole_0000", &house.id] {
+            let refused = strung(&[vec![id.to_owned()]], &manifest, &grid).err();
+            assert!(refused.is_some_and(|error| error.contains(id)), "{id}");
+        }
     }
 
     /// The first look at a wire builds no pipeline: its specimen covers it. The player relies on it, as in

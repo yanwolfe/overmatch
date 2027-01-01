@@ -132,9 +132,10 @@ pub(crate) struct Files<'a> {
 struct DressingFile {
     /// What covers its matter, each on parts of its own.
     coats: Vec<CoatFile>,
-    /// Where wires are tied to it. Left out where none are.
+    /// Of a pole of a line, where wires are tied to it: none where it has lost them all. Left out of what no wire
+    /// runs to.
     #[serde(default)]
-    wires: Vec<wires::SeatFile>,
+    wires: Option<Vec<wires::SeatFile>>,
     crown: CrownFile,
 }
 
@@ -218,7 +219,8 @@ struct Kite {
 pub(crate) struct Dressing {
     /// Per element: the planes of its hull that wear a coat, and what lies there.
     coats: Vec<Vec<((Vec3, f32), Cover)>>,
-    wires: Vec<wires::Seat>,
+    /// None for what no wire runs to.
+    wires: Option<Vec<wires::Seat>>,
     crown: Crown,
     halves: Halves,
 }
@@ -299,7 +301,7 @@ impl Dressing {
     pub(crate) fn bare(layout: &Layout) -> Self {
         Self {
             coats: vec![Vec::new(); layout.element_blocks.len()],
-            wires: Vec::new(),
+            wires: None,
             crown: Crown::Bare,
             halves: Halves::none(layout),
         }
@@ -436,7 +438,9 @@ impl Dressing {
         }
         Ok(Self {
             coats: coats(&file.coats, asset, layout)?,
-            wires: wires::Seat::all(&file.wires, layout)?,
+            wires: (file.wires.as_ref())
+                .map(|seats| wires::Seat::all(seats, layout))
+                .transpose()?,
             crown,
             halves: Halves::resolve(files.halves, &asset.id, layout)?,
         })
