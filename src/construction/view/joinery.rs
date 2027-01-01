@@ -607,6 +607,7 @@ mod tests {
         let mut app = App::new();
         shared_look(app.world_mut());
         app.init_resource::<Record>()
+            .init_resource::<crate::track::terrain::TrackField>()
             .insert_resource(crate::ClientReplica);
         crate::construction::view::plugin(&mut app);
         let (kind, joinery) = joined().next().expect("a shipped house has windows");
