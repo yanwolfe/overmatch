@@ -29,6 +29,7 @@ look_table! { pub(super) Look {
     tips_rad_s: f32 => positive,
     gape_m: f32 => positive,
     roughness: f32 => fraction,
+    between: f32 => fraction,
 }}
 
 look_table! { pub(super) Shed {

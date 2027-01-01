@@ -512,7 +512,8 @@ impl Rubble {
             let node = rise.node.as_vec2() * NODE;
             // The part of one left over comes by its own share, so the mean is exact.
             for _ in 0..(matter.layer(square, solid) + rng.next_f32()) as usize {
-                let mut aside = || rng.range(-0.5, 0.5) * NODE;
+                // Over the cells about the node, so that the sides have theirs down to the ground.
+                let mut aside = || rng.range(-1.0, 1.0) * NODE;
                 let to = node + Vec2::new(aside(), aside());
                 // One that comes to lie under the chunk falls where it is.
                 over.push((if from == node { to } else { from }, to));
@@ -551,8 +552,9 @@ impl Rubble {
         }
     }
 
-    /// Hides the crumbs at rest on the ground that the rubble now rose over.
-    fn bury(&mut self, rose: &[IVec2], ground: ShownGround) {
+    /// Lifts the crumbs at rest on the ground with the rubble that rose under them, and hides one it
+    /// covered at once.
+    fn lift(&mut self, rose: &[IVec2], ground: ShownGround) {
         let mut met = Vec::new();
         for node in rose {
             let at = (node.as_vec2() * NODE).extend(0.0).xzy();
@@ -560,8 +562,15 @@ impl Rubble {
         }
         for i in met {
             let crumb = &mut self.crumbs.all[i];
-            if crumb.at.y < ground.height_at(crumb.at.xz()) {
-                crumb.place = Place::Lost;
+            let at = crumb.at.xz();
+            let lies = ground.height_at(at) + crumb.half.y + motion::CLEAR_M;
+            if lies > crumb.at.y {
+                if lies - crumb.at.y > 2.0 * crumb.half.y {
+                    crumb.place = Place::Lost;
+                } else {
+                    crumb.at.y = lies;
+                    crumb.turn = laid(crumb.turn, motion::slope(ground, at));
+                }
                 self.crumbs.redraw(i);
             }
             self.crumbs.file(i);
@@ -953,7 +962,8 @@ impl Scene<'_> {
         let lies = self.ground.height_at(at) + crumb.half.y + motion::CLEAR_M;
         let falls = out.from.y - G * age * age / 2.0;
         crumb.at = at.extend(lies.max(falls)).xzy();
-        crumb.turn = out.turns[0].slerp(out.turns[1], gone);
+        let lying = laid(out.turns[1], motion::slope(self.ground, at));
+        crumb.turn = out.turns[0].slerp(lying, gone);
         let mut joules = 0.0;
         if age >= out.falls_s && !out.fell {
             out.fell = true;
@@ -1151,7 +1161,7 @@ fn drive(
     }
     rubble.follow_chunks(&drawn);
     rubble.follow_tanks(&drawn, step);
-    rubble.bury(drawn.runs.rose(), ground);
+    rubble.lift(drawn.runs.rose(), ground);
     // Once a new site's chunks are where they are drawn.
     for (shown, breakage, matter, site) in broke {
         match shown.broke {
@@ -1344,8 +1354,9 @@ mod tests {
     /// A CRUSHED CHUNK LEAVES ITS UNITS ON THE RUBBLE IT ROSE TO, ONCE, THE SAME FOR A PLAYER WHO JOINS
     /// LATER. A joint that only opens leaves none: its chunks are still drawn whole, so a crumb of
     /// theirs would be drawn twice and start between two hulls. The rubble holds the bricks it shows,
-    /// and none is left inside it. Mutants: units laid over the chunk and not over what rose; the
-    /// rubble's voids counted as brick; what lay there before kept.
+    /// and they lie on it, when more runs out there too: bricks that drown leave a bare mound. Mutants:
+    /// units laid over the chunk and not over what rose; the rubble's voids counted as brick; what lay
+    /// there before not lifted.
     #[test]
     fn a_crushed_chunk_leaves_its_units_on_the_rubble_it_rose_to() {
         let kind = shipped_house();
@@ -1376,10 +1387,15 @@ mod tests {
                 .collect();
             (drawn, raised + after)
         };
-        // How far each one's centre lies over the rubble.
-        let over = |view: &View, (at, ..): &(Vec3, Quat, Vec3, [f32; 3])| {
-            let rubble = &view.world.resource::<ShownFill>().0;
-            at.y - rubble.facet(at.xz()).expect("rubble rose under it").0
+        let lie_on_it = |view: &View, seen: &[(Vec3, Quat, Vec3, [f32; 3])]| {
+            let ground = ShownGround {
+                terrain: view.world.resource::<HeightGrid>(),
+                rubble: &view.world.resource::<ShownFill>().0,
+            };
+            for (at, _, half, _) in seen {
+                let off = at.y - ground.height_at(at.xz()) - half.y - motion::CLEAR_M;
+                assert!(off.abs() < 1e-3, "{off} m off the rubble");
+            }
         };
 
         let mut present = View::new(&kind, 0.0);
@@ -1389,10 +1405,7 @@ mod tests {
         );
         let (seen, raised) = settled(&mut present, &[crushed]);
         assert!(raised > 0.0 && !seen.is_empty());
-        for crumb in &seen {
-            let off = over(&present, crumb) - crumb.2.y - motion::CLEAR_M;
-            assert!(off.abs() < 1e-3, "{off} m off the rubble");
-        }
+        lie_on_it(&present, &seen);
         let told = present.world.resource::<Messages<BreakShown>>();
         let rose: f32 = (told.iter_current_update_messages())
             .filter_map(|shown| match &shown.broke {
@@ -1416,7 +1429,7 @@ mod tests {
 
         let higher = Event::Crushed(next as u16, lay, Level::of(-49.76));
         let (after, _) = settled(&mut present, &[higher]);
-        assert!(after.iter().all(|crumb| over(&present, crumb) >= 0.0));
+        lie_on_it(&present, &after);
         assert!(
             after.len() > seen.len() / 2,
             "fixture: the higher heap has its own"

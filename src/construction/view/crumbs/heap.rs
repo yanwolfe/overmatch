@@ -131,7 +131,8 @@ fn draw(
         for rise in &heaped.rises {
             let at = rise.node;
             let mut rng = ViewRng::seeded(u64::from(at.x as u32) << 32 | u64::from(at.y as u32));
-            let [r, g, b] = matter.skin(rng.next_f32());
+            let shade = matter::look().between;
+            let [r, g, b] = matter.skin(rng.next_f32()).map(|light| shade * light);
             heaps.colours.insert(at, [r, g, b, 1.0]);
         }
     }

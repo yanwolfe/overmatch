@@ -11,6 +11,7 @@
         tips_rad_s: (5.0, Taste("small rubble motion: how fast a brick in the air turns to lie flat, so that one off a tilted chunk lands lying rather than snapping flat")),
         gape_m: (0.007, Taste("fresh break look: how far the joints of a crushed piece stand open as it breaks, so that one sees what it comes apart into before it falls")),
         roughness: (0.95, Taste("small rubble optics: broken masonry is matt")),
+        between: (0.45, Taste("small rubble optics: the share of a brick's own light that the fine rubble between the bricks sends back: its grains shade each other, and the bricks on it stand out")),
     ),
     matter: {
         "brick": (
