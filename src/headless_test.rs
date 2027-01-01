@@ -2959,6 +2959,17 @@ fn armor_sandbox_boots_headless() {
         panic!("the free shooter holds no range gun (or more than one)");
     };
 
+    // The first shot is drawn: every body the range gun fires is asked for before it.
+    let world = app.world();
+    let asked = &world.resource::<PresentationLoads>().0;
+    for body in world.resource::<Lineup>().round_bodies() {
+        assert!(
+            asked.iter().any(|(glb, _)| glb == body.flight),
+            "the armour sandbox asks for {} only as it is fired",
+            body.flight
+        );
+    }
+
     // The weapon clock advances one tick per fixed step, as the game's does: each range round's
     // `ShotId` names its tick.
     assert!(

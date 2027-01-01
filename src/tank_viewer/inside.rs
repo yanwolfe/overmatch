@@ -88,10 +88,12 @@ pub(super) struct Insides {
     loads: Option<Loads>,
 }
 
-/// What an opened tank is drawn from.
+/// What an opened tank is drawn from. Each file is asked for whole: two labels asked of one not loaded yet
+/// decode it twice.
 struct Loads {
     drawing: Handle<Gltf>,
-    shells: Vec<Shell>,
+    /// The racks' models of the shells it carries.
+    shells: Vec<Handle<Gltf>>,
 }
 
 /// A kind of shell as its round's own model draws it, by its place in the sheet's stowage.
@@ -99,34 +101,34 @@ type Shell = (Mesh3d, MeshMaterial3d<StandardMaterial>);
 
 impl Loads {
     fn ask(server: &AssetServer, drawing: &str, kind: &Kind) -> Self {
-        let mesh = GltfAssetLabel::Primitive {
-            mesh: 0,
-            primitive: 0,
-        };
-        let shell = |model: &BodyModel| {
-            (
-                Mesh3d(server.load(mesh.from_asset(model.rack))),
-                MeshMaterial3d(lone_material(server, model.rack)),
-            )
-        };
         Self {
             drawing: server.load(drawing.to_owned()),
-            shells: shells(kind).map(shell).collect(),
+            shells: shells(kind).map(|model| server.load(model.rack)).collect(),
         }
     }
 
     fn are_there(&self, server: &AssetServer) -> bool {
-        let shells = (self.shells.iter())
-            .flat_map(|(mesh, material)| [mesh.id().untyped(), material.id().untyped()]);
-        std::iter::once(self.drawing.id().untyped())
-            .chain(shells)
-            .all(|asset| {
+        std::iter::once(&self.drawing)
+            .chain(&self.shells)
+            .all(|glb| {
                 let path = server
-                    .get_path(asset)
+                    .get_path(glb)
                     .expect("each was asked for by its path");
-                required_loaded(server, &path.to_string(), asset)
+                required_loaded(server, &path.to_string(), glb)
             })
     }
+}
+
+/// The shell `model` draws in a rack, of its loaded file.
+fn shell(server: &AssetServer, model: &BodyModel) -> Shell {
+    let mesh = GltfAssetLabel::Primitive {
+        mesh: 0,
+        primitive: 0,
+    };
+    (
+        Mesh3d(server.load(mesh.from_asset(model.rack))),
+        MeshMaterial3d(lone_material(server, model.rack)),
+    )
 }
 
 /// The models of the shells `kind` carries, in the sheet's order.
@@ -550,7 +552,9 @@ fn hang(
             graft.hang(node, root, &mut commands);
         }
         let hung = Hung {
-            shells: loads.shells.clone(),
+            shells: (shells(kind))
+                .map(|model| shell(&drawing.server, model))
+                .collect(),
             coat: graft.worn(&glb.named_materials[COAT]),
         };
         commands.entity(root).insert(hung);

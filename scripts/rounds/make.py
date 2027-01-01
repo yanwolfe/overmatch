@@ -191,7 +191,7 @@ def surface(c, spec, ink, stamps):
         skin = skin * (1 - .16 * step(.35, .8, fingers) * step(0, 1.2, mid + .5 * big))[..., None]; pr = pr + .07 * big + .05 * mid + .16 * (fingers - .35) - .10 * worn + .02 * dot + .10 * pit
         col = col * (1 - film[..., None]) + skin * film[..., None]; rough = mix(rough, pr, film); metal = metal * (1 - film); h += .05 * gaussian_filter(film, .7) + film * (.006 * small + .008 * streak + .011 * N(1.5, 45) + .003 * dot)
     if ink:
-        for tint in {q['colour'] for q in ink}: a = letters(c, [q for q in ink if q['colour'] == tint]); a = step(.22, .72, a) * np.clip(.96 + .06 * small + .04 * dot, 0, 1) * (1 - (step(.45, .9, gone) if film.any() else 0)) * (1 - .18 * hair); col = over(col, lin(MAT['ink'][tint]), a); rough = mix(rough, .92, a); metal = metal * (1 - a * (tint not in MAT['ink_keeps_metal'])); h += .012 * a
+        for tint in sorted({q['colour'] for q in ink}): a = letters(c, [q for q in ink if q['colour'] == tint]); a = step(.22, .72, a) * np.clip(.96 + .06 * small + .04 * dot, 0, 1) * (1 - (step(.45, .9, gone) if film.any() else 0)) * (1 - .18 * hair); col = over(col, lin(MAT['ink'][tint]), a); rough = mix(rough, .92, a); metal = metal * (1 - a * (tint not in MAT['ink_keeps_metal'])); h += .012 * a
     if stamps: a = gaussian_filter(letters(c, stamps, True), .5); h -= .24 * a; col *= (1 - .72 * a)[..., None]; ao *= 1 - .35 * a; rough += .1 * a
     for q in spec.get('pits', []):
         if ('t' in q) != (c.kind == 'cyl'): continue
@@ -253,7 +253,6 @@ def turned(isl, P, S, sides, where, d):
 
 def join(L): n = np.cumsum([0] + [len(m[0]) for m in L]); return tuple(np.concatenate([m[k] for m in L]) for k in range(4)) + (np.concatenate([m[4] + o for m, o in zip(L, n)]),)
 
-def points(isl, tol): P, Z = isl.fine; return P, isl.S
 def mesh(isles, sides, where, d, most=0, until=None):
     """The mesh of some islands of one part; with `most`, as many outline points as that many triangles allow. `until`: nothing behind this t."""
     L = []
