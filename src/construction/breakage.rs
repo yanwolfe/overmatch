@@ -848,6 +848,8 @@ pub(crate) enum EntryError {
     NoUnits(u16, u16),
     /// The entry crushes this chunk at a lay that states no turn ([`Lay::pose`]).
     NoTurn(u16, u16),
+    /// The entry crushes this chunk to a level no pour of its rubble stands to ([`Crush::stands_to`]).
+    NoPour(u16, u16),
 }
 
 impl std::fmt::Display for EntryError {
@@ -876,6 +878,11 @@ impl std::fmt::Display for EntryError {
                 f,
                 "construction {construction}'s chunk {chunk} was crushed at a lay with no turn"
             ),
+            Self::NoPour(construction, chunk) => write!(
+                f,
+                "construction {construction}'s chunk {chunk} was crushed to a level its rubble cannot \
+                 stand to"
+            ),
         }
     }
 }
@@ -901,12 +908,16 @@ impl Entry {
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
         }
-        if let Event::Crushed(c, lay, _) = self.event {
+        if let Event::Crushed(c, lay, level) = self.event {
             if !layout.laid_of_units(usize::from(c)) {
                 return Err(EntryError::NoUnits(self.construction, c));
             }
             if lay.pose().is_none() {
                 return Err(EntryError::NoTurn(self.construction, c));
+            }
+            // Else a client would look for the rubble's end over the whole map.
+            if !site.crush(usize::from(c), lay).stands_to(level) {
+                return Err(EntryError::NoPour(self.construction, c));
             }
         }
         Ok(self)

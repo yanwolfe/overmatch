@@ -460,7 +460,7 @@ mod tests {
     /// a replica derives from names no joint its site lacks. Fixture: the shipped house on level
     /// ground for a foot its site did not build, the footed wall on its slope for one it did.
     /// Mutants: the gate reading the kind's level ground; the gate refusing every seam foot; a chunk of
-    /// wood admitted as crushed, whose rubble is none.
+    /// wood admitted as crushed, whose rubble is none; a level over all its rubble can stand to let in.
     #[test]
     fn a_peer_entry_the_map_cannot_hold_is_refused_at_receipt() {
         let (kind, grid, pose) = crate::construction::tests::footed_wall();
@@ -500,7 +500,7 @@ mod tests {
         };
         let max = RecordJoint(u16::MAX);
         let lay = Lay::of(Vec3::ZERO, Quat::IDENTITY);
-        let level = crate::fill::Level::of(0.0);
+        let [level, over_all] = [0.0, 1e3].map(crate::fill::Level::of);
         let unturned = Lay::of(Vec3::ZERO, Quat::from_vec4(Vec4::ZERO));
         for (bad, error) in [
             (
@@ -525,6 +525,10 @@ mod tests {
             (
                 entry(Event::Crushed(0, unturned, level), 5),
                 EntryError::NoTurn(1, 0),
+            ),
+            (
+                entry(Event::Crushed(0, lay, over_all), 5),
+                EntryError::NoPour(1, 0),
             ),
             (
                 entry(Event::Crack(max), 6),

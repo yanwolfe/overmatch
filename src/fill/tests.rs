@@ -235,12 +235,16 @@ fn a_pit_fills_to_the_chunks_top() {
 }
 
 /// NO RUBBLE STANDS HIGHER THAN THE CHUNK IT CAME FROM, however much is there already: a crush under
-/// a track never lifts it. Mutant: the cap at the chunk's top dropped.
+/// a track never lifts it. And no level is told that the edge which receives it refuses, or a client would
+/// lose its match where heaps grow. Mutants: the cap at the chunk's top dropped; the level sought past the
+/// highest the crush states.
 #[test]
 fn no_rubble_stands_above_the_chunk_it_came_from() {
     let mut fill = bare();
+    let crush = chunk(Vec3::ZERO, Quat::IDENTITY);
     for _ in 0..12 {
-        fill.pours(&chunk(Vec3::ZERO, Quat::IDENTITY), &[]);
+        let level = fill.pours(&crush, &[]).level;
+        assert!(crush.stands_to(level), "{level:?}");
     }
     let highest = (fill.nodes()).fold(0.0_f32, |top, (_, node)| top.max(node.top()));
     assert!(highest > 0.9 * LAID.y, "fixture: twelve fill it to its top");

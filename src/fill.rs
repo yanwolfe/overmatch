@@ -9,7 +9,8 @@
 //! * POUR. A chunk of solid volume `V` whose top stood at `T` leaves a flat top over its outline
 //!   with sides at slope `s`: at plan distance `d` from the outline, `y = min(T, a - s d)`, on one
 //!   patch of ground about it ([`Spread`]). The one level `a` is the highest at which the free room
-//!   there up to `y` is no more than `k V`. Free room is what no solid and no rubble takes, below
+//!   there up to `y` is no more than `k V`, and the flat top goes no farther out than the rubble would
+//!   on bare level ground ([`Crush::highest`]). Free room is what no solid and no rubble takes, below
 //!   the surface too: each node keeps the rubble it holds, so a hollow left by a piece that moved
 //!   away fills before the surface rises there, the chunk's own first.
 //! * BRINK. Ground that falls away as steeply as rubble stands, or steeper, holds none. A pour fills up
@@ -37,7 +38,7 @@
 //! **StandIns**: rounds and bursts neither meet rubble nor move it; nothing scrapes it, so a body
 //! pushed through it meets the pressure on its underside and no friction; to a track it is the
 //! ground type `ground_types.ron` names; what runs down a bank is gone, lying too thin there to
-//! carry anything, and so is what finds no room under its chunk's top.
+//! carry anything, and so is what finds no room under its chunk's top that near.
 
 mod shown;
 mod world;
@@ -226,6 +227,16 @@ impl Crush {
         let volume = self.takes * NODE * NODE;
         let cone = 3.0 * volume / (std::f32::consts::PI * self.rubble.slope);
         cone.cbrt() + 2.0 * NODE
+    }
+
+    /// The highest level a pour of it stands to: its flat top goes no farther out than [`Self::reach`].
+    fn highest(&self) -> f32 {
+        self.top + self.rubble.slope * self.reach()
+    }
+
+    /// Whether a pour of it may stand to `level`.
+    pub(crate) fn stands_to(&self, level: Level) -> bool {
+        level.height() <= self.highest()
     }
 
     /// The nodes no farther than `reach` from it along either axis.
@@ -846,20 +857,7 @@ impl Fill {
             }
             sum
         };
-        let (mut low, mut rise) = (lowest, crush.rubble.slope * crush.reach());
-        let mut high = loop {
-            let level = lowest + rise;
-            if takes(level, &mut nodes, &mut spread) > need {
-                break level;
-            }
-            low = level;
-            // No higher level finds more room under the chunk's top.
-            let topped = |node: &Filled| crush.surface(level, node.spot.away) >= crush.top;
-            if spread.first().is_none() && nodes.iter().all(topped) {
-                break level;
-            }
-            rise *= 2.0;
-        };
+        let (mut low, mut high) = (lowest, crush.highest());
         // Resolution: halvings that take a few metres to an f32's rounding of a world height.
         for _ in 0..24 {
             let level = (low + high) / 2.0;
