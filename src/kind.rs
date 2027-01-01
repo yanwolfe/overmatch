@@ -176,8 +176,8 @@ impl Kind {
         &self.0.body
     }
 
-    /// The mean face (m²) of its crew stations as they stand in the model, which the pen cam's
-    /// potency bands are read from (`pen_cam::potency`); `None` for a tank with no crew station.
+    /// The mean face (m²) of its crew stations as they stand in the model, by which the pen cam
+    /// draws how far debris counts (`pen_cam::potency`); `None` for a tank with no crew station.
     pub(crate) fn crew_face(&self) -> Option<f32> {
         self.0.crew_face
     }

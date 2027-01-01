@@ -9,7 +9,6 @@ use crate::bake::MeshGeometry;
 use crate::damage_cam::{Stance, shapes};
 use crate::kind::Kind;
 use crate::spec::VolumeSpec;
-use crate::substances::Matter;
 use crate::tank::proxy_of;
 use crate::tank_viewer::Block;
 

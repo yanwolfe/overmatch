@@ -2464,8 +2464,7 @@ mod tests {
         }
     }
 
-    /// The player's bloom reaches every view that fills the window, the Garage's among them, and the
-    /// pen cam's inset keeps its own.
+    /// The player's bloom reaches every view that fills the window, the Garage's among them.
     /// Every rung must be a power-of-two mip height so Bevy's `ilog2` needs no rounding.
     #[test]
     fn the_bloom_row_reaches_every_view_that_fills_the_window() {
@@ -2480,12 +2479,7 @@ mod tests {
             .add_systems(Update, apply_settings);
         // `Msaa` is spelled out because `bevy_render` registers it as `Camera`'s required component,
         // and this bare app mounts no render plugin; without it no camera matches the query.
-        let [battlefield, garage, inset] = [
-            CameraProfile::Battlefield,
-            CameraProfile::Garage,
-            CameraProfile::PenCamInset,
-        ]
-        .map(|profile| {
+        let views = [CameraProfile::Battlefield, CameraProfile::Garage].map(|profile| {
             let view = (
                 Camera3d::default(),
                 Msaa::default(),
@@ -2505,14 +2499,9 @@ mod tests {
                     .expect("the camera keeps its bloom")
                     .max_mip_dimension
             };
-            for view in [battlefield, garage] {
+            for view in views {
                 assert_eq!(mips(view), level.max_mip_dimension(), "{level:?}");
             }
-            assert_eq!(
-                mips(inset),
-                Bloom::NATURAL.max_mip_dimension,
-                "{level:?}: the pen cam's inset must keep its own bloom",
-            );
         }
     }
 

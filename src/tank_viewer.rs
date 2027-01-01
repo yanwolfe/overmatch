@@ -50,9 +50,7 @@ pub(crate) use card::{card, cross, fact};
 pub(crate) use damage::{BeltGlass, Glass, PartLook};
 pub(crate) use damage::{Block, DrawnAsMet, Standing, damage_model};
 use inside::Insides;
-pub(crate) use look::{
-    HitClock, HitEyes, OfPart, StrokeLook, damage_tones, glass_light, hit_look, light,
-};
+pub(crate) use look::{HitClock, HitEyes, StrokeLook, damage_tones, glass_light, hit_look, light};
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;
 #[cfg(test)]

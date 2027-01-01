@@ -1683,11 +1683,10 @@ fn an_unshadowed_dose_falls_as_the_inverse_square() {
     assert!((ratio - 0.25).abs() < 0.01, "D(2r)/D(r) = {ratio}");
 }
 
-/// The pen cam's potency colour reads this resolver's dose, on every support: the intensity its law draws at distance `r` along a direction (`s / (Ω r²)`,
-/// `pen_cam::potency`, `Ω` the support's solid angle) times a thin unresisting face's area there
-/// is the dose the face takes, in the strength's units. The colour's promise — a box's face wholly at or above a
-/// threshold takes at least that threshold's pool — relies on it; a pen cam law that drifts from
-/// the dose law (a lost `Ω`, a ring's band taken as the cap it lies in, a square dropped, the
+/// How far the pen cam draws debris reads this resolver's dose, on every support: the intensity at distance `r` along a
+/// direction (`s / (Ω r²)`, `pen_cam::potency`, `Ω` the support's solid angle) times a thin unresisting face's area there
+/// is the dose the face takes, in the strength's units. That a piece ends where it would no longer show a lost HP point
+/// relies on it; a pen cam law that drifts from the dose law (a lost `Ω`, a ring's band taken as the cap it lies in, a square dropped, the
 /// profile ignored) fails here.
 /// Fixture: a ball's cap ([`FIELD`]) with a 0.1 m square face-on on its axis, and a ring's band
 /// (`λ = 0.45`, half-width 10°) with a 0.2 m square face-on at its middle, each at 1.0 and 1.5 m,

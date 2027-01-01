@@ -378,7 +378,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         .iter(world)
         .collect();
     // Nothing here sheds small rubble or opens the damage camera.
-    for unseen in ["CrumbTable", "GlowMaterial"] {
+    for unseen in ["CrumbTable", "LightMaterial", "BodyMaterial"] {
         let mut worn = specimens.iter().filter_map(|&mesh| worn(world, mesh));
         assert!(
             worn.any(|material| material.contains(unseen)),

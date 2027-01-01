@@ -549,8 +549,7 @@ body its exit leaves; for a burst, the body the round last met (crossed, bounced
 a functioning contact), never the tank its fuze is attributed to. Overlapping boxes resolve to
 that body, and a point inside only another tank's box is in the open. A throw outside its tank's
 box walks every spatially reached volume. What a field does past the box is a law the game does
-not have yet; the pen cam draws a direction the box ended on past it, with no effect (**Potency
-colour**).
+not have yet.
 
 **Walk.** A direction is walked like the line's corridors: the collector and the pairing walk along
 the ray through spatially reached volumes, from outside every candidate's bounds through the throw
@@ -574,7 +573,7 @@ empties is lost then. No direction of a cone is recorded: its doses say what it 
 draws the law.
 
 **The picture's fold.** A line's cone is a thirteenth of what a plate throws, so the picture draws
-neighbours as one (`plan::folded`): the two groups of exits whose middles lie nearest join, first
+neighbours as one (`telling::folded`): the two groups of exits whose middles lie nearest join, first
 those within a calibre of each other that no hard body parts (one the debris of either enters on
 the straight way to the other), then any, until as many are left as the view draws beside a burst's
 field. Each group is drawn from its member nearest its middle, so where a line of the round left
@@ -597,202 +596,27 @@ it is about 2.0 m at an average spot and 2.6 m on the axis (DERIVED from the pre
 0.34 m² of a crew member's whole shape (§6) each radius is 1.30 times that (DERIVED: `sqrt(0.34 / 0.2)`). Dose summed over boxes is not conserved (a direction doses every witness it enters short of its stop as
 well as the hard box that stops it); the emitted budget is.
 
-**Potency colour.** The pen cam colours a field by its potency, never by a display gain (decision
-record `.agents/scratch/damage-cam-2026-10-08/research/ap-aphe-2026-10-23/decision-2026-10-23.md`,
-#8). A drawn cone is sampled in 32 strata (`plan::CONE_STRATA`), a burst's field in those it was
-thrown in. Each of the `N` directions stands for `Ω / N` of the field's support (`Ω` its solid angle: a
-cap's, a ring's band's or the sphere's) and deposits `s / N`, so a direction of strength `s` emits
-`u s / Ω` HP points per steradian (`u` the field's mechanism's unit, `spall_cone::FieldUnit`: the
-HP points a joule of the record's strength converts to, the sim's own rate, `u_C / κ` for a cone
-and `u_B` for a burst field), and at distance `r` along it, on
-the support and short of its reach, the **local intensity** is `I = u s / (Ω r²)` HP points per m²,
-zero past the reach; a thin unshadowed box of face `A` there takes `I · A` (resolver test
-`the_pen_cam_intensity_times_a_face_is_its_dose`). Doses add, so where fields overlap the bands
-classify the sum of their intensities. Three **potency bands**, parted at thresholds of the
-struck tank's own crew stations (`BoxClasses::potency_thresholds`): **knockout** at `I ≥ T_mid`,
-`T_mid = crew_hp / A_crew`, `crew_hp` the shared crew pool (`assets/ballistics/box_classes.ron`)
-and `A_crew` the mean face of the struck tank's crew stations at rest in its sim geometry, a
-station's the mean of what its shape covers seen along the three axes (`shapes::crew_face`; 0.34 m² on
-both tanks, MEASURED, so 30 / 0.34 = 88, DERIVED); **reduced** from `T_floor` up to it;
-**nothing** below `T_floor`, the display's whole point over the same face: the least dose a full
-pool shows a lost point at (§6, **Shown health**), half a pool unit short of a point
-(`ballistics::least_shown_hp`, 0.9995; 0.9995 / 0.34 = 2.9, DERIVED). The face is read from
-the geometry and authored nowhere else, so the bands follow the shapes they describe. They are a
-mean over the stations, whose own faces lie within an eighth of it (MEASURED), and over the ways one can be
-seen; a plan with no crew station has no bands and draws no field. The promise, for a full
-pool: a crew station whose face lies wholly in knockout is knocked out; one wholly in reduced
-shows a lost point and keeps its pool, short of the last half pool unit below `T_mid`, which
-converts to the whole pool; one wholly in nothing shows no lost point, though its pool keeps the
-dose. A box only partly inside a field takes that intensity over that part
-alone. Knockout takes the field's sand and reduced the dark one (`timeline::FIELD`, `FIELD_DIM`;
-relative luminance 0.83 and 0.23, DERIVED, so they part in every colour vision type), nothing no
-colour; neither has a hue, so what a field reached keeps its own colours behind it. Along a direction the intensity reaches mid at
-`sqrt(u s / (Ω T_mid))` and the floor `sqrt(T_mid / T_floor)` ≈ 5.5 times farther (DERIVED); s1's
-strongest direction (440 HP points per steradian) reaches mid at 1.73 m and the floor at 9.5 m,
-past every reach of the shipped records (3.6 m at most). A weak field falls to the floor before its
-reach: the tyre of the second wheel in s6 throws 0.3, which gets there at 0.25 m of a 0.46 m reach
-(DERIVED from the records). So where a hard body of the struck tank stops a direction above
-the floor, the reduced band ends at it, and its edges are that body's. A direction none stops is drawn
-to its floor, its **drawn reach** `sqrt(u s / (Ω T_floor))` over its own strength `s`
-(`plan::drawn_reach`), so no authored length sets it, and a burst's never short of its recorded end;
-past where its walk ran out of volumes (at the tank's box for a field thrown inside it,
-**Containment**) it is drawn with no effect. Drawn on, a direction may cross a neighbouring tank or a
-construction, which the pen cam does not draw.
+**How a hit is drawn.** The corner, the kill cam's lesson and the x-ray (X, held) draw a record of the game's damage
+model as debris and never as a volume: what flew, where it ended and what lost HP to it. Each of a field's `N`
+directions stands for `Ω / N` of its support (`Ω` its solid angle: a cap's, a ring's band's or the sphere's) and
+deposits `s / N`, so a direction of strength `s` emits `u s / Ω` HP points per steradian (`u` the field's mechanism's
+unit, `spall_cone::FieldUnit`), and at distance `r` along it the intensity is `u s / (Ω r²)` HP points per m²; a thin
+unshadowed box of face `A` there takes that times `A` (resolver test
+`the_pen_cam_intensity_times_a_face_is_its_dose`). A direction that meets nothing is drawn to where a crew station
+turning its mean face to it (`shapes::crew_face`; 0.34 m² on both tanks, MEASURED) would no longer show a lost point:
+the display's whole point, half a pool unit short of it (`ballistics::least_shown_hp`; `pen_cam::potency`).
 
-A direction's strength is the field's law, read where the point lies
-(`src/damage_cam/pen_cam/fields.rs`, `law`; the shader's `law`): `S` times the law's weight
-averaged over a window one stratum wide about the direction's depth `t = 1 − cos θ`, held to the
-support, `(t_hi − t_lo)/2 · share(a, b)/(b − a)`, `share` the law's closed-form share between the
-window's ends. At a stratum's centre the window is the stratum and the strength is that stratum's own
-`S f_k` (MEASURED over every shipped record: within 2.7·10⁻⁵ `S` in f32); between centres it runs
-continuously. The law's density read at a stratum's centre (`FieldDescriptor::weight_at`) is not
-`f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the drawing takes the mean.
+The picture simplifies the record in three places, none of which touches a dose. The law lets a field go on through
+the crew and the shells it doses; a drawn piece ends at the first part that lost HP to it, and passes through one only
+where nothing else would reach what lies behind. Exits close together throw one cone (**The picture's fold**). A burst
+on a plate ends its pieces within millimetres, drawn as short lines along the plate. What of a record is shown, and from
+where, is worked out once, off the frame (`src/damage_cam/pen_cam/telling.rs`).
 
-The pen cam reads each field's reach from a **depth picture**
-(`src/damage_cam/pen_cam/picture.rs`): the struck tank's hard bodies, posed for the record, drawn
-on the GPU from the field's origin once per record and screen size, each texel holding the radial
-distance (record m) to the nearest face its direction meets head-on, so a line from inside a body
-leaves it; a direction that meets no body ends on the horizon, the world-axis box about them and
-the fields' volume, past every point a field is drawn at. Crew stations are witnesses
-and never cast (ADR-0040). A field's colour is the law's intensity wherever its picture says it
-reaches: the law × the depth picture. The picture is the cube about the field's axis, each face
-cropped to the support, and a record's faces share one atlas, which every view of the record
-reads (the corner's frames, the kill cam and the x-ray). A field's **pitch** (rad a texel) is
-sized from the live screen, as LOD is: each view asks the detail of what its camera draws, read
-as it stands that frame (the expanded corner's image for the corner; for the kill cam's lesson
-and the x-ray, the main pass of the camera that draws each, at the render scale where that pass
-runs at it), and the pitch is the least angle one pixel of that detail
-spans seen from the field's origin, over 16 points along each drawn direction as the corner's
-along-shot eye sees them at 72 spins, and as the slice's eye sees them in both lenses where the
-record's verdict opens the slice; where several views show a record, the finest any of them asks.
-So a texel spans at most a pixel of the live target at those sampled points (DERIVED); a point
-between them may take a finer pixel, and a record whose faces outgrow the 8192-texel atlas has
-every pitch grown (none of the shipped records at a 4K target, MEASURED). A view's detail is its
-target rounded up to 64 px a side (`DETAIL_STEP_PX`; TUNED), so a window dragged within a step
-lays nothing out anew, for at most ((h + 64)/h)² the texels (DERIVED: 12 % at 1080 rows, 6 % at
-2160). s14's atlas, then the largest shipped (the burst's ball, a record retired with it, as are
-the s14 frames measured below), was 1618×3872 texels at a 1920×1080 target and 3335×7976 at
-3840×2160 (MEASURED, the expanded corner at a scale factor of 2). A change of the details asked
-lays the record's pictures out anew into a new atlas, once, at the end of the frame, whatever
-order its views asked in; its views draw the old atlas until the new
-one's rendering has been submitted, and a record's first pictures not before theirs, so no frame
-reads an unwritten atlas and none drops the fields across a resize. The viewer's drag, the x-ray and the gunner's sight see the field at that pitch. The
-shipped records' finest at a 4K target is 5.5·10⁻⁴ rad (MEASURED). Over every drawn direction
-of every shipped record, the picture's CPU mirror (`Casters::reach`: the GPU's near plane, culling
-and horizon, computed on the CPU) ends a direction a hard body stops where the plan does, to
-within 10⁻⁴ m, and runs every other on at least to its drawn reach: a direction stops at the first hard body it enters. No readback checks the GPU's
-picture against it. **The record wins**: a burst whose
-recorded directions all ended at its origin is drawn nowhere,
-whatever its picture would hold. A point reads its field from the four texels about its
-direction, each testing the point against its own reach, the results weighted bilinearly: a
-reach is never interpolated across a shadow's edge, so behind a body the field reads the same
-share at every depth out to what lies beyond it, and none once every texel about the direction
-is the body's. A texel's reach stands for its whole cell of directions, and a surface the field
-stops on lies a little before or past it across the cell, so each texel also counts a point
-within a **reach tolerance** past its own reach, never past the farthest of the four: twice the
-diagonal of a texel at the pitch, times `r` (`REACH_TOLERANCE_DIAGONALS`; the angle DERIVED from
-the pitch, the factor TUNED). A surface the field stops on reads inside to at least 63° off square
-(DERIVED, tan⁻¹ 2), and a point deeper behind a body than the tolerance keeps its shadow. Where the
-four texels' results differ, across a shadow's edge, a band's edge follows the bilinear weights
-texel by texel: a stair-step at most a pixel of the live target wide at the sampled points
-(DERIVED from the pitch). A direction reads its own face's texels alone (each face's
-crop runs a texel past its edge), and the faces are not blended: a shadow's edge that crosses
-from one face to the next is drawn within half a texel of where it lies on either side, out to the
-edge (DERIVED, the bilinear read; held over 6,000 seeded seams by
-`picture::tests::a_silhouette_across_a_faces_edge_jogs_by_at_most_a_texel`), so it jogs there by
-at most a texel, under a pixel of the live target (DERIVED); MEASURED on the CPU read over 6,000
-random seams, the jog is at most 0.64 pitch.
-
-The fields draw as **one volume** (`assets/shaders/pen_cam_fields.wesl`, `visible`, `peak` and
-`strongest`) on the back faces of a box about every field's reach, coloured by **density**: a
-pixel takes the colour of the strongest band the search finds on its eye ray, at that band's one
-opacity (knockout 0.5, reduced 0.2; TUNED), knockout over reduced over nothing; once the hit has
-played both thin to the share the look keeps (`tank_viewer.ron`, `fields_keep`), so that what they
-reached shows through them. A knockout core
-reads inside its reduced shell, and a long run of the ray through a weak band never reads as dense
-as a short one through a strong band: no term depends on the ray's length inside a band. The
-ray's visible part starts at the camera's near plane and at nothing else, so a field's origin
-between the eye and that plane colours nothing, and an orthographic view with a negative near draws
-what lies between that plane and its camera's; it ends at the nearest solid surface the view itself has
-drawn at the pixel (`src/scene_depth.rs`) and at the cut. Its **peak**, the greatest summed intensity the search finds along it,
-sets the colour. The search takes each field's point nearest its origin on its stretch; then each
-field's stretch in 64 equal steps, ends included, however short a surface or the cut leaves it;
-then 8 golden-section steps about the best sample, one of its stretch's steps either side; it stops
-once the sum is past the mid's window, where the colour no longer changes. It skips no sample. A
-skip bounded by each field's greatest law weight over `r²` was not conservative: the law's f32
-evaluation can exceed its weight on the axis (MEASURED on the scalar f32 arithmetic: a cap of ratio
-10 at `N = 65,536` strata, depth 1.503769·10⁻⁸, weighs 0.75390625 on its axis, 0.7568512 with the
-skip's rounding margin and 0.7598202 off the axis). Searching every sample costs no time the
-instrument resolves: paired medians of +0.48, −0.71, −2.22 and +0.76 ms a frame over four runs of 25
-frames, −0.12 ms their median (MEASURED, s14's glass frame at 4.5 s, 1920×1080, against the search
-that skipped). Each band's edge fades in density, never in thickness: its presence is a smoothstep
-in its held level, `log2` of the peak held to half an octave either side of its threshold, over one
-pixel's change of that held level.
-
-How wide that fade runs on screen is a local estimate, not a promise. For an isolated field of one
-strength in every direction, under parallel eye rays and with a peak no clip moves, the peak falls
-as `1/d²` with the ray's distance `d` from the field's origin, so its `log2` changes `2/(n ln 2)`
-a pixel `n` px out, at most `√2` times that across a pixel's two axes (the sum `fwidth` takes),
-and half an octave either side holds a whole pixel's change from `n ≥ 2√2/ln 2`, 4.1 px (DERIVED);
-nearer, the level leaves the window within a pixel and the edge is harder. Holding the level
-narrows the fade as well: radial samples 4.1 and 3.1 px out differ by 0.807 octave, but by 0.5
-once held where the outer lies on the threshold (DERIVED). A field whose strength turns with
-direction, a support's edge, a front, a surface, the cut or a shadow sets an edge the `1/d²`
-law does not describe, and the fade there follows that edge's own change across the pixel.
-
-The search never overstates: each sample is the sum where it lies, so a shadow it steps over
-never colours a pixel, and the refinement keeps the best sample and adds only sums it reads inside
-the visible part. It can understate. Any lit or supported interval narrower than a step can fall
-between the samples, whatever its band: a lit sliver between shadows, or a narrow support crossed
-near its edge. A ring's band of half-width 0.1° about 45°, reach 2 m, under an eye ray parallel
-to its axis 0.5 m off it, holds a 3.49 mm stretch of the ray against a 60.52 mm step; the nearest
-sample lies 45.924° off the axis and the nearest-point seed at 90°, off the support, so the search
-reads nothing where the ray crosses the field (DERIVED, a review fixture). The golden-section
-stage is a heuristic: neither the sum, its support nor the depth picture makes the sum unimodal in
-the bracket, so it can settle on a lesser peak than the bracket holds, and the bracket's shrink
-bounds no error in the peak's place. A shadow's edge in a depth picture is such a comb, its texels
-lighting slivers about a texel wide, and the search reads the edge to within the comb's spread:
-0.12 octave at worst over 625 rays of a CPU fixture, two fields under a coned shadow (MEASURED; a
-fixture's figure, no bound on what a shadow can hide). The count of steps is set on the image:
-s14's glass frame at 4.5 s, 1920×1080, its pixels whose largest channel differs by more than 8
-from a search in 1,536 equal steps a stretch (MEASURED; every row but the built one while the
-search still skipped samples by the bound above, which left 241 at 64 steps):
-
-| Search | Pixels off |
-|---|---|
-| steps of a fixed length, a ball's 48th, at most 48 a stretch | 1,566 |
-| 48 steps a stretch, equal in the angle about the field's origin | 403 |
-| 96 steps a stretch, equal in that angle | 201 |
-| 48 equal steps a stretch | 325 |
-| **64 equal steps a stretch (built)** | **245** |
-| 96 equal steps a stretch | 150 |
-| 384 equal steps along the whole ray | 169 |
-
-Steps of a fixed length stair-step a band's edge wherever it crosses a short stretch (a clip by
-a surface, a chord near a ball's rim): they cross it in one or two, read its ends alone and
-step over the lit sliver between shadows there. Colouring by thickness drew the same stairs
-(MEASURED, s14's glass frame at 7680×4320).
-
-A field is drawn as its volume alone and paints no surface it meets (settled, #619:
-`.agents/scratch/playtest-forks/field-footprints.md`): the components wear their state in colours that a
-band over them would cover. Mechanism and entry points: `src/damage_cam/pen_cam/fields.rs`, module doc.
-The calibration stays provisional until the scenarios re-recorded under the ball are seen (owner,
-2026-10-23, night).
-
-**The tank, and the draw order.** Every view but a bounce's shows the struck tank as the tank viewer's
-damage model (`tank_viewer::DrawnAsMet`), the x-ray (X, held) on the live tank, its tracks running, the corner and
-the kill cam's lesson on a copy posed as the record says, its tracks at rest: the armour as glass, each component solid in its own colours as
-it stands at the moment. The slice's armour is cut by its plane, the cut face opaque, and what stands
-before the plane is left out. A bounce shows the tank as built, from
-outside. The components, the cut faces, the round's own model and a burst's pieces are ordered by depth;
-a field ends at the depth its view has drawn, so whatever solid stands in front of it hides it, and it
-is drawn before the armour's glass, which lies over it. The volume blends one colour a pixel, its strongest
-band's, over what lies behind it. The round is drawn whole, in the slice too. The fields' depth pictures are
-drawn off screen, once per record and screen size, read only once their drawing has been submitted, and take
-no part in the order. Every depth the order compares is the eye depth, one convention in both projections:
-the distance from the eye in perspective, the distance along the camera's forward in orthographic. The trail
-and the rings are outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/stage.rs`, module
-doc.
+**How a tank is drawn of a hit** follows from what the shot did (`pen_cam::plan::Way`). A round that the armour held, with
+nothing out of action: the tank cut in half along its path, the steel that held it lit. A bounce, or a round that took
+nothing that lies in the tank: the tank from outside. Any other, and every record over a live tank: the armour as glass,
+what the shot put out of action solid in it. The corner and the lesson draw the tank posed as the record says, its tracks at
+rest; the x-ray is the tank viewer's damage model (`tank_viewer::DrawnAsMet`) of the live one.
 
 **Data.** The axis rule, the most a direction carries and the cone's emitted-HP-per-joule unit live in
 `assets/ballistics/spall_cone.ron`, parsed and validated while the app is built (ADR-0014: built from data, synchronously). A cone's ratio is
@@ -954,10 +778,8 @@ The path runs on with the nose piece's line
 to its own end, its open air timed at the carried speed. A struck tank's record stays open while a
 fuze that tank armed runs, so a burst past its last body lands in it. The wire round-trips the
 burst; its 64 directions add 0.17 KB to a message (MEASURED, `src/damage_cam/wire.rs`). The pen
-cam draws the burst field as it draws a plate cone (`src/damage_cam/pen_cam/picture.rs`): thrown
-when the shell's nose reaches the burst point on the corner's clock, its front running out each
-direction's reach, over the band alone. It reads as a band about the line with nothing drawn inside
-its near edge, and the line runs on with the nose piece. A box the burst doses is reached when the
+cam draws the burst's field as it draws a plate's cone, from the burst point when the round's nose reaches it, over the
+band alone, and the line runs on with the nose piece. A box the burst doses is reached when the
 first field that dosed it, a plate cone's or the burst's, reaches it.
 
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
@@ -999,8 +821,8 @@ the shape a round meets. Every other pool is a plain integer authored by hand in
 a pool derived from class × volume is deferred to tank #2, if hand-authoring proves inconsistent).
 The field needs no such rule: a bigger box is a bigger target, crossed by more of a field's
 directions, so it takes more dose (§5). A crew station's shape is the crew member at their
-work, posed (0.34 m² seen along an axis on both tanks, MEASURED from their sim geometry), and the pen cam's
-potency bands are read from it (§5, "Potency colour"). A spall cone doses it by the strength reaching it (§5); the
+work, posed (0.34 m² seen along an axis on both tanks, MEASURED from their sim geometry), and how far the
+pen cam draws a piece of debris is read from it (§5, "How a hit is drawn"). A spall cone doses it by the strength reaching it (§5); the
 **main penetrator transiting** a hard module deposits its retained work after outgoing debris;
 a carrier's first resisting contact also retains the carrier's kinetic energy. A bounce
 deposits the energy the round lost there, the motion pointed into the face, into the face it

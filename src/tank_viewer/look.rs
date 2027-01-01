@@ -13,7 +13,7 @@ use crate::tank_surface::Srgb;
 
 mod hit;
 
-pub(crate) use hit::{HitClock, HitEyes, HitLook, OfPart, StrokeLook, light};
+pub(crate) use hit::{HitClock, HitEyes, HitLook, StrokeLook, light};
 
 /// What the picture of a hit has of the damage model's look.
 pub(crate) struct DamageTones {

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 
-use super::bodies::{Body, Part};
+use super::bodies::Body;
 use super::plan::{BoxPlan, Plan, Way};
 use super::rays::{Rays, bounds, is_near};
 use super::telling::{Met, Opened, Traces};

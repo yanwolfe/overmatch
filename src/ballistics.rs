@@ -51,7 +51,7 @@ mod authored_constants {
     include!(concat!(env!("OUT_DIR"), "/ballistics_authored.rs"));
 }
 
-/// The game's damage model: the shared authored crew HP pool and geometry-based pen cam bands.
+/// The game's damage model: the shared authored crew HP pool and a stowed shell's.
 pub(crate) mod box_classes;
 
 /// Live §13 adapter: corridor collection, staged `begin`/`finish`, and plan-to-effect mapping.
@@ -4740,9 +4740,9 @@ mod tests {
     }
 
     /// The least shown dose is the display's own edge: a full pool dosed that share of one HP point
-    /// shows a lost point, and a dose unit less shows full. The pen cam's floor band
-    /// (`pen_cam::potency::Potency::floor`) is that dose over the crew face and relies on it; a
-    /// floor read as the sim's quantum, as half a point, or as a whole point the conversion's half
+    /// shows a lost point, and a dose unit less shows full. How far the pen cam draws debris
+    /// (`pen_cam::potency::shown_to`) is that dose over the crew face and relies on it; an
+    /// edge read as the sim's quantum, as half a point, or as a whole point the conversion's half
     /// unit undercuts, fails here. Fixture pool: 30 HP points.
     #[test]
     fn the_least_shown_hp_is_the_displays_edge() {

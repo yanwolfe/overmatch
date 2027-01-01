@@ -453,6 +453,8 @@ pub(super) fn spawn_prompt(commands: &mut Commands, fonts: &UiFonts, label: &str
 
 #[cfg(test)]
 mod tests {
+    use super::super::plan::Plan;
+    use super::super::plan::tests::Library;
     use super::*;
     use crate::camera::{ORBIT_FAR, orbit_body};
 
@@ -530,7 +532,7 @@ mod tests {
         }
         assert!(beats.lesson_c(beats.killer()).is_none());
         assert_eq!(lesson_length(None), LESSON_S);
-        let library = super::super::plan::tests::Library::load();
+        let library = Library::load();
         let longer = library.records.iter().filter(|record| {
             let pace = Pace::of(&Plan::through_glass(&record.report));
             let beats = Beats {

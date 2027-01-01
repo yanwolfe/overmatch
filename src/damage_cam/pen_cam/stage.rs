@@ -10,7 +10,6 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::camera::{CameraOutputMode, ImageRenderTarget, RenderTarget};
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
 use bevy::render::storage::ShaderBuffer;
@@ -24,7 +23,7 @@ use super::light::{self, LightMaterial, Moment, Strokes};
 use super::material::{self, BodyMaterial, Drawn, Glazing, Header, Pass, Table};
 use super::plan::{Plan, Way};
 use super::telling::{Cut, Look, Told};
-use super::timeline::{self, Pace, clock, ease_enter, ease_standard, progress, verdict_color};
+use super::timeline::{Pace, clock, ease_enter, ease_standard, progress, verdict_color};
 use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface, WorldViewer};
 use crate::checked::{Finite, Positive};
 use crate::kind::Kind;
@@ -164,7 +163,10 @@ impl Workshop<'_> {
     /// A table of bodies, and a material over it for each pass.
     pub(super) fn bodies(
         &mut self,
-    ) -> (Handle<ShaderBuffer>, impl Fn(Pass) -> Handle<BodyMaterial>) {
+    ) -> (
+        Handle<ShaderBuffer>,
+        impl Fn(Pass) -> Handle<BodyMaterial> + use<>,
+    ) {
         let table = self
             .buffers
             .add(material::table(material::bodies(self.forms.most)));
@@ -472,8 +474,10 @@ pub(super) fn write(
     handle: &Handle<ShaderBuffer>,
     lanes: &[Vec4],
 ) {
-    let mut table = (buffers.get_mut(handle)).expect("whoever draws a table holds it");
-    table.cast_slice_mut::<Vec4>().copy_from_slice(lanes);
+    let table = (buffers.get_mut(handle)).expect("whoever draws a table holds it");
+    let held = table.into_inner().cast_slice_mut::<Vec4>();
+    held.expect("a table is made of its lanes")
+        .copy_from_slice(lanes);
 }
 
 /// How a told record's tank is drawn at a moment.

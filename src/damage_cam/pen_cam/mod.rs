@@ -93,7 +93,6 @@ pub enum Surface {
 }
 
 /// One record as the stage draws it.
-#[derive(Clone)]
 pub struct Exhibit {
     /// The struck tank's.
     kind: Kind,
@@ -101,6 +100,18 @@ pub struct Exhibit {
     pace: Arc<Pace>,
     /// Shown once it is told.
     telling: Arc<Telling>,
+}
+
+/// The same exhibit for another holder: what it is told by is shared.
+impl Clone for Exhibit {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind.share(),
+            plan: Arc::clone(&self.plan),
+            pace: Arc::clone(&self.pace),
+            telling: Arc::clone(&self.telling),
+        }
+    }
 }
 
 impl Exhibit {

@@ -123,7 +123,7 @@ impl Polyline {
     /// The arc length the round's nose stands at at record time `t` (s), linear along each leg; the line's ends
     /// before its first and past its last time.
     pub fn arc_at_time(&self, t: f32) -> f32 {
-        let Some(leg) = (self.times.iter().position(|&time| t < time)) else {
+        let Some(leg) = self.times.iter().position(|&time| t < time) else {
             return self.length();
         };
         if leg == 0 {

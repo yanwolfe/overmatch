@@ -301,7 +301,7 @@ mod tests {
 
     /// The face of a crew station is what its shape covers, seen along the three axes: a box's is
     /// the mean of its faces, and a shape in two pieces counts neither the air between them nor
-    /// twice what one hides of the other. The potency bands stand on it. Fixture: one box of 0.4 x
+    /// twice what one hides of the other. How far debris is drawn stands on it. Fixture: one box of 0.4 x
     /// 0.3 x 0.7 m, and with it a second of the same 1 m to the side. Mutants: the bounds' faces,
     /// the sum of the triangles'.
     #[test]
