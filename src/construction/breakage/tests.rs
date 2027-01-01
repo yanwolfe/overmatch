@@ -1978,7 +1978,7 @@ fn what_leaves_after(late: u32) {
             app.update();
             assert_eq!(fate(&app), Fate::Standing, "its answer is still out");
         }
-        tell.send(()).unwrap();
+        tell.try_send(()).unwrap();
         app.world_mut().remove_resource::<LateAnswers>();
     }
     app.update();

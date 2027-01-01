@@ -68,11 +68,12 @@ mod matter;
 mod motion;
 mod solids;
 
-/// Resolution: how many crumbs are kept and drawn, those of five village houses crushed to the last
-/// chunk (DERIVED about 1,600 each). It bounds the table and the vertices drawn. A frame's work is
-/// what moves instead: each crumb in the air, or on or near a chunk or a shoe that moved ([`beds`]):
-/// about 22 a chunk while they fall, and some 150 under a tank on bricks laid edge to edge (DERIVED:
-/// 5 m² of soles).
+/// Resolution: how many crumbs are kept and drawn: those of some 90 chunks of a brick house, the bricks
+/// and the mortar of their clumps among them. MEASURED: 27,341 of the 303 of `town_house`, each crushed
+/// alone on level ground; heaps that overlap show fewer. It bounds the table and the vertices drawn. A
+/// frame's work is what moves instead: each crumb in the air, or on or near a chunk or a shoe that moved
+/// ([`beds`]): about 90 a chunk while they fall, and some 150 under a tank on bricks laid edge to edge
+/// (DERIVED: 5 m² of soles).
 const CAPACITY: usize = 8192;
 /// Resolution: how many landings one crumb's step resolves: one, and the slide that follows it.
 const LANDINGS: usize = 2;
@@ -710,12 +711,12 @@ impl Rubble {
                 what: What::Shoe,
             })
         });
-        let hulls = (self.hulls.values()).flat_map(|hull| {
-            hull.shapes.iter().map(|shape| Stander {
+        let hulls = (self.hulls.iter()).flat_map(|(&tank, hull)| {
+            hull.shapes.iter().map(move |shape| Stander {
                 shape,
                 now: hull.now,
                 last: hull.last,
-                what: What::Hull,
+                what: What::Hull(tank),
             })
         });
         let steel: Vec<Stander> = shoes.chain(hulls).collect();

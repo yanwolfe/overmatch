@@ -7,18 +7,24 @@
 //!
 //! THE LAW. Crushing changes the form of matter, never its amount.
 //! * POUR. A chunk of solid volume `V` whose top stood at `T` leaves a flat top over its outline
-//!   with sides at slope `s`: at plan distance `d` from the outline, `y = min(T, a - s d)`. The one
-//!   level `a` is where the free room up to `y` holds `k V`. Free room is what no solid and no
-//!   rubble takes, below the surface too: each node keeps the rubble it holds, so a hollow left by
-//!   a piece that moved away fills before the surface rises there, the chunk's own first.
+//!   with sides at slope `s`: at plan distance `d` from the outline, `y = min(T, a - s d)`, on one
+//!   patch of ground about it ([`Spread`]). The one level `a` is the highest at which the free room
+//!   there up to `y` is no more than `k V`, and the flat top goes no farther out than the rubble would
+//!   on bare level ground ([`Crush::highest`]). Free room is what no solid and no rubble takes, below
+//!   the surface too: each node keeps the rubble it holds, so a hollow left by a piece that moved
+//!   away fills before the surface rises there, the chunk's own first.
+//! * BRINK. Ground that falls away as steeply as rubble stands, or steeper, holds none. A pour fills up
+//!   to its brink and what goes over runs down, unless the rest of it fills all below to the brink, as
+//!   in a ditch. On such a bank itself none stands.
 //! * KEEP. The surface is the highest any pour left. So no pour lifts anything above the chunk it
 //!   came from, no side stands steeper than `s`, and the order of the pours does not matter to it.
 //!
 //! `k`, `s` and what the rubble bears are its material's ([`Rubble`]).
 //!
 //! WHO KNOWS IT. The authority pours, and its record tells each pour's one [`Level`]
-//! (`Event::Crushed`). From that and the crushed chunk, KEEP is the same function on every machine
-//! ([`Surface::keep`]): [`Fill`] on the authority, [`ShownFill`] where the match is drawn.
+//! (`Event::Crushed`). From that, the crushed chunk and the ground, KEEP is the same function on
+//! every machine ([`Crush::poured`], [`Surface::keep`]): [`Fill`] on the authority, [`ShownFill`]
+//! where the match is drawn.
 //!
 //! WHO MEETS IT ON THE AUTHORITY ([`world`] for the last three):
 //! * the belts, as a second facet beside the terrain's (`track::contact::world_contact`);
@@ -31,7 +37,8 @@
 //!
 //! **StandIns**: rounds and bursts neither meet rubble nor move it; nothing scrapes it, so a body
 //! pushed through it meets the pressure on its underside and no friction; to a track it is the
-//! ground type `ground_types.ron` names.
+//! ground type `ground_types.ron` names; what runs down a bank is gone, lying too thin there to
+//! carry anything, and so is what finds no room under its chunk's top that near.
 
 mod shown;
 mod world;
@@ -41,8 +48,12 @@ pub(crate) use shown::{
 };
 pub(crate) use world::{Pours, plugin, reconstruct};
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
 use avian3d::prelude::{Collider, Friction, SimpleCollider};
-use bevy::platform::collections::HashMap;
+use bevy::math::FloatOrd;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -60,9 +71,6 @@ pub(crate) const NODE: f32 = 0.25;
 const LINES: usize = 5;
 /// `Resolution`: nodes along a tile's side (4 m): what one pour rebuilds of the pieces' surface.
 pub(crate) const TILE: i32 = 16;
-/// `Resolution`: how far from a chunk its rubble is looked for room, m. No pour of one chunk
-/// reaches it unless something is wrong.
-const WIDEST: f32 = 60.0;
 
 /// What is known at the nodes, by tiles; present only near where something was crushed.
 struct Nodes<T>(HashMap<IVec2, Box<[Option<T>; (TILE * TILE) as usize]>>);
@@ -110,18 +118,21 @@ pub(crate) struct Surface {
 }
 
 /// The level a pour stands to (module doc): all the authority tells of it, a world height in
-/// [`Self::STEP`]s. Rounded down, so a reach that holds the pour holds what is told of it.
+/// [`Self::STEP`]s.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Level(i32);
 
 impl Level {
     /// `Resolution`: m. A power of two, so an `f32` holds every level told exactly; three bytes on
-    /// the wire within 128 m of height 0. What rounding down loses of a pour is under a tenth of a
-    /// percent (DERIVED: half a step over the 8 m² a brick chunk's rubble covers).
+    /// the wire within 128 m of height 0. What is told of a pour is some three tenths of a percent
+    /// short of it (DERIVED: a step and a half over the 8 m² a brick chunk's rubble covers).
     const STEP: f32 = 1.0 / 8192.0;
 
+    /// Of a pour that stands to `height`: rounded down, and one step less. At a brink a pour stands to
+    /// the very level that passes it, and a machine that fuses its multiply-adds reads that level an
+    /// `f32`'s rounding lower: it would draw the rubble down the whole bank.
     pub(crate) fn of(height: f32) -> Self {
-        Self((height / Self::STEP).floor() as i32)
+        Self((height / Self::STEP).floor() as i32 - 1)
     }
 
     fn height(self) -> f32 {
@@ -130,7 +141,7 @@ impl Level {
 }
 
 /// What the authority alone keeps at one node.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Matter {
     /// What pieces lie on, m of world height: the surface, or lower, the underside of a building's
     /// part it rose about.
@@ -210,55 +221,45 @@ impl Crush {
         at.distance(self.nearest(at))
     }
 
-    /// How far out its rubble goes on bare ground: a cone of it, which an outline only makes lower.
+    /// How far out its rubble goes on bare level ground: a cone of it, which an outline only makes
+    /// lower.
     fn reach(&self) -> f32 {
         let volume = self.takes * NODE * NODE;
         let cone = 3.0 * volume / (std::f32::consts::PI * self.rubble.slope);
         cone.cbrt() + 2.0 * NODE
     }
 
-    /// The bounds from above of what lies within `reach` of it.
-    fn bounds(&self, reach: f32) -> Rect {
+    /// The highest level a pour of it stands to: its flat top goes no farther out than [`Self::reach`].
+    fn highest(&self) -> f32 {
+        self.top + self.rubble.slope * self.reach()
+    }
+
+    /// Whether a pour of it may stand to `level`.
+    pub(crate) fn stands_to(&self, level: Level) -> bool {
+        level.height() <= self.highest()
+    }
+
+    /// The nodes no farther than `reach` from it along either axis.
+    fn nodes(&self, reach: f32) -> IRect {
         let corners = (self.outline.iter()).fold(Rect::EMPTY, |all, &at| all.union_point(at));
-        corners.inflate(reach)
+        let bounds = corners.inflate(reach);
+        IRect {
+            min: (bounds.min / NODE).ceil().as_ivec2(),
+            max: (bounds.max / NODE).floor().as_ivec2(),
+        }
     }
 
-    /// The nodes within `reach` of it: the lowest, and how many along x and z.
-    fn window(&self, reach: f32) -> (IVec2, IVec2) {
-        let bounds = self.bounds(reach);
-        let low = (bounds.min / NODE).ceil().as_ivec2();
-        (
-            low,
-            (bounds.max / NODE).floor().as_ivec2() - low + IVec2::ONE,
-        )
-    }
-
-    /// The highest level whose rubble ends a node inside `reach` of it, over ground no lower than
-    /// `lowest` there.
-    fn held_within(&self, reach: f32, lowest: f32) -> f32 {
-        lowest + self.rubble.slope * (reach - NODE)
-    }
-
-    /// What its rubble poured to `level` over `ground` comes to at every node it reaches.
+    /// What its rubble poured to `level` over `ground` comes to, at every node it covers and those
+    /// beside them.
     fn poured(&self, level: Level, ground: impl Fn(Vec2) -> Option<f32>) -> Vec<(IVec2, Stand)> {
         let level = level.height();
-        let mut reach = self.reach();
-        let nodes = loop {
-            let (low, size) = self.window(reach);
-            let nodes: Vec<(IVec2, f32)> = (0..size.x * size.y)
-                .map(|k| low + IVec2::new(k % size.x, k / size.x))
-                .filter_map(|at| Some((at, ground(at.as_vec2() * NODE)?)))
-                .collect();
-            let lowest = (nodes.iter()).fold(f32::INFINITY, |low, &(_, ground)| low.min(ground));
-            if level <= self.held_within(reach, lowest) || reach >= WIDEST {
-                break nodes;
-            }
-            reach *= 1.5;
-        };
-        (nodes.into_iter())
-            .map(|(at, ground)| {
-                let rubble = self.surface(level, self.away(at.as_vec2() * NODE));
-                (at, Stand { ground, rubble })
+        let mut spread = Spread::of(self, ground);
+        while spread.comes(level).is_some() {}
+        (spread.spots.iter())
+            .map(|spot| {
+                let rubble = self.surface(level, spot.away);
+                let ground = spot.ground;
+                (spot.at, Stand { ground, rubble })
             })
             .collect()
     }
@@ -271,6 +272,7 @@ impl Crush {
 
 /// A convex solid where it stands: its planes (`x` is inside where `n · x <= o` for each) and its
 /// bounds, world.
+#[derive(Clone)]
 pub(crate) struct Solid {
     planes: Vec<(Vec3, f32)>,
     min: Vec3,
@@ -336,88 +338,154 @@ impl Solid {
     }
 }
 
-/// The nodes in reach of a crush, with the room solids leave there.
-struct Room {
-    reach: f32,
-    spots: Vec<Spot>,
+/// The nodes from `low` to `high`.
+fn each(low: IVec2, high: IVec2) -> impl Iterator<Item = IVec2> {
+    (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| IVec2 { x, y }))
 }
 
-/// One node in reach of a crush.
+/// A node by the patch of a pour, or in it.
+#[derive(Clone, Copy)]
 struct Spot {
     at: IVec2,
     ground: f32,
     /// Its plan distance from the crushed chunk's outline.
     away: f32,
-    /// Where each upright line of its cell runs inside solids, lowest first and each stretch once;
-    /// `None` where no solid stands.
-    taken: Option<Box<[Vec<[f32; 2]>; LINES * LINES]>>,
+}
+
+/// The patch the rubble of a crush covers as its level rises (module doc, BRINK): from its chunk
+/// over the ground alone, always to the node beside the patch that it clears first. So ground that
+/// lies lower past a brink is no part of it below the brink's level, and no node is read but the
+/// patch's and those beside it, however far the ground falls away.
+struct Spread<'a, G> {
+    crush: &'a Crush,
+    ground: G,
+    /// Every node read, the chunk's own first.
+    spots: Vec<Spot>,
+    met: HashSet<IVec2>,
+    /// Those it does not cover yet, by the level past which it does, and then the lowest first.
+    beside: BinaryHeap<Reverse<(FloatOrd, FloatOrd, usize)>>,
+}
+
+impl<'a, G: Fn(Vec2) -> Option<f32>> Spread<'a, G> {
+    fn of(crush: &'a Crush, ground: G) -> Self {
+        /// Resolution: some node lies this near any point of an outline.
+        const NEAREST: f32 = NODE * std::f32::consts::FRAC_1_SQRT_2;
+        let mut spread = Self {
+            crush,
+            ground,
+            spots: Vec::new(),
+            met: HashSet::default(),
+            beside: BinaryHeap::new(),
+        };
+        let own = crush.nodes(NEAREST);
+        for at in each(own.min, own.max) {
+            if crush.away(at.as_vec2() * NODE) <= NEAREST {
+                spread.meet(at, f32::NEG_INFINITY);
+            }
+        }
+        spread
+    }
+
+    /// Reads node `at`, beside one covered past level `from`. None is ever covered where the ground
+    /// is as high as the chunk's top, or the world ends.
+    fn meet(&mut self, at: IVec2, from: f32) {
+        if !self.met.insert(at) {
+            return;
+        }
+        let plan = at.as_vec2() * NODE;
+        let Some(ground) = (self.ground)(plan) else {
+            return;
+        };
+        let away = self.crush.away(plan);
+        if ground < self.crush.top {
+            let clears = ground + self.crush.rubble.slope * away;
+            let next = (
+                FloatOrd(from.max(clears)),
+                FloatOrd(clears),
+                self.spots.len(),
+            );
+            self.beside.push(Reverse(next));
+        }
+        self.spots.push(Spot { at, ground, away });
+    }
+
+    /// The next node it covers below `level`, with the level past which it does.
+    fn comes(&mut self, level: f32) -> Option<(f32, Spot)> {
+        let from = self.first().filter(|from| *from < level)?;
+        let Reverse((.., k)) = self.beside.pop()?;
+        let spot = self.spots[k];
+        for by in each(IVec2::NEG_ONE, IVec2::ONE) {
+            self.meet(spot.at + by, from);
+        }
+        Some((from, spot))
+    }
+
+    /// The level past which it covers another node; `None` where it never will.
+    fn first(&self) -> Option<f32> {
+        (self.beside.peek()).map(|Reverse((from, ..))| from.0)
+    }
+}
+
+/// What solids take of the room about one node.
+struct Taken {
+    /// Where each upright line of its cell runs inside them, lowest first and each stretch once.
+    lines: Box<[Vec<[f32; 2]>; LINES * LINES]>,
     /// The lowest underside of a building's part over the four cells it is a corner of.
     under: f32,
 }
 
+impl Default for Taken {
+    fn default() -> Self {
+        Self {
+            lines: Box::default(),
+            under: f32::INFINITY,
+        }
+    }
+}
+
+/// What solids take of the room about a crush, where that was read.
+#[derive(Default)]
+struct Room {
+    read: Vec<IRect>,
+    /// At the nodes read that a solid stands by, until it is asked for.
+    taken: HashMap<IVec2, Taken>,
+}
+
 impl Room {
-    /// The nodes within `reach` of `crush` that `ground` states a height for, among `solids`.
-    fn read(
-        crush: &Crush,
-        reach: f32,
-        ground: impl Fn(Vec2) -> Option<f32>,
-        solids: &[Solid],
-    ) -> Self {
-        let (low, size) = crush.window(reach);
-        let mut spots: Vec<Option<Spot>> = (0..size.x * size.y)
-            .map(|k| {
-                let at = low + IVec2::new(k % size.x, k / size.x);
-                let plan = at.as_vec2() * NODE;
-                Some(Spot {
-                    at,
-                    ground: ground(plan)?,
-                    away: crush.away(plan),
-                    taken: None,
-                    under: f32::INFINITY,
-                })
-            })
-            .collect();
-        let index = |at: IVec2| {
-            let at = at - low;
-            (at.cmpge(IVec2::ZERO).all() && at.cmplt(size).all())
-                .then(|| (at.y * size.x + at.x) as usize)
-        };
+    /// Reads `solids` at `nodes`, but for those it has read.
+    fn read(&mut self, nodes: IRect, solids: &[Solid]) {
+        let read = &self.read;
+        let fresh = |at: IVec2| nodes.contains(at) && !read.iter().any(|nodes| nodes.contains(at));
+        let mut taken: HashMap<IVec2, Taken> = HashMap::default();
         let half = (LINES / 2) as i32;
         for solid in solids {
-            let first = (solid.min.xz() / NODE).round().as_ivec2().max(low);
+            let first = (solid.min.xz() / NODE).round().as_ivec2();
             let last = (solid.max.xz() / NODE).round().as_ivec2();
-            let last = last.min(low + size - IVec2::ONE);
-            for at in
-                (first.y..=last.y).flat_map(|z| (first.x..=last.x).map(move |x| IVec2 { x, y: z }))
-            {
+            // A line beside them stands in a cell of theirs.
+            for at in each(first.max(nodes.min - 1), last.min(nodes.max + 1)) {
                 for line in 0..LINES * LINES {
                     let off = IVec2::new((line % LINES) as i32, (line / LINES) as i32) - half;
                     let plan = (at.as_vec2() + off.as_vec2() / LINES as f32) * NODE;
                     let Some((lowest, highest, _)) = solid.upright(plan) else {
                         continue;
                     };
-                    if let Some(spot) = index(at).and_then(|k| spots[k].as_mut()) {
-                        let taken = spot.taken.get_or_insert_with(Box::default);
-                        taken[line].push([lowest, highest]);
+                    if fresh(at) {
+                        taken.entry(at).or_default().lines[line].push([lowest, highest]);
                     }
                     if solid.part {
                         // The corners of the cell the line stands in; of both, on their edge.
                         let far = off.signum();
                         for corner in [IVec2::ZERO, far.with_y(0), far.with_x(0), far] {
-                            if let Some(k) = index(at + corner)
-                                && let Some(spot) = &mut spots[k]
-                            {
-                                spot.under = spot.under.min(lowest);
+                            if fresh(at + corner) {
+                                let node = taken.entry(at + corner).or_default();
+                                node.under = node.under.min(lowest);
                             }
                         }
                     }
                 }
             }
         }
-        let mut spots: Vec<Spot> = spots.into_iter().flatten().collect();
-        for line in
-            (spots.iter_mut()).flat_map(|spot| spot.taken.iter_mut().flat_map(|t| t.iter_mut()))
-        {
+        for line in taken.values_mut().flat_map(|node| node.lines.iter_mut()) {
             line.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
             let mut end = f32::NEG_INFINITY;
             for [low, high] in line {
@@ -426,21 +494,60 @@ impl Room {
                 end = *high;
             }
         }
-        Self { reach, spots }
+        self.read.push(nodes);
+        self.taken.extend(taken);
+    }
+
+    /// What solids take at node `at`, asked once; its whole tile is read, among `solids`, where it
+    /// was not.
+    fn take(&mut self, at: IVec2, solids: impl Fn(IRect) -> Vec<Solid>) -> Option<Taken> {
+        if !self.read.iter().any(|nodes| nodes.contains(at)) {
+            let min = tile_of(at).0 * TILE;
+            let tile = IRect {
+                min,
+                max: min + TILE - 1,
+            };
+            self.read(tile, &solids(tile));
+        }
+        self.taken.remove(&at)
     }
 }
 
-impl Spot {
+/// A node of a pour's patch, or of its chunk's own hollow.
+struct Filled {
+    spot: Spot,
+    /// The level past which the pour covers it.
+    from: f32,
+    taken: Option<Taken>,
+    /// Where the surface stood before, and the room under that: all of it, and what holds no rubble.
+    old: f32,
+    full: f32,
+    hollow: f32,
+    /// What the pour leaves there, m of height.
+    takes: f32,
+}
+
+impl Filled {
     /// Its room from the ground up to `y` that no solid takes, m of height.
     fn room(&self, y: f32) -> f32 {
-        let height = (y - self.ground).max(0.0);
+        let ground = self.spot.ground;
+        let height = (y - ground).max(0.0);
         let Some(taken) = &self.taken else {
             return height;
         };
-        let inside: f32 = (taken.iter().flatten())
-            .map(|&[low, high]| (high.min(y) - low.max(self.ground)).max(0.0))
+        let inside: f32 = (taken.lines.iter().flatten())
+            .map(|&[low, high]| (high.min(y) - low.max(ground)).max(0.0))
             .sum();
         (height - inside / (LINES * LINES) as f32).max(0.0)
+    }
+
+    /// What it takes where the rubble comes to `y`.
+    fn gain(&self, y: f32) -> f32 {
+        if y > self.old {
+            self.hollow + self.room(y) - self.full
+        } else {
+            0.0
+        }
     }
 }
 
@@ -519,6 +626,20 @@ impl Surface {
         raised.then_some(corners)
     }
 
+    /// The highest rubble stands over the square of half-side `reach` about plan point `at`; `None`
+    /// where none does.
+    pub(crate) fn highest(&self, at: Vec2, reach: f32) -> Option<f32> {
+        if self.is_empty() {
+            return None;
+        }
+        let low = ((at - reach) / NODE).floor().as_ivec2();
+        let high = ((at + reach) / NODE).ceil().as_ivec2();
+        (each(low, high).filter_map(|at| self.node(at)))
+            .filter(|node| node.rubble > node.ground)
+            .map(|node| node.rubble)
+            .reduce(f32::max)
+    }
+
     /// Conservative: false only when no part of it can face a ray along `out`.
     pub(crate) fn may_face(&self, out: Vec3) -> bool {
         !self.is_empty() && may_face(self.steepest, out)
@@ -574,19 +695,9 @@ impl Surface {
         }
     }
 
-    /// KEEP (module doc): raises it to the rubble of `crush` poured to `level` over `ground`, and
-    /// returns the nodes that rose.
-    fn keep(
-        &mut self,
-        crush: &Crush,
-        level: Level,
-        ground: impl Fn(Vec2) -> Option<f32>,
-    ) -> Vec<Rise> {
-        self.lift(&crush.poured(level, ground))
-    }
-
-    /// Raises each of these nodes to what stands there, and returns those that rose.
-    fn lift(&mut self, nodes: &[(IVec2, Stand)]) -> Vec<Rise> {
+    /// KEEP (module doc): raises each of these nodes to what a pour comes to there, and returns those
+    /// that rose.
+    fn keep(&mut self, nodes: &[(IVec2, Stand)]) -> Vec<Rise> {
         let mut rose = Vec::new();
         for &(at, stands) in nodes {
             let bare = Stand {
@@ -624,49 +735,44 @@ impl Fill {
         self.ground
     }
 
-    /// Pours the rubble of `crush` over `ground` into `room`, reading a wider one through `read` for
-    /// as long as it does not end inside.
+    /// Pours the rubble of `crush` over `ground` into what `room` says solids leave, reading those
+    /// that `solids` finds about farther nodes where it comes to them.
     fn pour(
         &mut self,
         crush: &Crush,
         ground: impl Fn(Vec2) -> Option<f32>,
         mut room: Room,
-        read: impl Fn(f32) -> Room,
+        solids: impl Fn(IRect) -> Vec<Solid>,
     ) -> Raised {
-        let (level, held) = loop {
-            if let Some(found) = self.settle(crush, &room) {
-                break found;
-            }
-            assert!(
-                room.reach < WIDEST,
-                "a crushed chunk's rubble finds room near it: none within {} m of {}",
-                room.reach,
-                crush.outline[0],
-            );
-            room = read(room.reach * 1.5);
-        };
-        let mut beds = std::collections::BTreeSet::new();
+        let spread = Spread::of(crush, &ground);
+        let (level, filled) = self.settle(spread, |at| room.take(at, &solids));
         let level = Level::of(level);
-        let over =
-            (self.surface.keep(crush, level, ground).iter()).fold(Rect::EMPTY, |all, rise| {
-                let at = rise.node.as_vec2() * NODE;
-                all.union(Rect::from_center_half_size(at, Vec2::splat(NODE)))
-            });
-        for (spot, held) in room.spots.iter().zip(held) {
+        let poured = crush.poured(level, &ground);
+        let over = (self.surface.keep(&poured).iter()).fold(Rect::EMPTY, |all, rise| {
+            let at = rise.node.as_vec2() * NODE;
+            all.union(Rect::from_center_half_size(at, Vec2::splat(NODE)))
+        });
+        let bare = |bed: f32| Matter {
+            bed,
+            ..Matter::default()
+        };
+        // Those beside it too: a cell is one to lie on once its four corners are known.
+        for &(at, stands) in &poured {
+            self.matter.get_or_insert(at, bare(stands.ground));
+        }
+        let mut beds = BTreeSet::new();
+        for Filled {
+            spot, taken, takes, ..
+        } in filled
+        {
             let top = self.surface.top(spot.at).unwrap_or(spot.ground);
-            let node = (self.matter).get_or_insert(
-                spot.at,
-                Matter {
-                    bed: spot.ground,
-                    held: 0.0,
-                    bears: 0.0,
-                },
-            );
-            if held > 0.0 {
-                node.held += held;
+            let node = self.matter.get_or_insert(spot.at, bare(spot.ground));
+            if takes > 0.0 {
+                node.held += takes;
                 node.bears = crush.rubble.bears;
             }
-            let bed = node.bed.max(top.min(spot.under));
+            let under = taken.map_or(f32::INFINITY, |taken| taken.under);
+            let bed = node.bed.max(top.min(under));
             if bed > node.bed {
                 node.bed = bed;
                 // Each tile a cell of this node belongs to.
@@ -682,76 +788,107 @@ impl Fill {
         }
     }
 
-    /// POUR (module doc): the level the rubble of `crush` stands to and what each spot of `room`
-    /// takes of it, m of height; `None` where it does not end inside.
-    fn settle(&self, crush: &Crush, room: &Room) -> Option<(f32, Vec<f32>)> {
-        let spots = &room.spots;
-        let old: Vec<f32> = (spots.iter())
-            .map(|spot| self.surface.top(spot.at).unwrap_or(spot.ground))
-            .collect();
-        let mut hollow: Vec<f32> = (spots.iter().zip(&old))
-            .map(|(spot, &old)| {
-                let held = self.matter.get(spot.at).map_or(0.0, |node| node.held);
-                (spot.room(old) - held).max(0.0)
+    /// Node `spot` as a pour finds it, covered past level `from`, `taken` there by solids.
+    fn found(&self, (from, spot): (f32, Spot), taken: Option<Taken>) -> Filled {
+        let old = self.surface.top(spot.at).unwrap_or(spot.ground);
+        let mut node = Filled {
+            spot,
+            from,
+            taken,
+            old,
+            full: 0.0,
+            hollow: 0.0,
+            takes: 0.0,
+        };
+        node.full = node.room(old);
+        let held = self.matter.get(spot.at).map_or(0.0, |node| node.held);
+        node.hollow = (node.full - held).max(0.0);
+        node
+    }
+
+    /// POUR (module doc): the level the rubble of a crush stands to, and the nodes it looked at with
+    /// what it leaves there. `taken` is asked once a node for what solids take.
+    fn settle<G: Fn(Vec2) -> Option<f32>>(
+        &self,
+        mut spread: Spread<G>,
+        mut taken: impl FnMut(IVec2) -> Option<Taken>,
+    ) -> (f32, Vec<Filled>) {
+        let crush = spread.crush;
+        // A level at which it covers nothing.
+        let lowest = (spread.first()).map_or(crush.foot, |first| first.min(crush.foot));
+        // Its own hollow first.
+        let mut own: BTreeMap<[i32; 2], Filled> = (spread.spots.iter())
+            .filter(|spot| spot.away <= 0.0)
+            .map(|&spot| {
+                let node = self.found((lowest, spot), taken(spot.at));
+                (spot.at.to_array(), node)
             })
             .collect();
-        // The lowest ground: a level at which the rubble covers nothing.
-        let lowest = (spots.iter()).fold(f32::INFINITY, |low, spot| low.min(spot.ground));
-        let mut takes = vec![0.0; spots.len()];
-        // Its own hollow first.
-        let own = || (0..spots.len()).filter(|&k| spots[k].away <= 0.0);
-        let first: f32 = own().map(|k| hollow[k]).sum();
-        if first > 0.0 {
-            let share = (crush.takes / first).min(1.0);
-            for k in own() {
-                takes[k] = hollow[k] * share;
-                hollow[k] -= takes[k];
-            }
-            if share < 1.0 {
-                return Some((lowest, takes));
-            }
-        }
-        let need = crush.takes - first;
-        let full: Vec<f32> = (spots.iter().zip(&old))
-            .map(|(spot, &old)| spot.room(old))
-            .collect();
-        // What spot `k` takes where the rubble stands to `level`.
-        let gain = |level: f32, k: usize| {
-            let y = crush.surface(level, spots[k].away);
-            if y > old[k] {
-                hollow[k] + spots[k].room(y) - full[k]
-            } else {
-                0.0
-            }
+        let hollow: f32 = own.values().map(|node| node.hollow).sum();
+        let share = if hollow > crush.takes {
+            crush.takes / hollow
+        } else {
+            1.0
         };
-        let total = |level: f32| (0..spots.len()).map(|k| gain(level, k)).sum::<f32>();
-        let mut high = crush.held_within(room.reach, lowest);
-        if total(high) < need {
-            return None;
+        for node in own.values_mut() {
+            node.takes = node.hollow * share;
+            node.hollow -= node.takes;
         }
-        let mut low = lowest;
+        let need = crush.takes - hollow;
+        if need <= 0.0 {
+            return (lowest, own.into_values().collect());
+        }
+        // The patch so far, in the order it was covered.
+        let mut nodes: Vec<Filled> = Vec::new();
+        // What it takes where the rubble stands to `level`, added up no farther than past `need`.
+        let mut takes = |level: f32, nodes: &mut Vec<Filled>, spread: &mut Spread<G>| {
+            let gain = |node: &Filled| node.gain(crush.surface(level, node.spot.away));
+            let covered = nodes.iter().take_while(|node| node.from < level);
+            let mut sum: f32 = covered.map(gain).sum();
+            while sum <= need
+                && let Some((from, spot)) = spread.comes(level)
+            {
+                let node = match own.remove(&spot.at.to_array()) {
+                    Some(own) => Filled { from, ..own },
+                    None => self.found((from, spot), taken(spot.at)),
+                };
+                sum += gain(&node);
+                nodes.push(node);
+            }
+            sum
+        };
+        let (mut low, mut high) = (lowest, crush.highest());
         // Resolution: halvings that take a few metres to an f32's rounding of a world height.
         for _ in 0..24 {
             let level = (low + high) / 2.0;
-            if total(level) < need {
-                low = level;
-            } else {
+            if takes(level, &mut nodes, &mut spread) > need {
                 high = level;
+            } else {
+                low = level;
             }
         }
-        // What the lower level leaves goes where the upper one would put it: the nodes the surface
-        // comes level with there, whose hollows open.
-        let under: Vec<f32> = (0..spots.len()).map(|k| gain(low, k)).collect();
-        let rest: Vec<f32> = (under.iter().enumerate())
-            .map(|(k, under)| (gain(high, k) - under).max(0.0))
+        // What the lower level leaves goes where the upper one would put it in the same patch: the
+        // nodes the surface comes level with there, whose hollows open. What they cannot take is past
+        // a brink, or over the chunk's top.
+        let gains: Vec<[f32; 2]> = (nodes.iter())
+            .take_while(|node| node.from < low)
+            .map(|node| {
+                let [under, over] =
+                    [low, high].map(|level| node.gain(crush.surface(level, node.spot.away)));
+                [under, (over - under).max(0.0)]
+            })
             .collect();
-        let spare = rest.iter().sum::<f32>();
-        let short = need - under.iter().sum::<f32>();
-        let share = if spare > 0.0 { short / spare } else { 0.0 };
-        for (k, takes) in takes.iter_mut().enumerate() {
-            *takes += under[k] + rest[k] * share;
+        let [under, spare] = [0, 1].map(|k| gains.iter().map(|gains| gains[k]).sum::<f32>());
+        let share = if spare > 0.0 {
+            ((need - under) / spare).min(1.0)
+        } else {
+            0.0
+        };
+        for (node, [under, rest]) in nodes.iter_mut().zip(gains) {
+            node.takes += under + rest * share;
         }
-        Some((low, takes))
+        nodes.extend(own.into_values());
+        (low, nodes)
     }
 }
 

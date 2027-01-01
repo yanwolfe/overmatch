@@ -34,7 +34,7 @@ impl Surface {
             .collect();
         let crush = Crush::of(&corners, 1.0, Rubble { slope, ..RUBBLE });
         let mut surface = Self::default();
-        surface.keep(&crush, Level::of(top), level);
+        surface.keep(&crush.poured(Level::of(top), level));
         surface
     }
 }
@@ -45,9 +45,19 @@ fn bare() -> Fill {
 
 impl Fill {
     /// Pours `crush` among `solids`, as [`Pours::pour`] does.
-    fn pours(&mut self, crush: &Crush, solids: &[Solid]) {
-        let read = |reach| Room::read(crush, reach, level, solids);
-        self.pour(crush, level, read(crush.reach()), read);
+    fn pours(&mut self, crush: &Crush, solids: &[Solid]) -> Raised {
+        self.pours_over(level, crush, solids)
+    }
+
+    fn pours_over(
+        &mut self,
+        ground: impl Fn(Vec2) -> Option<f32>,
+        crush: &Crush,
+        solids: &[Solid],
+    ) -> Raised {
+        let mut room = Room::default();
+        room.read(crush.nodes(crush.reach()), solids);
+        self.pour(crush, ground, room, |_| solids.to_vec())
     }
 
     fn nodes(&self) -> impl Iterator<Item = (IVec2, &Stand)> {
@@ -63,8 +73,8 @@ impl Fill {
 /// CRUSHING CHANGES THE FORM OF MATTER, NEVER ITS AMOUNT: a pour adds the room its rubble takes, no
 /// more and no less, round a piece in it, and into the hollow that piece leaves when it goes. A heap
 /// would else grow or shrink as tanks work it. Fixture: a box over whole cells of nodes, so what it
-/// takes is its own height there; the level is told to 1/8192 m, a thousandth of what lies there
-/// (DERIVED). Mutants: the solids' room left out; the hollow under the surface forgotten.
+/// takes is its own height there; the level is told up to 1/4096 m low, three thousandths of what lies
+/// there (DERIVED). Mutants: the solids' room left out; the hollow under the surface forgotten.
 #[test]
 fn a_pour_adds_exactly_the_room_its_rubble_takes() {
     let one = RUBBLE.bulking * LAID.element_product();
@@ -87,23 +97,154 @@ fn a_pour_adds_exactly_the_room_its_rubble_takes() {
     let crush = chunk(Vec3::Y * 2.0 * half.y, Quat::IDENTITY);
     fill.pours(&crush, &[piece]);
     let added = room(&fill, 2.0 * half.y);
-    assert!((added / one - 1.0).abs() < 2e-3, "{added} m³ of {one}");
+    assert!((added / one - 1.0).abs() < 4e-3, "{added} m³ of {one}");
     // The piece is gone, and its hollow lies under the next one.
     fill.pours(&chunk(Vec3::Y * 1.0, Quat::IDENTITY), &[]);
     let added = room(&fill, 0.0);
     assert!(
-        (added / (2.0 * one) - 1.0).abs() < 2e-3,
+        (added / (2.0 * one) - 1.0).abs() < 4e-3,
         "{added} m³ of twice {one}"
     );
 }
 
+/// What `fill` holds, m³, and the room under its surface, no solid in it.
+fn holds(fill: &Fill) -> [f32; 2] {
+    let room = |(at, node): (IVec2, &Stand)| {
+        let held = fill.matter.get(at).expect("rubble stands on matter").held;
+        Vec2::new(held, node.top() - node.ground)
+    };
+    (fill.nodes().map(room).sum::<Vec2>() * NODE * NODE).to_array()
+}
+
+/// A POUR FILLS UP TO A BRINK AND READS NO FARTHER THAN IT FILLS: rubble does not stand on a bank
+/// steeper than it can, and a search for its foot would read the whole bank, and the valley, in the
+/// server's tick. Fixture: a bank 10 m deep a hand from the chunk, three pours. Mutants: nodes read on
+/// once the patch holds all there is; ground past the brink covered by its own height alone; what goes
+/// over the brink put under the surface before it.
+#[test]
+fn a_pour_ends_at_a_brink() {
+    const BRINK: f32 = 0.75;
+    let crush = chunk(Vec3::ZERO, Quat::IDENTITY);
+    let reads = std::cell::Cell::new(0);
+    let over = |fall: f32| {
+        let reads = &reads;
+        move |at: Vec2| {
+            reads.set(reads.get() + 1);
+            Some(-((at.x - BRINK).max(0.0) * fall).min(10.0))
+        }
+    };
+    bare().pours_over(over(0.0), &crush, &[]);
+    let flat = reads.take();
+    for fall in [1.2, 2.0, 10.0].map(|share| share * RUBBLE.slope) {
+        let mut fill = bare();
+        for _ in 0..3 {
+            fill.pours_over(over(fall), &crush, &[]);
+            let reads = reads.take();
+            // Believable: what runs over is told within as many again as the heap itself takes.
+            assert!(
+                reads < 3 * flat,
+                "{fall}: {reads} nodes, {flat} on the flat"
+            );
+        }
+        let past = (fill.nodes()).filter(|(at, node)| node.rubble > node.ground && at.x > 3);
+        assert_eq!(past.count(), 0, "{fall}: rubble past the brink");
+        let highest = (fill.nodes()).fold(0.0_f32, |top, (_, node)| top.max(node.top()));
+        let brim = (BRINK - LAID.x / 2.0) * RUBBLE.slope;
+        assert!(
+            (highest - brim).abs() < 1e-3,
+            "{fall}: {highest} m of {brim}"
+        );
+        let [held, room] = holds(&fill);
+        // The level is told up to 1/4096 m low, over rubble some 6 cm deep (DERIVED).
+        assert!(
+            (held / room - 1.0).abs() < 6e-3,
+            "{fall}: {held} m³ in {room}"
+        );
+    }
+}
+
+/// THE WORST BANK FALLS JUST AS RUBBLE STANDS, and holds a strip of it all the way down: that is its
+/// length to read, never its square, or one chunk crushed on a river bank stops the server. Fixture: a
+/// bank 10 m deep, 25 m long, from under the chunk. Mutant: nodes read past the patch.
+#[test]
+fn the_longest_pour_reads_a_strip() {
+    let reads = std::cell::Cell::new(0);
+    let bank = |at: Vec2| {
+        reads.set(reads.get() + 1);
+        Some(-(at.x * RUBBLE.slope).clamp(0.0, 10.0))
+    };
+    let mut fill = bare();
+    fill.pours_over(bank, &chunk(Vec3::ZERO, Quat::IDENTITY), &[]);
+    let covers = |(_, node): &(IVec2, &Stand)| node.rubble > node.ground;
+    let covered = fill.nodes().filter(covers).count();
+    let farthest = (fill.nodes().filter(covers)).fold(0, |far, (at, _)| far.max(at.x));
+    assert!(farthest as f32 * NODE > 20.0, "fixture: to node {farthest}");
+    // Once for the level and once for the surface.
+    let reads = reads.get();
+    assert!(reads < 3 * covered, "{reads} nodes for {covered}");
+    let [held, room] = holds(&fill);
+    let one = RUBBLE.bulking * LAID.element_product();
+    assert!((held / one - 1.0).abs() < 2e-3, "{held} m³ of {one}");
+    // The level is told up to 1/4096 m low, over rubble some 9 mm deep (DERIVED).
+    assert!((room / one - 1.0).abs() < 0.04, "{room} m³ of {one}");
+}
+
+/// A POUR THAT STOPPED AT A BRINK STOPS THERE ON EVERY MACHINE: one that fuses its multiply-adds reads the
+/// ground a rounding lower, and would draw the rubble down the whole bank. Fixture: a brink a millionth
+/// of a metre over a level that can be told, and ground read 1e-5 m lower, an `f32`'s rounding of a
+/// world height of 100 m. Mutant: the level told as it rounds.
+#[test]
+fn a_level_told_at_a_brink_stays_before_it_on_every_machine() {
+    // The brink lies 0.25 m out, so the rubble clears it at 0.1 m over the ground: at 0.125001 m.
+    const LIFT: f32 = 0.025_001;
+    let bank = |lower: f32| move |at: Vec2| Some(LIFT - lower - (at.x - 0.75).clamp(0.0, 10.0));
+    let crush = chunk(Vec3::Y * LIFT, Quat::IDENTITY);
+    let level = bare().pours_over(bank(0.0), &crush, &[]).level;
+    let brim = LIFT + 0.25 * RUBBLE.slope;
+    assert!((brim - level.height()).abs() < 1e-3, "fixture: {level:?}");
+    for lower in [0.0, 1e-5] {
+        let poured = crush.poured(level, bank(lower));
+        let past = |(at, stand): &&(IVec2, Stand)| at.x > 3 && stand.rubble > stand.ground;
+        assert_eq!(
+            poured.iter().filter(past).count(),
+            0,
+            "read {lower} m lower"
+        );
+    }
+}
+
+/// RUBBLE THAT FINDS NO ROOM UNDER ITS CHUNK'S TOP IS GONE, AND THE REST FILLS IT: a pour in a pit
+/// ends, though no level holds it all. Fixture: a pit a hand wider than the chunk, its rim above the
+/// chunk's top. Mutant: such a pour left at the lowest level.
+#[test]
+fn a_pit_fills_to_the_chunks_top() {
+    let pit = |at: Vec2| {
+        Some(if at.abs().cmple(Vec2::new(0.6, 1.1)).all() {
+            0.0
+        } else {
+            1.0
+        })
+    };
+    let mut fill = bare();
+    fill.pours_over(pit, &chunk(Vec3::ZERO, Quat::IDENTITY), &[]);
+    let inside = || fill.nodes().filter(|(_, node)| node.ground < 1.0);
+    assert!(inside().count() > 0, "fixture: nodes in the pit");
+    for (at, node) in inside() {
+        assert_eq!(node.top(), LAID.y, "{at}");
+    }
+}
+
 /// NO RUBBLE STANDS HIGHER THAN THE CHUNK IT CAME FROM, however much is there already: a crush under
-/// a track never lifts it. Mutant: the cap at the chunk's top dropped.
+/// a track never lifts it. And no level is told that the edge which receives it refuses, or a client would
+/// lose its match where heaps grow. Mutants: the cap at the chunk's top dropped; the level sought past the
+/// highest the crush states.
 #[test]
 fn no_rubble_stands_above_the_chunk_it_came_from() {
     let mut fill = bare();
+    let crush = chunk(Vec3::ZERO, Quat::IDENTITY);
     for _ in 0..12 {
-        fill.pours(&chunk(Vec3::ZERO, Quat::IDENTITY), &[]);
+        let level = fill.pours(&crush, &[]).level;
+        assert!(crush.stands_to(level), "{level:?}");
     }
     let highest = (fill.nodes()).fold(0.0_f32, |top, (_, node)| top.max(node.top()));
     assert!(highest > 0.9 * LAID.y, "fixture: twelve fill it to its top");
@@ -145,14 +286,10 @@ fn no_side_is_steeper_than_the_slope() {
 fn the_same_levels_in_any_order_leave_one_surface() {
     let chunks = [0.0, 0.6, 1.1].map(|x| chunk(Vec3::X * x, Quat::from_rotation_y(x)));
     let mut poured = bare();
-    let levels = chunks.each_ref().map(|crush| {
-        let wide = Room::read(crush, 3.0, level, &[]);
-        let raised = poured.pour(crush, level, wide, |_| unreachable!("3 m holds it"));
-        raised.level
-    });
+    let levels = (chunks.each_ref()).map(|crush| poured.pours(crush, &[]).level);
     let mut told = Surface::default();
     for k in [2, 0, 1] {
-        told.keep(&chunks[k], levels[k], level);
+        told.keep(&chunks[k].poured(levels[k], level));
     }
     let mut met = 0;
     for (at, node) in poured.nodes() {
@@ -172,7 +309,7 @@ fn a_ray_meets_the_surface_its_facets_are() {
     let mut surface = Surface::default();
     for x in [0.0, 1.3] {
         let crush = chunk(Vec3::X * x, Quat::from_rotation_y(x));
-        surface.keep(&crush, Level::of(0.3), level);
+        surface.keep(&crush.poured(Level::of(0.3), level));
     }
     let gap = |at: Vec3| (surface.facet(at.xz())).map_or(f32::INFINITY, |(top, _)| at.y - top);
     let from = Vec3::new(0.1, 0.9, 0.2);
@@ -233,7 +370,7 @@ fn rubble_runs_out_to_the_authoritys_surface() {
     };
     let mut told = Surface::default();
     for (_, crush) in &crushes {
-        told.keep(crush, to, level);
+        told.keep(&crush.poured(to, level));
     }
     let told = nodes(&told);
     let (seen, ends_s) = shows(&(0..300).collect::<Vec<_>>());

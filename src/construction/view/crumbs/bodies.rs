@@ -14,8 +14,8 @@
 //! - **Under a track** one goes into the brick or is squeezed out sideways. Caught for the substance's
 //!   `crushed_s` it is brick ([`End::Crushed`]).
 //! - **At rest it is still**, and costs nothing, until what bears it moves, a body it touches wakes or
-//!   ends, something is pushed into it or rubble rises under it. On one whole piece alone it rides with
-//!   that.
+//!   ends, something is pushed into it or rubble rises under it. On one whole piece alone, or on a tank
+//!   alone, it rides with that.
 
 use bevy::math::{DVec3, Mat3, Vec3A};
 use bevy::prelude::*;
@@ -90,10 +90,10 @@ const NEAR_M: f32 = 0.15;
 const SAME_POINT_M: f32 = 0.035;
 
 /// Resolution: how many bodies may move at once: past it a crushed chunk's clumps are loose bricks from
-/// the start. DERIVED: what four or five chunks under two tanks leave, at a guess of 1.8 ms a frame.
+/// the start. DERIVED: what 10 chunks leave, at 12 each ([`KEPT`]), for a guessed 1.8 ms a frame.
 pub(super) const MOVING: usize = 128;
-/// Resolution: how many bodies there may be: what 40 m³ of crushed wall leaves at 12 half-size pieces
-/// a cubic metre (DERIVED).
+/// Resolution: how many bodies there may be, half-size pieces and clumps: those of some 40 chunks of a
+/// brick house. MEASURED: 879 and 2,804 of the 303 of `town_house`, each crushed alone on level ground.
 const KEPT: usize = 512;
 
 /// A body's pose: where its middle lies, and its turn from the frame it was cut in.
@@ -246,11 +246,14 @@ impl Shape {
 pub(super) enum What {
     /// A whole piece: a site and its chunk.
     Chunk(usize, usize),
+    /// Of a belt's run that bears down, so it bears no body.
     Shoe,
-    Hull,
+    /// A part of this tank's hull; all of them move as one.
+    Hull(Entity),
 }
 
 /// Something drawn that a body meets and never moves: where it is now, and was a frame ago.
+#[derive(Clone, Copy)]
 pub(super) struct Stander<'a> {
     pub(super) shape: &'a Shape,
     pub(super) now: Isometry3d,
@@ -296,11 +299,22 @@ impl<'a> Around<'a> {
         self.standing((self.sites.iter().enumerate()).flat_map(chunks))
     }
 
-    /// The whole pieces that moved in this frame.
+    /// The whole pieces and the parts of tanks that moved in this frame.
     fn moved(&self) -> impl Iterator<Item = Stander<'a>> {
         let now = self.step.now;
         let chunks = move |(s, site): (usize, &'a Site)| site.stirred(now).map(move |c| (s, c));
+        let steel = self.steel.iter().filter(|steel| steel.last != steel.now);
         self.standing((self.sites.iter().enumerate()).flat_map(chunks))
+            .chain(steel.copied())
+    }
+
+    /// Where what bears a body was a frame ago, and is; `None` once it is no more.
+    fn bearer(&self, what: What) -> Option<(Isometry3d, Isometry3d)> {
+        if let What::Chunk(s, c) = what {
+            let site = &self.sites[s];
+            return (!site.gone(c)).then(|| site.frames(c, self.step.now));
+        }
+        (self.steel.iter().find(|steel| steel.what == what)).map(|steel| (steel.last, steel.now))
     }
 
     /// Those of `chunks`, each a site and its chunk, that are still drawn.
@@ -318,6 +332,42 @@ impl<'a> Around<'a> {
                 what: What::Chunk(s, c),
             }
         })
+    }
+}
+
+/// What moved in a frame, by where its middle stands along x: a body at rest asks the few that may
+/// touch it, however many tanks drive elsewhere.
+struct Movers<'a> {
+    along: Vec<(Vec3, Stander<'a>)>,
+    /// The farthest any of them reaches from its middle, m.
+    widest: f32,
+}
+
+impl<'a> Movers<'a> {
+    fn of(moved: impl Iterator<Item = Stander<'a>>) -> Self {
+        let mut along: Vec<_> = moved.map(|stander| (stander.middle(), stander)).collect();
+        along.sort_unstable_by(|(a, _), (b, _)| a.x.total_cmp(&b.x));
+        let widest =
+            (along.iter()).fold(0.0, |far: f32, (_, stander)| far.max(stander.shape.reach));
+        Self { along, widest }
+    }
+
+    /// Those whose middles lie as near `x` along it as one that reaches `reach` may touch.
+    fn beside(&self, x: f32, reach: f32) -> &[(Vec3, Stander<'a>)] {
+        let within = reach + self.widest;
+        let first = (self.along).partition_point(|(middle, _)| middle.x < x - within);
+        let past = (self.along).partition_point(|(middle, _)| middle.x <= x + within);
+        &self.along[first..past]
+    }
+
+    /// Those whose spheres meet the one of radius `reach` about `at`.
+    fn about(&self, at: Vec3, reach: f32) -> impl Iterator<Item = &Stander<'a>> {
+        (self.beside(at.x, reach).iter())
+            .filter(move |(middle, stander)| {
+                let within = reach + stander.shape.reach;
+                at.distance_squared(*middle) <= within * within
+            })
+            .map(|(_, stander)| stander)
     }
 }
 
@@ -342,8 +392,7 @@ struct Hit {
 
 /// What bears a body at rest, and where that was.
 struct Bearer {
-    site: usize,
-    chunk: usize,
+    what: What,
     frame: Isometry3d,
 }
 
@@ -370,7 +419,7 @@ struct Found {
     grounded: bool,
     /// Something bears down on it.
     loaded: bool,
-    /// A tank touched it.
+    /// A tank that moves touched it.
     shoved: bool,
     /// How deep a tank, a whole piece and another body stand in it, m.
     caught: f32,
@@ -381,10 +430,17 @@ struct Found {
     aside: Vec3,
     /// The fastest thing that touched it, m/s.
     struck: f32,
-    /// The whole pieces it touched.
-    on: Vec<(usize, usize)>,
+    /// The whole pieces and the hulls it touched.
+    on: Vec<What>,
     /// The bodies it touched, by their numbers.
     by: Vec<u32>,
+}
+
+impl Found {
+    /// How deep it and what it touched lie in each other, m.
+    fn deepest(&self) -> f32 {
+        self.meshed.max(self.pinched).max(self.caught)
+    }
 }
 
 /// A body to be.
@@ -668,7 +724,8 @@ impl Body {
             found.loaded |= normal.y < -BEARING_COS;
             if steel {
                 found.caught = found.caught.max(deep);
-                found.shoved = true;
+                // One that goes no farther than a body at rest may is still.
+                found.shoved |= under.length() * TRY_S > STAYED_M;
             } else {
                 found.pinched = found.pinched.max(deep);
             }
@@ -678,11 +735,8 @@ impl Body {
                 (found.closed, found.aside) = (deep, across * side);
             }
         }
-        if met
-            && let What::Chunk(site, chunk) = stander.what
-            && !self.found.on.contains(&(site, chunk))
-        {
-            self.found.on.push((site, chunk));
+        if met && stander.what != What::Shoe && !self.found.on.contains(&stander.what) {
+            self.found.on.push(stander.what);
         }
     }
 
@@ -817,7 +871,7 @@ impl Body {
         if self.tried.0 >= TRY_S {
             let went = self.went(self.tried.1);
             let still = STAYED_M + STAYED_M_S * self.calm_s;
-            let nested = self.found.meshed.max(self.found.pinched) > NEST_M;
+            let nested = self.found.deepest() > NEST_M;
             if self.calm_s > 0.0 && went < still && (!nested || self.calm_s > STUCK_S) {
                 self.rest(around);
             }
@@ -835,16 +889,15 @@ impl Body {
         (self.velocity, self.spin) = (Vec3::ZERO, Vec3::ZERO);
         self.before = self.pose;
         let on: Vec<Bearer> = (self.found.on.iter())
-            .map(|&(site, chunk)| Bearer {
-                site,
-                chunk,
-                frame: around.sites[site].frame(chunk),
+            .map(|&what| {
+                let (_, frame) = around.bearer(what).expect("it touched it in this step");
+                Bearer { what, frame }
             })
             .collect();
         let by = std::mem::take(&mut self.found.by);
         self.state = State::Still {
             rides: on.len() == 1 && !self.found.grounded && by.is_empty(),
-            deep: self.found.meshed.max(self.found.pinched),
+            deep: self.found.deepest(),
             on,
             by,
         };
@@ -865,14 +918,12 @@ impl Body {
             return false;
         };
         for bearer in on {
-            let site = &around.sites[bearer.site];
-            if site.gone(bearer.chunk) {
+            let Some((last, frame)) = around.bearer(bearer.what) else {
                 return true;
-            }
-            if !site.chunk_moved(bearer.chunk, around.step.now) {
+            };
+            if last == frame && frame == bearer.frame {
                 continue;
             }
-            let frame = site.frame(bearer.chunk);
             let middle = bearer.frame.inverse() * self.pose.translation;
             let went = (frame * middle).distance(self.pose.translation);
             if !*rides {
@@ -881,10 +932,10 @@ impl Body {
                 }
                 continue;
             }
-            let (last, _) = site.frames(bearer.chunk, around.step.now);
-            let by = frame * last.inverse();
-            self.pose = by * self.pose;
-            self.before = self.pose;
+            if last != frame {
+                self.pose = frame * last.inverse() * self.pose;
+                self.before = self.pose;
+            }
             let turned = frame.rotation.dot(bearer.frame.rotation).abs();
             if turned < CARRIED_COS
                 || bearer.frame.translation.distance(frame.translation) > CARRIED_M
@@ -903,10 +954,6 @@ impl Body {
     /// How deep `stander` and it stand in each other at the most, m.
     fn touches(&self, stander: &Stander) -> f32 {
         let (shape, back) = (stander.shape, stander.now.inverse());
-        let reach = self.solid.reach + shape.reach;
-        if self.at().distance_squared(stander.middle()) > reach * reach {
-            return 0.0;
-        }
         let own = self
             .points()
             .filter_map(|at| deepest(&shape.planes, shape.open, back * at));
@@ -1045,7 +1092,7 @@ impl Bodies {
 
     /// Wakes what something has moved under, into or away from since the last frame.
     fn stir(&mut self, around: &Around) {
-        let moved: Vec<Stander> = around.moved().collect();
+        let moved = Movers::of(around.moved());
         for body in &mut self.all {
             let (at, reach) = (body.at().xz(), body.solid.reach + crate::fill::NODE);
             if (around.rose.iter()).any(|node| node.distance_squared(at) < reach * reach) {
@@ -1054,14 +1101,12 @@ impl Bodies {
             if body.moving() {
                 continue;
             }
-            let bears = |what: What| match (&body.state, what) {
-                (State::Still { on, .. }, What::Chunk(s, c)) => {
-                    on.iter().any(|on| (on.site, on.chunk) == (s, c))
-                }
-                _ => false,
+            let bears = |what: What| match &body.state {
+                State::Still { on, .. } => on.iter().any(|on| on.what == what),
+                State::Moving => false,
             };
-            let met = (moved.iter().filter(|chunk| !bears(chunk.what)))
-                .chain((around.steel.iter()).filter(|steel| steel.last != steel.now))
+            let met = (moved.about(body.at(), body.solid.reach))
+                .filter(|stander| !bears(stander.what))
                 .any(|stander| body.stirs(body.touches(stander)));
             if body.carried(around) || met {
                 body.wake();
@@ -1263,7 +1308,7 @@ impl<'a> Round<'a> {
         }
         let mut standers: Vec<Stander> = around.near(&bounds).collect();
         standers.extend(around.steel.iter().filter_map(|steel| {
-            (bounds.distance(steel.middle()) < steel.shape.reach).then_some(Stander { ..*steel })
+            (bounds.distance(steel.middle()) < steel.shape.reach).then_some(*steel)
         }));
         let near = |i: usize, at: Vec3, reach: f32| {
             let within = all[i].solid.reach + reach + NEAR_M;
@@ -1349,14 +1394,24 @@ mod tests {
             self.bodies.add(new, ground);
         }
 
-        /// One frame in which `shape` goes from `last` to `now`; how the body ended, if it did.
-        fn frame(&mut self, shape: &Shape, (last, now): (Isometry3d, Isometry3d)) -> Option<End> {
+        /// One frame in which a shoe of `shape` goes from `last` to `now`; how the body ended, if it
+        /// did.
+        fn frame(&mut self, shape: &Shape, way: (Isometry3d, Isometry3d)) -> Option<End> {
+            self.frame_by(What::Shoe, shape, way)
+        }
+
+        fn frame_by(
+            &mut self,
+            what: What,
+            shape: &Shape,
+            (last, now): (Isometry3d, Isometry3d),
+        ) -> Option<End> {
             self.now += 1;
             let steel = [Stander {
                 shape,
                 now,
                 last,
-                what: What::Shoe,
+                what,
             }];
             let around = Around {
                 sites: &[],
@@ -1408,6 +1463,66 @@ mod tests {
             }
             assert_eq!(bench.body().drawn, lay, "{tilt}");
         }
+    }
+
+    /// ONE ON A TANK THAT STANDS COMES TO REST AS ON ANYTHING, AND FALLS ONCE THE TANK IS GONE FROM UNDER
+    /// IT: one on a wreck's deck would else be worked out all match, and the few that may move at once be
+    /// full of them. Mutants: any touch of a tank a shove; a hull left out of what bears one.
+    #[test]
+    fn a_body_on_a_deck_rests_and_falls_when_the_tank_drives_off() {
+        let (deck, tank) = (Vec3::new(3.0, 1.0, 5.0), What::Hull(Entity::PLACEHOLDER));
+        let shape = Shape::of(&block(deck));
+        let stands = Isometry3d::from_translation(Vec3::Y * deck.y / 2.0);
+        let over = Vec3::Y * (deck.y + SIDES.y / 2.0 + 0.2);
+        let mut bench = Bench::with(Isometry3d::from_translation(over));
+        for _ in 0..240 {
+            bench.frame_by(tank, &shape, (stands, stands));
+        }
+        assert!(!bench.body().moving(), "on a deck that stands it moves on");
+        let (_, low) = bench.body().span();
+        assert!((low - deck.y).abs() < 0.02, "it lies at {low} m");
+        // Fixture: off at once at 8 m/s, which no friction gives a body in time.
+        let at = |k: u32| {
+            let gone = Vec3::Z * k as f32 * DT * 8.0;
+            Isometry3d::from_translation(Vec3::from(stands.translation) + gone)
+        };
+        for k in 0..240 {
+            bench.frame_by(tank, &shape, (at(k), at(k + 1)));
+        }
+        let (_, low) = bench.body().span();
+        assert!(low.abs() < 0.02, "its foot hangs at {low} m");
+    }
+
+    /// A BODY AT REST ASKS THE FEW MOVING PARTS THAT MAY TOUCH IT, AND MISSES NONE: each asks in every
+    /// frame, and many tanks may drive round one heap. Fixture: 1,500 parts over 200 m, every tenth a
+    /// hull's. Mutants: how far the widest reaches left out; every part asked.
+    #[test]
+    fn a_body_at_rest_asks_only_what_may_touch_it() {
+        let shapes = [0.2, 5.0].map(|side| Shape::of(&block(Vec3::splat(side))));
+        let parts: Vec<Stander> = (0..1500)
+            .map(|k| {
+                let share = |by: f32| (k as f32 * by).fract() * 200.0;
+                let now = Isometry3d::from_xyz(share(0.618_034), 0.0, share(0.414_214));
+                Stander {
+                    shape: &shapes[usize::from(k % 10 == 0)],
+                    now,
+                    last: now,
+                    what: What::Shoe,
+                }
+            })
+            .collect();
+        let moved = Movers::of(parts.iter().copied());
+        let (reach, mut met) = (0.3, 0);
+        for k in 0..100 {
+            let at = Vec3::new(k as f32 * 2.0, 0.0, 100.0);
+            let touch = |part: &&Stander| part.middle().distance(at) < reach + part.shape.reach;
+            let touching = parts.iter().filter(touch).count();
+            assert_eq!(moved.about(at, reach).count(), touching, "{at}");
+            let asked = moved.beside(at.x, reach).len();
+            assert!(asked < parts.len() / 10, "{at}: {asked} parts asked");
+            met += touching;
+        }
+        assert!(met > 10, "fixture: {met} touch");
     }
 
     /// NONE IS LEFT HANGING: one that leans on another comes down once that is crushed. Mutant: what lay

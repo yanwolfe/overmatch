@@ -39,8 +39,9 @@ pub(crate) struct Pours<'w, 's> {
 
 impl Pours<'_, '_> {
     /// Pours the rubble of `crushes`, each with the body that leaves for it, in their order: each
-    /// solve reads the surface the last one left. What room solids leave is read in parallel; none
-    /// of the bodies that leave takes any. Returns the level each stands to.
+    /// solve reads the surface the last one left, and comes as far as that lets it. What room solids
+    /// leave is read in parallel where each would come to on bare level ground; none of the bodies
+    /// that leave takes any. Returns the level each stands to.
     pub(crate) fn pour(
         &mut self,
         crushes: &[(Entity, &Crush)],
@@ -55,27 +56,29 @@ impl Pours<'_, '_> {
         let leaving: EntityHashSet = crushes.iter().map(|&(body, _)| body).collect();
         let solids = &self.solids;
         let ground = |at: Vec2| field.height_at(at);
-        let read = |crush: &Crush, reach: f32| {
-            let plan = crush.bounds(reach);
+        let about = |crush: &Crush, nodes: IRect| -> Vec<Solid> {
+            let [low, high] = [nodes.min - 1, nodes.max + 1].map(|at| at.as_vec2() * NODE);
             let bounds = ColliderAabb::from_min_max(
-                plan.min.extend(f32::MIN).xzy(),
-                plan.max.extend(crush.top).xzy(),
+                low.extend(f32::MIN).xzy(),
+                high.extend(crush.top).xzy(),
             );
-            let near: Vec<Solid> = (solids.within(bounds).into_iter())
+            (solids.within(bounds).into_iter())
                 .map(|collider| solids.standing(collider))
                 .filter(|(body, _)| !leaving.contains(body))
                 .map(|(_, solid)| solid)
-                .collect();
-            Room::read(crush, reach, ground, &near)
+                .collect()
         };
         let rooms = crushes.par_chunk_map(ComputeTaskPool::get(), 1, |_, crushes| {
-            let (_, crush) = &crushes[0];
-            read(crush, crush.reach())
+            let (_, crush) = crushes[0];
+            let nodes = crush.nodes(crush.reach());
+            let mut room = Room::default();
+            room.read(nodes, &about(crush, nodes));
+            room
         });
         let mut tiles = std::collections::BTreeSet::new();
         let mut levels = Vec::with_capacity(crushes.len());
         for ((_, crush), room) in crushes.iter().zip(rooms) {
-            let raised = (self.fill).pour(crush, ground, room, |reach| read(crush, reach));
+            let raised = (self.fill).pour(crush, ground, room, |nodes| about(crush, nodes));
             levels.push(raised.level);
             tiles.extend(raised.beds.iter().map(IVec2::to_array));
             // Whatever sleeps over the cells that rose, at any height: a tank's belts reach below

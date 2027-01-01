@@ -146,6 +146,8 @@ tikv-jemallocator = "0.5.4"
 # `std` already turns on the `std` their defaults name.
 [dev-dependencies]
 lightyear_core = { version = "0.31.0", default-features = false }
+# As bevy_asset takes it.
+async-channel = "2"
 
 [features]
 # The client's sound; the release server recipe uses --no-default-features.

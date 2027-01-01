@@ -24,6 +24,7 @@ use super::{harness, open_gameplay_gate, physics};
 use crate::battle_mode::{BattleMode, Lineup};
 use crate::command::{ConsumeCommandEdges, ParsedTankCommand, TankCommand};
 use crate::damage::TankKnockedOut;
+use crate::fill::Fill;
 use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
 use crate::kind::livery::{TurretNumber, WornPaint};
@@ -32,11 +33,11 @@ use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
 use crate::sky::listed::SkyTurn;
 use crate::state::{GameplaySet, SimPhase};
-// The spawn-height rule lives in `terrain_grid` (`spawn_pos`): ONE rule for every spawn path in
+// The spawn-height rule lives in `terrain_grid` (`spawn_pos_on`): ONE rule for every spawn path in
 // every composition, so the offline duel, the lanes, the bot and the spawn-map overrides cannot
 // drift apart. Spawn points here are HORIZONTAL (XZ) — Y is sampled at the moment of spawn, under
 // the tank's own stance.
-use crate::terrain_grid::{HeightGrid, spawn_pos};
+use crate::terrain_grid::{HeightGrid, spawn_pos_on};
 use crate::world::{Footprint, SpawnObstacles};
 use crate::{CombatantId, CombatantLife, SimPlugin};
 
@@ -663,6 +664,7 @@ fn install_spawn_picks(app: &mut App) {
 struct SpawnWorld<'w, 's> {
     manifest: Res<'w, MapManifest>,
     height: Option<Res<'w, HeightGrid>>,
+    fill: Res<'w, Fill>,
     obstacles: Res<'w, SpawnObstacles>,
     tanks: Query<
         'w,
@@ -697,6 +699,26 @@ impl SpawnWorld<'_, '_> {
         (self.tanks.iter())
             .filter(|(.., knocked_out)| !knocked_out)
             .map(|(position, ..)| position.0.xz())
+            .collect()
+    }
+
+    /// Each of `points` set on the ground and the rubble on it, under its kind's stance at its turn,
+    /// in order. Each reads only those and its kind, so the batch, stances included, is evaluated on
+    /// the compute pool; the bot count is an operator lever.
+    fn set_down(&self, points: &[(&Kind, Vec2, Quat)]) -> Vec<Vec3> {
+        use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+        let (grid, rubble) = (self.height.as_deref(), &self.fill.surface);
+        points
+            .par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
+                chunk
+                    .iter()
+                    .map(|&(kind, xz, turn)| {
+                        spawn_pos_on(grid, rubble, xz, kind.body().stance(turn))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
             .collect()
     }
 }
@@ -901,7 +923,7 @@ fn spawn_pending_tanks(
         }
         points.push((kind, xz, rot));
     }
-    let grounded = ground_spawns(world.height.as_deref(), &points);
+    let grounded = world.set_down(&points);
     // Pushed in pass order, the order identities are allocated in.
     spawns
         .0
@@ -1379,7 +1401,7 @@ fn spawn_bots(
             Some(((index, bot), place))
         })
         .unzip();
-    let placed = ground_spawns(world.height.as_deref(), &homes);
+    let placed = world.set_down(&homes);
     // Pushed in bot order, the order identities are allocated in.
     spawns.0.extend(bots.into_iter().zip(homes).zip(placed).map(
         |(((index, bot), (kind, _, _)), pos)| BotSpawn {
@@ -1407,25 +1429,8 @@ fn bot_place<'a>(
 /// A circling bot's turn at spawn: none; its brain turns it from there.
 const BOT_SPAWN_TURN: Quat = Quat::IDENTITY;
 
-/// Each of `points` set on the ground under its kind's stance at its turn, in order. Each reads
-/// only the immutable height grid and its kind, so the batch, stances included, is evaluated on
-/// the compute pool; the bot count is an operator lever.
-fn ground_spawns(grid: Option<&HeightGrid>, points: &[(&Kind, Vec2, Quat)]) -> Vec<Vec3> {
-    use bevy::tasks::{ComputeTaskPool, ParallelSlice};
-    points
-        .par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
-            chunk
-                .iter()
-                .map(|&(kind, xz, turn)| spawn_pos(grid, xz, kind.body().stance(turn)))
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
 /// Construct an ownerless bot, for both initial spawn and respawn. `spawn_pos` is its [`bot_place`]
-/// grounded by [`ground_spawns`] in both evaluating systems, under the tank's stance at
+/// grounded by [`SpawnWorld::set_down`] in both evaluating systems, under the tank's stance at
 /// `bot.turn` — never a constant.
 fn spawn_bot_entity(
     commands: &mut Commands,
@@ -1496,7 +1501,7 @@ fn respawn_dead_bots(
             Some((bot, place))
         })
         .unzip();
-    let placed = ground_spawns(world.height.as_deref(), &places);
+    let placed = world.set_down(&places);
     spawns.0.extend(
         due.into_iter()
             .zip(placed)
@@ -1677,7 +1682,7 @@ fn respawn_player_tanks(
     let points: Vec<(&Kind, Vec2, Quat)> = (accepted.iter())
         .map(|(request, xz, rot)| (request.loadout.kind(), *xz, *rot))
         .collect();
-    let grounded = ground_spawns(world.height.as_deref(), &points);
+    let grounded = world.set_down(&points);
     // Pushed in priority order, the order the commit gives lives out in.
     spawns.0.extend(
         accepted
@@ -2267,6 +2272,7 @@ mod tests {
             .insert_resource(BotCount(4))
             .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0))
             .init_resource::<SpawnObstacles>()
+            .init_resource::<Fill>()
             .init_resource::<CombatantIds>()
             .init_resource::<BotSpawns>()
             .add_systems(Update, (spawn_bots, commit_bot_spawns).chain());
@@ -2374,6 +2380,7 @@ mod tests {
                 &crate::ground_types::GroundTypes::load_shipped(),
             ))
             .init_resource::<SpawnObstacles>()
+            .init_resource::<Fill>()
             .init_resource::<PendingClients>()
             .init_resource::<SpawnOverrides>()
             .init_resource::<SpawnLane>()
@@ -3416,6 +3423,38 @@ mod tests {
         join(&mut app, 1, crate::kind::fixture());
         app.update();
         assert_eq!(all_clear(&mut app, "lane"), 2);
+    }
+
+    /// A NEW TANK STARTS OVER THE RUBBLE WITHIN ITS REACH, as over the ground: rubble is firm and bears
+    /// only what meets it from above, so one that starts in a felled house's heap would hang in it with
+    /// its belts under. Fixture: a pick a track's width short of a ridge 0.8 m high, on a flat world.
+    /// Mutant: a spawn set on the terrain alone.
+    #[test]
+    fn a_new_tank_starts_over_the_rubble_it_reaches() {
+        const PICKED: Vec2 = Vec2::new(0.0, 100.0);
+        const TOP: f32 = 0.8;
+        let reach = (crate::kind::fixture().body())
+            .stance(Quat::IDENTITY)
+            .reach_m;
+        let height = |rubble: crate::fill::Surface| {
+            let mut app = placement_app();
+            app.world_mut().resource_mut::<Fill>().surface = rubble;
+            let link = join(&mut app, 1, crate::kind::fixture());
+            (app.world_mut().resource_mut::<SpawnOverrides>().0).insert(link, PICKED);
+            app.update();
+            let first = only::<ControlledBy>(&mut app);
+            knock_out(&mut app, first);
+            advance(&mut app, shipped_wait().ticks());
+            (app.world_mut().get_mut::<TankCommand>(first).unwrap()).respawn = true;
+            app.update();
+            let next = only::<ControlledBy>(&mut app);
+            assert_eq!(stands_at(&app, next), PICKED, "fixture: it stands there");
+            app.world().get::<Position>(next).expect("a tank").y
+        };
+        let near = PICKED.y + reach - 0.5;
+        let ridge = crate::fill::Surface::ridge([near, near + 2.0], TOP, 0.5);
+        let higher = height(ridge) - height(crate::fill::Surface::default());
+        assert!((higher - TOP).abs() < 1e-3, "{higher} m");
     }
 
     /// The game's damage model leaves tanks out of action where they ended, so the ground about a
