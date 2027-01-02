@@ -533,7 +533,7 @@ Baked chunk width is not the minimum hole diameter.
 Rounds, fragments, a blast's rays and the sight pass through it and meet what is left; what it took is gone from the pool.
 One opening is one solid through the wall (`construction::hole` states its shape and who asks it), kept by every chunk it took matter from and carried in the record.
 The wall's shader skips the surface inside a hole and draws the hole's inner wall, shadow pass included, so sight passes through it.
-The units that stood in it fly out of its back at the speed the record carries, each player's own (`crumbs::thrown`): they push nothing and add no ground (**ACCEPTED**).
+What stood in it leaves by its back at the speed the record carries, each player's own (`view::thrown`): a cloud of its dust, and its splinters where it is laid of no units. They push nothing and add no ground (**ACCEPTED**).
 A cap on holes per chunk bounds what is kept; a later hole still wears the chunk's pool, and only a spent pool turns a chunk to dust.
 **Not yet (#602):** the structural calculation stands the wall on its whole section, a chunk's mass and inertia stay whole, and its collider does too, so a body can touch the unseen middle of a breach.
 

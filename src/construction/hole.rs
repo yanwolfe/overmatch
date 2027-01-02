@@ -142,10 +142,6 @@ impl Hole {
 
     /// What was crushed of `block`, whose chunk's baked centroid is `centroid`: the middle of it, and how
     /// much, m³. `None` where a burst threw it out whole.
-    #[cfg_attr(
-        not(feature = "audio"),
-        expect(dead_code, reason = "only the sound asks what a round spent")
-    )]
     pub(crate) fn crushed(&self, centroid: Vec3, block: &Block) -> Option<(Vec3, f32)> {
         if self.burst && self.back > 0 {
             return None;
@@ -415,8 +411,9 @@ impl Solid {
         span.held()
     }
 
-    /// What it takes of `block` that none of `before` took, m³, all in one frame.
-    pub(crate) fn takes(&self, block: &Block, before: &[Solid]) -> f32 {
+    /// What it takes of `block` that none of `before` took, all in one frame: the middle of it, and how
+    /// much, m³. `None` where that is nothing.
+    pub(crate) fn takes(&self, block: &Block, before: &[Solid]) -> Option<(Vec3, f32)> {
         /// The plane's most even spread of points: powers of the plastic number, `x³ = x + 1`.
         const EVEN: DVec2 = DVec2::new(0.754_877_666_246_692_7, 0.569_840_290_998_053_2);
         let (axis, start) = (
@@ -426,9 +423,11 @@ impl Solid {
         let (u, v) = plane_axes(axis);
         let mut with: SmallVec<[Solid; 8]> = before.into();
         with.push(*self);
-        let matter = |solids: &[Solid], at: Vec3, (near, far): (f32, f32)| -> f64 {
+        // How long it is along the line, and that times how far along its middle lies.
+        let matter = |solids: &[Solid], at: Vec3, (near, far): (f32, f32)| -> DVec2 {
             (left(solids, at, axis, (f64::from(near), f64::from(far))).iter())
-                .map(|left| left.leaves.at - left.enters.at)
+                .map(|left| DVec2::new(left.enters.at, left.leaves.at))
+                .map(|ends| (ends.y - ends.x) * DVec2::new(1.0, 0.5 * (ends.x + ends.y)))
                 .sum()
         };
         // The chunk's own outline across the axis: a small one of a wide hole's is read as finely.
@@ -437,13 +436,14 @@ impl Solid {
             .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(low, high), p| {
                 (low.min(p), high.max(p))
             });
-        let over = |inner: f32, outer: f32, lines: usize| -> f32 {
+        // Its volume, and that times where its middle lies.
+        let over = |inner: f32, outer: f32, lines: usize| -> (f32, Vec3) {
             let low = low.max(Vec2::splat(-outer));
             let wide = high.min(Vec2::splat(outer)) - low;
             if wide.min_element() <= 0.0 {
-                return 0.0; // It lies beside that part of the hole.
+                return (0.0, Vec3::ZERO); // It lies beside that part of the hole.
             }
-            let taken: f64 = (0..lines)
+            let (taken, moment) = (0..lines)
                 .filter_map(|k| {
                     let even = (0.5 + EVEN * k as f64).fract().as_vec2();
                     let across = low + wide * even;
@@ -453,13 +453,20 @@ impl Solid {
                     }
                     let at = start + u * across.x + v * across.y;
                     let span = block.span(at, axis)?;
-                    Some(matter(before, at, span) - matter(&with, at, span))
+                    let taken = matter(before, at, span) - matter(&with, at, span);
+                    Some((at, taken))
                 })
-                .sum();
-            wide.element_product() * taken as f32 / lines as f32
+                .fold((0.0, Vec3::ZERO), |(taken, moment), (at, line)| {
+                    let moved = at * line.x as f32 + axis * line.y as f32;
+                    (taken + line.x, moment + moved)
+                });
+            let each = wide.element_product() / lines as f32;
+            (each * taken as f32, each * moment)
         };
         let (front, back) = (self.front as f32, self.back as f32);
-        over(0.0, front, IN_BORE) + over(front, back, ABOUT_BORE)
+        let (bore, about) = (over(0.0, front, IN_BORE), over(front, back, ABOUT_BORE));
+        let m3 = bore.0 + about.0;
+        (m3 > 0.0).then(|| ((bore.1 + about.1) / m3, m3))
     }
 }
 
@@ -608,6 +615,10 @@ mod tests {
             + PI / 3.0 * widens * (front * front + front * back + back * back)
     }
 
+    fn m3(taken: Option<(Vec3, f32)>) -> f32 {
+        taken.map_or(0.0, |(_, m3)| m3)
+    }
+
     fn near(got: f32, want: f32) -> bool {
         (got / want - 1.0).abs() < 0.02
     }
@@ -618,11 +629,18 @@ mod tests {
     fn an_opening_takes_the_same_volume_however_its_wall_is_cut() {
         for (front, back) in [(0.05, 0.18), (0.3, 0.55), (0.05, 0.05)] {
             let hole = cut(0.03, front, back).solid();
-            let whole = hole.takes(&slab(-WIDE, WIDE), &[]);
-            let halves = hole.takes(&slab(-WIDE, 0.0), &[]) + hole.takes(&slab(0.0, WIDE), &[]);
+            let whole = m3(hole.takes(&slab(-WIDE, WIDE), &[]));
+            let halves = [slab(-WIDE, 0.0), slab(0.0, WIDE)].map(|half| m3(hole.takes(&half, &[])));
+            let halves: f32 = halves.iter().sum();
             assert!(near(whole, volume(front, back)), "{whole}");
             assert!(near(halves, whole), "{halves} {whole}");
         }
+        let bore = cut(0.03, 0.05, 0.05).solid();
+        let (middle, _) = bore
+            .takes(&slab(-WIDE, WIDE), &[])
+            .expect("it goes through");
+        let halfway = Vec3::new(0.03, 0.0, THICK / 2.0);
+        assert!(middle.distance(halfway) < 0.002, "{middle}");
     }
 
     /// Two holes that overlap take their matter once: in either order they leave the same.
@@ -630,9 +648,9 @@ mod tests {
     fn overlapping_holes_take_their_matter_once() {
         let wall = slab(-WIDE, WIDE);
         let (one, other) = (cut(0.0, 0.05, 0.2).solid(), cut(0.1, 0.05, 0.2).solid());
-        assert!(one.takes(&wall, &[one]) < 1e-6);
-        let both = one.takes(&wall, &[]) + other.takes(&wall, &[one]);
-        let turned = other.takes(&wall, &[]) + one.takes(&wall, &[other]);
+        assert!(m3(one.takes(&wall, &[one])) < 1e-6);
+        let both = m3(one.takes(&wall, &[])) + m3(other.takes(&wall, &[one]));
+        let turned = m3(other.takes(&wall, &[])) + m3(one.takes(&wall, &[other]));
         assert!(near(both, turned), "{both} {turned}");
         assert!(both < 0.9 * 2.0 * volume(0.05, 0.2), "{both}");
     }

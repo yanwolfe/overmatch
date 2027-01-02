@@ -11,8 +11,8 @@
 //!   larger than a brick, half-size pieces and clumps of bricks ([`apart`]), falls and is knocked about
 //!   as [`bodies`] ([`Rubble::take_apart`]); [`solids`] draws the pieces, and a clump is its bricks. The
 //!   rest is a rise of the shown ground that runs out ([`ShownFill`], drawn by [`heap`]), and up to one
-//!   layer of the units it was laid of runs out with it and lies on it ([`Rubble::strew`]).
-//! - An opening ([`Broke::Hole`], [`Broke::Dust`]) throws out the units that stood in it ([`thrown`]).
+//!   layer of the units it was laid of runs out with it and lies on it ([`Rubble::strew`]). It is the one
+//!   source, for nothing else that breaks leaves matter no longer drawn.
 //! - A baked joint shown open ([`Broke::Joint`]) is a cut through chunks still drawn whole: it raises
 //!   its mortar as dust and sheds no crumb.
 //! - [`Crumbs::shed`] is the one way in: one crumb, its size, colour, share of dust and turn its
@@ -43,7 +43,6 @@ use self::beds::{Bed, Crumbs};
 use self::bodies::{Around, Bodies, End, MOVING, New, Shape, Solid, Stander, What};
 use self::matter::Matter;
 use self::motion::{BEARING_COS, Bounds, Hit, Shoe, Site, Step, Touch, Tread};
-use self::thrown::Left;
 use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::{Breakage, Piece, Record};
@@ -69,7 +68,6 @@ pub(crate) use heap::MoundMaterial;
 mod matter;
 mod motion;
 mod solids;
-mod thrown;
 
 /// Resolution: how many crumbs are kept and drawn: those of some 90 chunks of a brick house, the bricks
 /// and the mortar of their clumps among them. MEASURED: 27,341 of the 303 of `town_house`, each crushed
@@ -145,9 +143,9 @@ impl Broke {
             matter::matter(&kind.asset.materials[usize::from(element.material)])
         };
         match *self {
-            Self::Chunk(c, ..) | Self::Dust(c, _) | Self::Hole(c, _) => of(c),
-            // A joint opens once.
-            Self::Joint(_, Gave::PartedLater) => None,
+            Self::Chunk(c, ..) => of(c),
+            // A joint opens once, and a round's own dust is its impact's.
+            Self::Joint(_, Gave::PartedLater) | Self::Dust(..) | Self::Hole(..) => None,
             Self::Joint(j, _) => {
                 let joint = &kind.layout.joints[j];
                 let Side::Chunk(b) = joint.b else {
@@ -1207,17 +1205,7 @@ fn drive(
             Broke::Joint(joint, _) if !shown.late() => {
                 dust.write(rubble.crack(site, joint, matter));
             }
-            Broke::Dust(c, velocity) if !shown.late() => {
-                let of = (shown.construction, c, site);
-                let left = Left::Whole(velocity);
-                dust.write_batch(rubble.throw(of, breakage, matter, left, step));
-            }
-            Broke::Hole(c, hole) if !shown.late() => {
-                let of = (shown.construction, c, site);
-                let left = Left::By(hole);
-                dust.write_batch(rubble.throw(of, breakage, matter, left, step));
-            }
-            // Its dust has settled, and what it threw lies where nobody saw it fall.
+            // Its dust has settled, or it has none.
             Broke::Joint(..) | Broke::Dust(..) | Broke::Hole(..) => {}
         }
     }

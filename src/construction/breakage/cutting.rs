@@ -603,10 +603,10 @@ fn take(
         // What every peer reads back of it, so the pool and the hole say the same.
         let solid = hole.solid(centroid);
         let before: Vec<Solid> = holes[c].iter().map(|hole| hole.solid(centroid)).collect();
-        let volume = solid.takes(structure.block(c, &kind.layout.blocks), &before);
-        if volume <= 0.0 {
+        let block = structure.block(c, &kind.layout.blocks);
+        let Some((_, volume)) = solid.takes(block, &before) else {
             continue;
-        }
+        };
         reached.extend(
             touching(structure, state, c)
                 .filter(|&n| structure.chunks[n].material == *material && seen.insert(n)),

@@ -1,11 +1,13 @@
 //! The game's visual effects: what a blast throws, and its flash. View only (ADR-0014).
 //!
-//! A blast is thrown once, by a strike on the ground ([`Blaster::throw`]), by a [`ShellBurst`] or by a shot
-//! ([`gun`]), and all that is drawn of it follows from its age ([`draw`]). Only the smoke of a belt is written
-//! again, by the rounds that follow it. `assets/vfx/blast.ron` states one of size 1; its size is the cube root
-//! of its energy over the reference. A length grows with the size, a time and a speed with its root
-//! ([`Clock`]), light with its square, and nothing with the viewer's distance (ADR-0023). Only the splinters
-//! of a flash and the life of a glow are the same at every size. How many show at once is bounded in [`limit`].
+//! A blast is thrown once, by a strike on the ground ([`Blaster::throw`]), by a [`ShellBurst`], by what
+//! leaves a wall at its back ([`ThrownOut`]) or by a shot ([`gun`]), and all that is drawn of it follows
+//! from its age ([`draw`]). Only the smoke of a belt is written again, by the rounds that follow it.
+//! `assets/vfx/blast.ron` states one of size 1; a blast's size is the cube root of its energy over the
+//! reference, and that of what leaves a wall the cube root of its volume. A length grows with the size, a
+//! time and a speed with its root ([`Clock`]), light with its square, and nothing with the viewer's
+//! distance (ADR-0023). Only the splinters of a flash and the life of a glow are the same at every size.
+//! How many show at once is bounded in [`limit`].
 //!
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
@@ -367,6 +369,18 @@ impl Contact {
     }
 }
 
+/// What leaves a wall by the back of an opening, in the game's environment destruction (game state only).
+#[derive(Event, Clone, Copy, Debug)]
+pub(crate) struct ThrownOut {
+    /// Where it leaves, and how fast in the mean, m/s, never zero.
+    pub(crate) at: Vec3,
+    pub(crate) velocity: Vec3,
+    pub(crate) m3: f32,
+    /// Whether it flies as chips: what is laid of units flies as those.
+    pub(crate) chips: bool,
+    pub(crate) feedback: SurfaceFeedback,
+}
+
 /// What it takes to throw one.
 #[derive(SystemParam)]
 pub(super) struct Blaster<'w> {
@@ -388,6 +402,7 @@ impl Blaster<'_> {
             normal: contact.normal,
             way,
             size,
+            faster: size.sqrt(),
             share: contact.lifted,
             colour: soil,
         };
@@ -431,7 +446,6 @@ impl Blaster<'_> {
     ) {
         let (look, at, size) = (look(), burst.position, size_of(burst.blast_j));
         let normal = *outward(face);
-        let shaded = |linear: [f32; 3]| Vec3::from(linear) * look.burst.lumps_shade;
         let powder = shaded(face.feedback.powder_linear());
         let thrown = face.feedback.thrown;
         let (own, dust) = (look.burst.smoke_share, thrown.dust());
@@ -441,6 +455,7 @@ impl Blaster<'_> {
                 normal,
                 way: normal,
                 size,
+                faster: size.sqrt(),
                 share: chips.share(),
                 colour: shaded(face.feedback.exposed_linear()),
             };
@@ -449,12 +464,7 @@ impl Blaster<'_> {
         if !bits.is_empty() {
             commands.trigger(Scattered::of(Some(face.feedback), &bits));
         }
-        let (pour, axes, rises) = if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
-            (Pour::Earth, laid(normal, normal, dice), normal)
-        } else {
-            let axes = upright(normal, dice);
-            (Pour::Wall, axes, (axes.y_axis + Vec3::Y).normalize())
-        };
+        let (pour, axes, rises) = poured(normal, dice);
         // What the film calls soil is the face's dust as far as it gives any, and soot for the rest.
         let of_face = dust / (own + (1.0 - own) * dust);
         let soil = look.burst.smoke_linear.lerp(powder, of_face);
@@ -468,6 +478,44 @@ impl Blaster<'_> {
             ..Filmed::of_burst(pour, axes, at, size, 1.0)
         };
         (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
+    }
+
+    /// What leaves a wall by its back: a cloud without fire, as large as its powder makes, and the chips of it.
+    fn throw_out(&mut self, out: &ThrownOut, dice: &mut ViewRng, commands: &mut Commands) {
+        let look = look();
+        let way = *Dir3::new(out.velocity).expect("only what moves leaves a wall");
+        let thrown = out.feedback.thrown;
+        let bits = (thrown.chips().filter(|_| out.chips)).map_or_else(Vec::new, |chips| {
+            let middle = |(least, most): (f32, f32)| 0.5 * (least + most);
+            let torn = Torn {
+                at: out.at,
+                normal: way,
+                way,
+                size: (out.m3 / look.chips.holds_m3).cbrt(),
+                faster: out.velocity.length()
+                    / (middle(look.chips.speed_mps) * middle(look.chips.slower)),
+                share: 1.0,
+                colour: shaded(out.feedback.exposed_linear()),
+            };
+            self.tear(&torn, &look.chips, chips.length(), dice)
+        });
+        if !bits.is_empty() {
+            commands.trigger(Scattered::of(Some(out.feedback), &bits));
+        }
+        let (pour, axes, rises) = poured(way, dice);
+        let cloud_m3 = out.m3 * look.breach.powder * super::look::rubble_dust().cloud_per_matter;
+        let size = (cloud_m3 / pour.film().cloud_m3()).cbrt();
+        let powder = shaded(out.feedback.powder_linear());
+        let cloud = Filmed {
+            rises,
+            above: (out.at.y - self.ground(out.at.xz())).max(0.0),
+            smoke: powder,
+            soil: powder,
+            thick: thrown.dust(),
+            sunlit: self.sunlit(out.at, size),
+            ..Filmed::of_burst(pour, axes, out.at, size, 0.0)
+        };
+        (self.blasts).add(&self.time, out.at, size, bits, Kind::Cloud(cloud));
     }
 
     /// The height at `xz` of the ground as it is shown; the top of the flat slab is at 0. A round passes
@@ -509,6 +557,21 @@ impl Blaster<'_> {
         let mut bits = torn.lumps(look, longer, &|xz| self.ground(xz), dice);
         bits.sort_by(|a, b| b.radius().total_cmp(&a.radius()));
         bits
+    }
+}
+
+/// `linear` of a face as lumps that shade each other send it back.
+fn shaded(linear: [f32; 3]) -> Vec3 {
+    Vec3::from(linear) * look().burst.lumps_shade
+}
+
+/// The film of a cloud that leaves a face along `normal`, its axes, and the way its body goes.
+fn poured(normal: Vec3, dice: &mut ViewRng) -> (Pour, Mat3, Vec3) {
+    if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
+        (Pour::Earth, laid(normal, normal, dice), normal)
+    } else {
+        let axes = upright(normal, dice);
+        (Pour::Wall, axes, (axes.y_axis + Vec3::Y).normalize())
     }
 }
 
@@ -658,6 +721,8 @@ struct Torn {
     /// The way the push goes.
     way: Vec3,
     size: f32,
+    /// How many times as fast as a look states it leaves: a burst's by its size's root.
+    faster: f32,
     /// How much of what a look states the face gives, 0..1.
     share: f32,
     /// Linear.
@@ -688,7 +753,6 @@ impl Torn {
         ground: &impl Fn(Vec2) -> f32,
         dice: &mut ViewRng,
     ) -> Vec<Bit> {
-        let faster = self.size.sqrt();
         let largest = look.largest_m() * self.size;
         let mut bits = Vec::new();
         for _ in 0..(look.fingers as f32 * self.share).round() as u32 {
@@ -696,7 +760,7 @@ impl Torn {
             let (flattest, steepest) = look.rises_between_rad;
             let rises = look.rises_rad.0 + bell(dice) * look.rises_rad.1;
             let rises = rises.clamp(flattest, steepest);
-            let speed = dice.range(look.speed_mps.0, look.speed_mps.1) * faster;
+            let speed = dice.range(look.speed_mps.0, look.speed_mps.1) * self.faster;
             for _ in 0..dice.range(look.in_finger.0, look.in_finger.1).round() as u32 {
                 let round = round + bell(dice) * look.spread_rad.0;
                 let rises = (rises + bell(dice) * look.spread_rad.1).min(steepest);
@@ -829,6 +893,15 @@ fn burst(
     blaster.flash(at, bits, Flash::of_burst(at, size, 1.0), &mut commands);
 }
 
+fn thrown_out(
+    out: On<ThrownOut>,
+    mut blaster: Blaster,
+    mut dice: ResMut<ViewRng>,
+    mut commands: Commands,
+) {
+    blaster.throw_out(&out, &mut dice, &mut commands);
+}
+
 /// The middle of its flash, and where it is heard from: clear of the face it burst on and of the ground,
 /// whose shown height there is `ground_m`. One in the air is where it is.
 pub(crate) fn middle(burst: &ShellBurst, ground_m: f32) -> Vec3 {
@@ -922,6 +995,7 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<ShownFill>()
         .add_plugins((draw::plugin, limit::plugin))
         .add_observer(burst)
+        .add_observer(thrown_out)
         .add_observer(gun::fired)
         .add_observer(show_specimen)
         // Before the frame's own events throw anew: what is thrown now is first drawn at its brightest.
@@ -955,6 +1029,7 @@ pub(super) mod tests {
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .add_observer(burst)
+            .add_observer(thrown_out)
             .add_plugins(limit::plugin)
             .add_systems(Update, grow_old);
         app
@@ -1212,6 +1287,55 @@ pub(super) mod tests {
         }
     }
 
+    /// WHAT LEAVES A WALL BY ITS BACK IS WHAT WAS THROWN OUT, AS FAST AND THAT WAY: its chips hold as much and
+    /// leave at that speed in the mean, and its cloud goes with its volume, without the fire and the light of
+    /// a burst. What does not fly as chips gives the cloud alone. Mutants: a burst's own speed for the chips;
+    /// a cloud as large whatever left; one that burns.
+    #[test]
+    fn what_leaves_a_wall_is_what_was_thrown_out() {
+        let splinters = SurfaceFeedback::throwing(128, 255, 48);
+        let thrown = |m3: f32, chips: bool, m_s: f32| {
+            let mut app = battlefield();
+            app.world_mut().trigger(ThrownOut {
+                at: Vec3::Y * 1.5,
+                velocity: Vec3::X * m_s,
+                m3,
+                chips,
+                feedback: splinters,
+            });
+            app
+        };
+        for (m3, m_s) in [(0.01, 8.0), (0.05, 25.0)] {
+            let app = thrown(m3, true, m_s);
+            let (cloud, bits) = clouds(&app)[0];
+            let held = |bit: &Bit| {
+                let radii = bit.size.powi(2) * (bit.size + bit.along.length());
+                4.0 / 3.0 * std::f32::consts::PI * radii
+            };
+            let all: f32 = bits.iter().map(held).sum();
+            assert!(
+                (all / m3 - 1.0).abs() < 0.6,
+                "{all} of {m3} m3 in one throw"
+            );
+            let mean = bits.iter().map(|bit| bit.velocity).sum::<Vec3>() / bits.len() as f32;
+            let speeds = bits.iter().map(|bit| bit.velocity.length()).sum::<f32>();
+            let m_s_here = speeds / bits.len() as f32;
+            assert!(
+                (m_s_here / m_s - 1.0).abs() < 0.25,
+                "{m_s_here} of {m_s} m/s"
+            );
+            assert!(mean.x > 0.5 * m_s_here, "{mean} leaves along x");
+            assert_eq!(
+                (cloud.fire_cd_m2, cloud.flash.gives(0.0).0),
+                (0.0, Vec3::ZERO)
+            );
+        }
+        let size = |app: &App| app.world().resource::<Blasts>().live[0].size;
+        let (one, eight) = (thrown(0.01, false, 8.0), thrown(0.08, false, 8.0));
+        assert!(clouds(&one)[0].1.is_empty(), "its bricks fly one by one");
+        assert!((size(&eight) / size(&one) - 2.0).abs() < 1e-3);
+    }
+
     /// A shell that lands on crushed rubble bursts on the ground under it, for rounds pass through, and is
     /// seen all the same: its light stands clear of the rubble, whose shadow would else put it out, and
     /// no clod starts inside. Mutant: the terrain's height for the shown ground's.
@@ -1265,6 +1389,7 @@ pub(super) mod tests {
                     normal: Vec3::Y,
                     way: Vec3::Y,
                     size,
+                    faster: 1.0,
                     share: 1.0,
                     colour: Vec3::ONE,
                 };

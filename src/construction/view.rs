@@ -109,6 +109,7 @@ pub(crate) mod joinery;
 pub(crate) mod pressed;
 mod relief;
 /// The wires along a line of poles.
+mod thrown;
 pub(crate) mod wires;
 mod wood;
 pub(crate) use halves::Halves;
@@ -2334,6 +2335,21 @@ pub(crate) struct DrawnPieces<'w, 's> {
 }
 
 impl DrawnPieces<'_, '_> {
+    /// The frame that chunk `c` of the construction `root` is drawn in as part of a piece, the last one to
+    /// have it; `None` while it stands.
+    fn frame(&self, root: Entity, c: usize) -> Option<Isometry3d> {
+        (self.pieces.iter())
+            .filter(|(_, piece, dressed, visibility)| {
+                dressed.construction == root
+                    && **visibility != Visibility::Hidden
+                    && piece.chunks.binary_search(&(c as u16)).is_ok()
+            })
+            .max_by_key(|(_, piece, ..)| piece.born)
+            .map(|(pose, _, dressed, _)| {
+                pose.to_isometry() * Isometry3d::from_translation(-dressed.origin)
+            })
+    }
+
     /// Push the chunk hulls of every shown piece reaching within `radius` of `centre` (world, m)
     /// onto `hulls`.
     pub(crate) fn near(&self, centre: Vec3, radius: f32, hulls: &mut HullField) {
@@ -2661,6 +2677,7 @@ pub(crate) fn plugin(app: &mut App) {
                 run_out,
                 dress_pieces,
                 show_pieces,
+                thrown::throw,
                 pressed::press,
                 redraw,
                 joinery::rehang,

@@ -528,7 +528,8 @@ impl Heard {
                     let (stuff, centroid) = (stuff_of(kind, c), kind.baked_centroid(c));
                     let (chunk, block) = (&structure.chunks[c], &kind.layout.blocks[c]);
                     let solid = hole.solid(centroid);
-                    let took = solid.takes(block, &breakage.lost_before(c, hole));
+                    let took = (solid.takes(block, &breakage.lost_before(c, hole)))
+                        .map_or(0.0, |(_, m3)| m3);
                     let mut crushed = 0.0;
                     if let Some((middle, m3)) = hole.crushed(centroid, block) {
                         crushed = m3;

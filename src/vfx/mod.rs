@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 pub(crate) mod billboard;
 mod blast;
+pub(crate) use blast::ThrownOut;
 #[cfg(all(test, feature = "audio"))]
 pub(crate) use blast::tests::thrown_up;
 #[cfg(feature = "audio")]
