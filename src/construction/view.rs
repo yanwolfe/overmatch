@@ -1964,13 +1964,14 @@ fn present_record(
         for (event, tick) in events {
             let gives = gives(&shape, event, &breakage.kind.layout);
             shape.apply(event, &breakage.kind.layout);
+            let age_ticks = clock
+                .since(tick)
+                .expect("an entry is due only once the clock has passed its tick");
             let mut tell = |broke| {
                 breaks.write(crumbs::BreakShown {
                     construction: root,
                     broke,
-                    age_ticks: clock
-                        .since(tick)
-                        .expect("an entry is due only once the clock has passed its tick"),
+                    age_ticks,
                 });
             };
             (gives.into_iter())
@@ -1990,8 +1991,17 @@ fn present_record(
                     Vec3::from(left.map(f32::from)),
                 )),
                 Event::Hole(c, hole) => {
-                    holes.0[usize::from(c)].push(hole);
-                    tell(crumbs::Broke::Hole(usize::from(c), hole));
+                    let c = usize::from(c);
+                    if !crumbs::long_ago(age_ticks) {
+                        let (kind, centroid) = (&breakage.kind, breakage.kind.baked_centroid(c));
+                        let solid = |hole: &Hole| hole.solid(centroid);
+                        let before: Vec<Solid> = holes.0[c].iter().map(solid).collect();
+                        let took = solid(&hole).takes(&kind.layout.blocks[c], &before);
+                        if let Some(took) = took {
+                            tell(crumbs::Broke::Hole(c, hole, took));
+                        }
+                    }
+                    holes.0[c].push(hole);
                 }
                 Event::Wear(_) | Event::Crack(_) | Event::Separate(_) => {}
             }

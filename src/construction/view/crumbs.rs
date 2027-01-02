@@ -106,8 +106,13 @@ pub(crate) struct BreakShown {
 impl BreakShown {
     /// Read from the record long after it happened, and not seen to happen.
     pub(crate) fn late(&self) -> bool {
-        self.age_ticks * crate::sim_tick::SIM_STEP.dt_f64() > SEEN_S
+        long_ago(self.age_ticks)
     }
+}
+
+/// Whether so many ticks ago is too long for what happened to be seen happening.
+pub(super) fn long_ago(age_ticks: f64) -> bool {
+    age_ticks * crate::sim_tick::SIM_STEP.dt_f64() > SEEN_S
 }
 
 #[derive(Clone, Debug)]
@@ -120,7 +125,9 @@ pub(crate) enum Broke {
     /// What struck this chunk left nothing of it: the velocity its matter left at, m/s in the
     /// construction's frame.
     Dust(usize, Vec3),
-    Hole(usize, Hole),
+    /// This chunk lost a hole: the middle of what that took of it, in the construction's frame, and how
+    /// much, m³. None is told of one cut long ago, of which no more is to be seen than the hole.
+    Hole(usize, Hole, (Vec3, f32)),
 }
 
 /// How a joint gave.

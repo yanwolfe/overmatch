@@ -29,11 +29,11 @@ impl Lost {
     fn of(broke: &Broke, breakage: &Breakage) -> Option<(usize, Self)> {
         let (kind, live) = (&*breakage.kind, &breakage.live);
         let (c, at, reach, velocity, m3) = match *broke {
-            Broke::Hole(c, hole) if hole.speed > 0 => {
-                let (centroid, block) = (kind.baked_centroid(c), &kind.layout.blocks[c]);
+            Broke::Hole(c, hole, (middle, took)) if hole.speed > 0 => {
+                let centroid = kind.baked_centroid(c);
+                let crushed = hole.crushed(centroid, &kind.layout.blocks[c]);
+                let crushed = crushed.map_or(0.0, |(_, m3)| m3);
                 let solid = hole.solid(centroid);
-                let (middle, took) = solid.takes(block, &breakage.lost_before(c, hole))?;
-                let crushed = hole.crushed(centroid, block).map_or(0.0, |(_, m3)| m3);
                 let axis = solid.axis.as_vec3();
                 let deep = (middle - solid.from.as_vec3()).dot(axis);
                 let at = middle + axis * (hole.long() - deep);
@@ -136,47 +136,43 @@ mod tests {
     use crate::construction::tests::shipped_library;
 
     /// WHAT LEAVES A WALL IS WHAT IT LOST, ONCE: what an opening through a wall of many chunks throws is the
-    /// matter it took but for what the round crushed, as one thing at the opening's back, at its speed.
-    /// Mutants: a cloud a chunk; a round's own dust thrown with the bricks; what a hole before took,
-    /// thrown again; one that leaves by the front. Fixture: a burst's breach, and a round's hole in its
-    /// edge, through the shipped brick wall.
+    /// matter it took but for what a round crushed, as one thing at the opening's back, at its speed.
+    /// Mutants: a cloud a chunk; a round's own dust thrown with the bricks; one that leaves by the front.
+    /// Fixture: a burst's breach and a round's hole through the shipped brick wall.
     #[test]
     fn an_opening_throws_what_it_took_as_one() {
         let kind = shipped_library().get("wall_brick").expect("it is shipped");
-        let cut = |x: f32, (front, back): (f32, f32), speed: f32, burst: bool| Cut {
-            from: Vec3::new(x, 1.5, -0.125),
-            to: Vec3::new(x, 1.5, 0.125),
-            front,
-            back,
-            speed,
-            burst,
-        };
-        let breach = cut(0.5, (0.26, 0.7), 12.0, true);
-        let round = cut(1.2, (0.05, 0.3), 13.0, false);
-        let mut breakage = Breakage::new(kind.clone(), 3);
-        for (cut, before) in [(&breach, &[][..]), (&round, &[&breach][..])] {
-            let (mut chunks, mut all): (usize, Option<Lost>) = (0, None);
+        let breakage = Breakage::new(kind.clone(), 3);
+        for (front, back, speed, burst) in [(0.26, 0.7, 12.0, true), (0.05, 0.3, 13.0, false)] {
+            let cut = Cut {
+                from: Vec3::new(0.5, 1.5, -0.125),
+                to: Vec3::new(0.5, 1.5, 0.125),
+                front,
+                back,
+                speed,
+                burst,
+            };
+            let mut lost: Vec<Lost> = Vec::new();
             let mut took = 0.0;
-            for c in 0..kind.layout.blocks.len() {
-                let (centroid, block) = (kind.baked_centroid(c), &kind.layout.blocks[c]);
+            for (c, block) in kind.layout.blocks.iter().enumerate() {
+                let centroid = kind.baked_centroid(c);
                 let hole = cut.hole(centroid).expect("it opens");
-                breakage.live.holes[c].push(hole);
-                let before: Vec<Solid> = before.iter().map(|cut| cut.solid()).collect();
-                if let Some((_, m3)) = cut.solid().takes(block, &before) {
-                    took += m3 - hole.crushed(centroid, block).map_or(0.0, |(_, m3)| m3);
-                }
-                let Some((_, lost)) = Lost::of(&Broke::Hole(c, hole), &breakage) else {
+                let Some(of_it) = hole.solid(centroid).takes(block, &[]) else {
                     continue;
                 };
-                chunks += 1;
-                all = Some(all.map_or(lost, |all| all.with(&lost).expect("one opening's")));
+                took += of_it.1 - hole.crushed(centroid, block).map_or(0.0, |(_, m3)| m3);
+                let broke = Broke::Hole(c, hole, of_it);
+                lost.extend(Lost::of(&broke, &breakage).map(|(_, lost)| lost));
             }
-            let all = all.expect("it took something").out;
-            assert!(chunks > 1, "the fixture crosses chunks");
-            assert!((all.m3 / took - 1.0).abs() < 0.02, "{} of {took}", all.m3);
-            assert!((all.velocity - Vec3::Z * cut.speed).length() < 0.01 * cut.speed);
+            assert!(lost.len() > 1, "the fixture crosses chunks");
+            let all = (lost.into_iter())
+                .reduce(|all, lost| all.with(&lost).expect("one opening's"))
+                .expect("it took something")
+                .out;
+            assert!((all.m3 / took - 1.0).abs() < 1e-3, "{} of {took}", all.m3);
+            assert!((all.velocity - Vec3::Z * speed).length() < 0.01 * speed);
             assert!((all.at.z - cut.to.z).abs() < 0.01, "{} at its back", all.at);
-            assert!(all.at.distance(cut.to) < cut.back, "{} in it", all.at);
+            assert!(all.at.distance(cut.to) < back, "{} in it", all.at);
         }
     }
 }
