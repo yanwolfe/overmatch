@@ -177,13 +177,15 @@ impl Scene<'_> {
             let mut contacts = self.contacts(crumb, flight, near);
             borne = contacts.iter().any(|contact| !contact.moves());
             if contacts.is_empty() {
-                (flight.calm_s, flight.touched_s) = (0.0, 0.0);
+                flight.calm_s = 0.0;
                 let mean = Flight {
                     velocity: came.midpoint(flight.velocity),
                     ..flight
                 };
                 let went = h * self.goes(crumb, &mean, h, near);
                 flight.velocity = came - Vec3::Y * G * went;
+                // No faster than it was spent: one that comes up out of a cleft would fall back into it as new.
+                flight.touched_s = (flight.touched_s - went).max(0.0);
                 left -= went;
                 others.iter_mut().for_each(|other| other.go(went));
                 continue;
