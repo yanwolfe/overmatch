@@ -419,8 +419,8 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     assert!(cold.is_empty(), "no specimen has these: {cold:#?}");
     let loads = app.world().resource::<GlbLoads>().0.lock();
     let loads = loads.expect("no load panics while it counts");
-    let rounds = crate::rounds::BodyModel::shipped().iter();
-    let rounds = rounds.map(|model| model.scene.to_owned());
+    let rounds = Lineup::of_every_shipped_kind().round_bodies();
+    let rounds = (rounds.iter()).flat_map(|body| [body.flight, body.near].map(str::to_owned));
     let tanks = crate::kind::shipped_tanks().map(view_file);
     for glb in rounds.chain(tanks) {
         assert!(loads.contains_key(&glb), "this battle never loaded {glb}");

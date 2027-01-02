@@ -63,8 +63,8 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, Eye, OrbitCamera, commander_view, eye_ball, orbit_body,
-    orbit_pivot,
+    CameraCaptive, CaptiveCameraPlaced, Eye, ORBIT_BEND, ORBIT_FAR, OrbitCamera, commander_view,
+    eye_ball, orbit_body, orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
 use crate::damage::{KnockoutHit, TankKnockedOut};
@@ -238,7 +238,7 @@ impl Run {
         beats.shooter = shooter.is_some();
         let radius = super::super::pending_viewer(scene.camera.single())
             .and_then(|(_, _, _, orbit)| orbit)
-            .map_or(crate::camera::ORBIT_FAR, OrbitCamera::radius);
+            .map_or(ORBIT_FAR, |orbit| orbit.radius().max(ORBIT_BEND));
         Self {
             zero,
             beats,

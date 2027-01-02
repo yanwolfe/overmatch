@@ -167,7 +167,7 @@ struct Slot {
 }
 
 /// Makes the nodes, once the last of the loops has loaded.
-fn fit(
+pub(in crate::sfx) fn fit(
     clips: Res<Clips>,
     samples: Res<Assets<AudioSample>>,
     desk: Res<Desk>,

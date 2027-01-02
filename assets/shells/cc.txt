@@ -1,0 +1,19 @@
+The rounds of the tanks' main guns: shapes and pictures made by `scripts/rounds/make.py`. Nobody else's model,
+drawing or photograph of a round is in them; `scripts/rounds/sources.tsv` lists what was read and looked at.
+
+Worked into the pictures
+------------------------
+"PaintedMetal004" (https://ambientcg.com/view?id=PaintedMetal004), "Scratches003"
+(https://ambientcg.com/view?id=Scratches003), "Scratches005" (https://ambientcg.com/view?id=Scratches005),
+"Fingerprints002" (https://ambientcg.com/view?id=Fingerprints002) and "SurfaceImperfections001"
+(https://ambientcg.com/view?id=SurfaceImperfections001) by Lennart Demes, ambientCG, are licensed under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/).
+
+Letters drawn with
+------------------
+Barlow Condensed (https://github.com/jpt/barlow) by the Barlow Project Authors, Roboto Condensed
+(https://github.com/googlefonts/roboto-classic) by the Roboto Project Authors and Stardos Stencil
+(https://fonts.google.com/specimen/Stardos+Stencil) by Vernon Adams are licensed under the SIL Open Font License 1.1
+(https://openfontlicense.org). No font is in this folder.
+
+The sheets ship as KTX2 (UASTC 4x4, zstd supercompression, full mip chain), 2048 by 1024, one for each gun.

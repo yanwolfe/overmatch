@@ -6807,7 +6807,7 @@ dependencies = [
 
 [[package]]
 name = "overmatch"
-version = "26.12.2"
+version = "27.1.1"
 dependencies = [
  "async-channel",
  "audioadapter-buffers",

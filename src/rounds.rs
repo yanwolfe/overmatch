@@ -40,7 +40,7 @@
 //!   authored together.
 //!
 //! `effects` states, with provenance, both flight-emission presences (`ember` and `smoke`), the
-//! model the round's body is drawn as (`body: Some((model))`, a round model's scene path, of the
+//! model the round's body is drawn as (`body: Some((model))`, a round model's name, of the
 //! round's flying diameter) and the tracer streak its belt's tracers draw (`streak`). A present
 //! emitter supplies its size, colour, placement, burn and expansion facts; explicit absence emits
 //! or draws nothing. The view reads these facts, never the round's calibre.

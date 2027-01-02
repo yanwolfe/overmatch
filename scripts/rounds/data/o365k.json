@@ -1,0 +1,26 @@
+{
+ "id": "o365k", "name": "O-365K", "gun": "85 mm ZiS-S-53", "caliber": 0.085, "sheet": "85", "case": "case-85", "seat": 317.2, "seed": 366,
+ "note": "As pzgr39.json.",
+ "outline": [[0, 0], [1.0, 7.4, "fuze", {"arc": 30}], [3.6, 10.3, "fuze", {"arc": 6}], [4.1, 10.6, "fuze"], [10.3, 10.6, "fuze"], [10.8, 9.9, "fuze"], [11.4, 10.3, "fuze"], [23.4, 13.6, "fuze"], [23.8, 13.1, "fuze"], [25.4, 13.5, "fuze"], [26.0, 14.3, "fuze"], [38.6, 18.6, "fuze"], [39.0, 18.1, "fuze"], [40.4, 18.4, "fuze"], [40.9, 19.2, "fuze"], [42.4, 19.7, "fuze"], [42.8, 19.2, "fuze"], [43.3, 19.3, "steel"], [43.7, 20.1, "steel"], [204.2, 42.43, "steel", {"arc": 590}], [205.0, 41.85, "steel"], [258, 41.85, "steel"], [258.8, 42.43, "steel"], [286.4, 42.43, "steel"], [287.1, 41.9, "steel"], [289.4, 41.9, "steel"], [289.5, 42.8, "copper"], [290.1, 43.5, "copper"], [299.8, 43.5, "copper", {"arc": 70}], [300.4, 42.8, "copper"], [300.5, 41.8, "steel"], [306, 41.8, "steel"], [306.1, 42.8, "copper"], [306.7, 43.5, "copper"], [316.4, 43.5, "copper", {"arc": 70}], [317, 42.8, "copper"], [317.1, 41.8, "steel"],
+  [332.6, 41.9, "steel"], [337.4, 41.9, "steel", {"arc": -6.0}], [342.3, 41.9, "steel"], [386.6, 35.7, "steel"], [387.2, 35.1, "steel"]],
+ "disc": [[387.2, 35.1], [387.2, 0, "steel"]],
+ "split": [43.0], "dense": [1.45, 1],
+ "paint": [{"from": 43.4, "to": 197.5, "colour": "green"}, {"from": 206, "to": 257.6, "colour": "green"}, {"from": 318, "to": 387.2, "colour": "green"}],
+ "knurl": [{"from": 4.3, "to": 10.1, "every": 1.7, "deep": 0.3}],
+ "pits": [{"t": 32, "deg": 90, "round": 2.0, "deep": 1.6}, {"t": 32, "deg": 270, "round": 2.0, "deep": 1.6}],
+ "stamps": [{"text": "КТМ-1", "t": 31, "deg": 180, "cap": 4.4}, {"text": "ЗИД", "t": 17.5, "deg": 180, "cap": 3.4}, {"text": "22-43", "t": 31, "deg": 0, "cap": 3.6}],
+ "ink": [
+  {"text": "Т", "t": 104, "deg": 180, "cap": 13, "colour": "black"}, {"text": "О-365К", "t": 232, "deg": 180, "cap": 15, "colour": "black", "bridge": true},
+  {"text": "56", "t": 176, "deg": 0, "cap": 9, "colour": "black", "bridge": true}, {"text": "31-44", "t": 189, "deg": 0, "cap": 9, "colour": "black"}, {"text": "85", "t": 224, "deg": 0, "cap": 11, "colour": "black", "bridge": true}, {"text": "+ + +", "t": 243, "deg": 0, "cap": 8, "colour": "black"}],
+ "caseink": [
+  {"text": "УО-365К", "u": 401, "deg": 180, "cap": 14, "colour": "black"}, {"text": "85-39", "u": 421, "deg": 180, "cap": 13, "colour": "black"}, {"text": "НДТ-3", "u": 441, "deg": 180, "cap": 13, "colour": "black"}, {"text": "14/1 - 6/44 С", "u": 461, "deg": 180, "cap": 13, "colour": "black"}, {"text": "68-44-22", "u": 481, "deg": 180, "cap": 13, "colour": "black"}],
+ "baseink": [],
+ "facts": [
+  ["Outline", "387.2 mm long with fuze, 84.9 mm across the lands", "DST-1160Z, figure 2-51", "sourced"],
+  ["Paint", "dark green, both lands and the bands bare", "US Army colour plate of the UO-365K (ww2data); round loaded in 1949", "sourced"],
+  ["Wartime finish", "many left bare and greased in the war", "instruction of 1938, wartime clause: not shown", "disputed"],
+  ["Fuze", "KTM-1, steel, 42.8 mm outside, knurled cap", "DST-1160Z; FMAM-2284 (stamp)", "sourced"],
+  ["Driving bands", "two, copper, about 10.9 mm wide", "width as on the BR-365; place from the round's printed length", "read off"],
+  ["Stencils, projectile", "Т, О-365К; lot, year and weight marks behind", "US Army colour plate, year set to 1944", "sourced"],
+  ["Stencils, case", "five black lines, 145 to 230 mm above the base", "US Army colour plate, two gun lines left out, year set to 1944", "sourced"]]
+}

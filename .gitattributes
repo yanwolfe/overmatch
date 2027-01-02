@@ -42,6 +42,10 @@ assets/**/*.edges.bin filter=lfs diff=lfs merge=lfs -text
 # Where dirt gathers and rain drips on a tank, a file a year (assets/<id>/<id>.<year>.seams.bin, made by the
 # same build).
 assets/**/*.seams.bin filter=lfs diff=lfs merge=lfs -text
+# The tank-gun rounds' sheets, one a gun (assets/shells/<sheet>_{base,orm,normal}.ktx2), made by
+# scripts/rounds/make.py, and the scans it works into them.
+assets/shells/*.ktx2 filter=lfs diff=lfs merge=lfs -text
+scripts/rounds/scans/*.jpg filter=lfs diff=lfs merge=lfs -text
 # The effects' clouds: films of small 3D pictures (assets/vfx/clouds/, made by scripts/vfx/cloud/make.py).
 assets/vfx/clouds/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # The Garage's photographs (assets/photographs/cc.txt).

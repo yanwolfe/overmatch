@@ -47,7 +47,7 @@ pub(super) mod law;
 use beds::{GoesOn, Told};
 use law::{Bends, Crash, Gathering, Happened, On, Power, Stuff, What};
 
-const TICK_S: f32 = SIM_STEP.timestep.as_secs_f32();
+pub(super) const TICK_S: f32 = SIM_STEP.timestep.as_secs_f32();
 
 /// Resolution: the least a contact is told by, J, and the least step in a piece's speed, m/s. Under
 /// them are the solver's own trembling and what slows a piece that slides, μ·g·dt in a step: 0.20 at
@@ -173,7 +173,7 @@ struct Crushed {
 
 /// What is heard of the breaking, from step to step.
 #[derive(Resource, Default)]
-struct Heard {
+pub(super) struct Heard {
     /// The record's that it is of: another's starts over.
     generation: u32,
     /// The last step.
@@ -440,9 +440,16 @@ impl Heard {
         Some(body)
     }
 
-    /// `watts` of `power` at `at`, of the construction `of`, for a step.
-    fn goes_on(&mut self, of: Entity, power: Power, watts: f32, at: Vec3) {
+    /// `watts` of `power` at `at`, of the construction `of`, or the shell's burst, for a step.
+    pub(super) fn goes_on(&mut self, of: Entity, power: Power, watts: f32, at: Vec3) {
         self.goes_on.entry(of).or_default().add(power, watts, at);
+    }
+
+    /// What has come down of the earth of the burst `of` and nobody has taken, J.
+    #[cfg(test)]
+    pub(super) fn went_on_j(&self, of: Entity) -> f32 {
+        let earth = (self.goes_on.get(&of)).and_then(|goes_on| goes_on.of(Power::Earth));
+        earth.map_or(0.0, |(watts, _)| watts * TICK_S)
     }
 
     /// `watts` that go into dragging `stuff` along for a step, this share of it `leafy`; `own` is by
@@ -899,20 +906,20 @@ fn hear(
 }
 
 /// One recording of something that happened.
-struct Sound {
+pub(super) struct Sound {
     crash: &'static Crash,
     takes: Which,
     /// Besides what the energy makes of it.
-    db: f32,
+    pub(super) db: f32,
     speed: f32,
-    after_s: f32,
+    pub(super) after_s: f32,
     highest_hz: f32,
     /// Heard, whatever is louder: it lies where nothing else does.
     stands_out: bool,
 }
 
 impl Sound {
-    fn of(crash: &'static Crash, takes: Which) -> Self {
+    pub(super) fn of(crash: &'static Crash, takes: Which) -> Self {
         Self {
             crash,
             takes,
@@ -929,6 +936,71 @@ impl Sound {
             stands_out: true,
             ..self
         }
+    }
+
+    /// A piece of `stuff` struck with so much.
+    pub(super) fn struck(crash: &'static Crash, stuff: Stuff, joules: f32) -> Self {
+        let (takes, speed) = law::struck(stuff, joules, &mix().breaking.sizes.0);
+        Self {
+            speed,
+            ..Self::of(crash, takes)
+        }
+    }
+
+    pub(super) fn is_heard(&self, joules: f32) -> bool {
+        self.crash.heard(joules)
+    }
+
+    /// How loud this one of a size is before its way and its seat, dB.
+    fn leaves_db(&self, size: f32, hands: &mut Hands) -> f32 {
+        let strays_db = mix().breaking.strays_db.0.0 * hands.rng.range(-1.0, 1.0);
+        self.crash.grown_db(size) + self.db + strays_db
+    }
+
+    /// Sounds what `joules` at `place` do in [`Self::after_s`], whatever else breaks there.
+    pub(super) fn play(self, joules: f32, place: &Place, hands: &mut Hands) {
+        let size = mix().breaking.size(joules);
+        let db = self.leaves_db(size, hands);
+        let after_s = place.way_s() + self.after_s;
+        self.play_as((size, db, after_s), place, hands);
+    }
+
+    fn play_as(self, (size, db, after_s): (f32, f32, f32), place: &Place, hands: &mut Hands) {
+        let law = &mix().breaking;
+        let wanders = 1.0 + law.wanders.0.0 * hands.rng.range(-1.0, 1.0);
+        let mut voice = hands.take(Layer::Breaking, self.takes);
+        voice.speed = self.crash.paced(size) * self.speed * wanders;
+        voice.after_s = after_s;
+        voice.outlasts_s = place.at_ear_db(self.crash, db) / AGES_DB_S;
+        let hz = (mix().air_dulls_hz_m.0.0 / place.off_m).min(self.highest_hz);
+        let placed = placed(law.near_m.0.0, law.far_falls.0.0);
+        let effects = seated(placed, self.crash.seats, (db, hz), place.view);
+        hands.play(voice, (Transform::from_translation(place.at), effects));
+    }
+}
+
+/// Where something sounds, and where the player hears it from.
+pub(super) struct Place {
+    at: Vec3,
+    off_m: f32,
+    view: SightMode,
+}
+
+impl Place {
+    pub(super) fn new(at: Vec3, ears: Vec3, view: SightMode) -> Self {
+        let off_m = at.distance(ears).max(mix().breaking.near_m.0.0);
+        Self { at, off_m, view }
+    }
+
+    fn way_s(&self) -> f32 {
+        self.off_m / mix().gun.sound_speed_mps.0.0
+    }
+
+    /// What the way and the seat leave of a sound that starts at `db`.
+    fn at_ear_db(&self, crash: &Crash, db: f32) -> f32 {
+        let law = &mix().breaking;
+        let falls_db = -20.0 * law.far_falls.0.0 * (self.off_m / law.near_m.0.0).log10();
+        db + falls_db + crash.seats.of(self.view).0
     }
 }
 
@@ -1040,11 +1112,7 @@ impl Heard {
                 },
             ];
         }
-        let (takes, speed) = law::struck(stuff, joules, sizes);
-        vec![Sound {
-            speed,
-            ..Sound::of(crash, takes)
-        }]
+        vec![Sound::struck(crash, stuff, joules)]
     }
 
     /// Sounds one thing that happened up to a step ago, as loud and as deep as its energy makes it.
@@ -1054,25 +1122,22 @@ impl Heard {
         (tick, ears, view): (u32, Vec3, SightMode),
         hands: &mut Hands,
     ) {
-        let law = &mix().breaking;
-        let (near_m, far_falls) = (law.near_m.0.0, law.far_falls.0.0);
-        let size = law.size(done.joules);
-        let off_m = done.at.distance(ears).max(near_m);
-        let falls_db = -20.0 * far_falls * (off_m / near_m).log10();
+        let (size, place) = (
+            mix().breaking.size(done.joules),
+            Place::new(done.at, ears, view),
+        );
         // It has waited a step for what might join it, and happened somewhere in its own.
         let waited_s = TICK_S * hands.rng.next_f32();
-        let arrives_s = (off_m / mix().gun.sound_speed_mps.0.0 - waited_s).max(0.0);
+        let arrives_s = (place.way_s() - waited_s).max(0.0);
         let now_s = tick as f32 * TICK_S;
         for sound in self.sounds(done, now_s, || hands.rng.next_f32()) {
-            if !sound.crash.heard(done.joules) {
+            if !sound.is_heard(done.joules) {
                 continue;
             }
             let after_s = arrives_s + sound.after_s;
-            let strays_db = law.strays_db.0.0 * hands.rng.range(-1.0, 1.0);
-            let db = sound.crash.grown_db(size) + sound.db + strays_db;
-            let at_ear_db = db + falls_db + sound.crash.seats.of(view).0;
+            let db = sound.leaves_db(size, hands);
             if !sound.stands_out {
-                let at_s = now_s + after_s;
+                let (at_ear_db, at_s) = (place.at_ear_db(sound.crash, db), now_s + after_s);
                 let covers_db = self.loudest.map_or(f32::NEG_INFINITY, |(db, then_s)| {
                     db - (at_s - then_s).max(0.0) * FORGETS_DB_S
                 });
@@ -1083,14 +1148,7 @@ impl Heard {
                     self.loudest = Some((at_ear_db, at_s));
                 }
             }
-            let wanders = 1.0 + law.wanders.0.0 * hands.rng.range(-1.0, 1.0);
-            let mut voice = hands.take(Layer::Breaking, sound.takes);
-            voice.speed = sound.crash.paced(size) * sound.speed * wanders;
-            voice.after_s = after_s;
-            voice.outlasts_s = at_ear_db / AGES_DB_S;
-            let hz = (mix().air_dulls_hz_m.0.0 / off_m).min(sound.highest_hz);
-            let effects = seated(placed(near_m, far_falls), sound.crash.seats, (db, hz), view);
-            hands.play(voice, (Transform::from_translation(done.at), effects));
+            sound.play_as((size, db, after_s), &place, hands);
         }
     }
 }

@@ -1,0 +1,6 @@
+// The drawn body of the Pzgr. 39, whose models lie beside this file; written by scripts/rounds/make.py.
+// A round names it in its `effects.body` block (`rounds::effects::BodyModel`).
+(
+    diameter_m: (0.088, Measured("the gun's bore; the driving bands stand past it")),
+    length_m: (0.3512, Measured("tip to tail of the outline in scripts/rounds/data/pzgr39.json, which names its sources")),
+)

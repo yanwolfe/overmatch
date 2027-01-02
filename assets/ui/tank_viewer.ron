@@ -89,6 +89,12 @@
         hatches_per_s: (1.3, Taste("moving parts: a hatch opens in under a second, slow enough to follow")),
         breech_per_s: (3.0, Taste("moving parts: a breech opens faster than a hatch")),
         engine_turns_per_s: (0.6, Taste("moving parts: the crank turns slowly enough for the eye to follow its gear")),
+        shell_from_m: (0.7, Taste("moving parts: the next shell sets out so far behind its seat, its nose at the breech and its base under the roof")),
+        shell_tipped_degrees: (22.0, Taste("moving parts: and with its base so much higher, over what guards the crew from the breech, and level once it is in")),
+        shell_in_share: (0.35, Taste("moving parts: it goes in during the last of the time the breech stands open, in one push")),
+    ),
+    racks: (
+        turned_degrees: (137.5, Taste("racks: each shell lies so much further round than the one before it, so that no two neighbours show one side")),
     ),
     card: (
         width_px: (318.0, Taste("card: lines of eight to ten words")),

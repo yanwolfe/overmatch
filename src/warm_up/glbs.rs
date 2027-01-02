@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 
 use crate::assets::PresentationLoads;
+use crate::battle_mode::Lineup;
 use crate::kind::{Kind, Look, Looks};
-use crate::rounds::BodyModel;
 use crate::tank::{Proxy, proxy_of};
 use crate::tank_surface::shoe::ShoeFinish;
 use crate::tank_surface::{NAMED, TankSurfaceMaterial};
@@ -50,11 +50,15 @@ pub(crate) struct Authored {
 /// A mesh of a standing tank, and the surface it wears for the glb's material.
 type Dressed = (Authored, Option<Handle<TankSurfaceMaterial>>);
 
-/// The rounds' scenes, each asked for as what draws it live asks, so both share one load. They are
-/// in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them ([`Glbs`]) finds
-/// them whole.
+/// The scenes of the rounds the lineup's tanks fire, each asked for as what draws it live asks, so both
+/// share one load. They are in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them
+/// ([`Glbs`]) finds them whole.
 #[derive(Resource)]
-pub(super) struct Rounds(Vec<Handle<WorldAsset>>);
+pub(super) struct Rounds {
+    flying: Vec<Handle<WorldAsset>>,
+    /// As the picture of a hit draws them.
+    near: Vec<Handle<WorldAsset>>,
+}
 
 /// Load what [`Glbs`] reads.
 pub(crate) fn plugin(app: &mut App) {
@@ -66,16 +70,21 @@ pub(crate) fn plugin(app: &mut App) {
 fn request(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    lineup: Res<Lineup>,
     mut required: ResMut<PresentationLoads>,
 ) {
     let root = crate::assets::asset_root();
-    let rounds = BodyModel::shipped().iter().map(|model| {
-        crate::assets::require_file(&root, model.scene, "rounds::BodyModel");
-        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene));
-        (required.0).push((model.scene.to_owned(), scene.clone().untyped()));
+    let mut ask = |glb: &'static str| {
+        crate::assets::require_file(&root, glb, "rounds::BodyModel");
+        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(glb));
+        (required.0).push((glb.to_owned(), scene.clone().untyped()));
         scene
+    };
+    let bodies = lineup.round_bodies();
+    commands.insert_resource(Rounds {
+        flying: bodies.iter().map(|body| ask(body.flight)).collect(),
+        near: bodies.iter().map(|body| ask(body.near)).collect(),
     });
-    commands.insert_resource(Rounds(rounds.collect()));
 }
 
 /// Why [`Glbs`] finds what it reads loaded.
@@ -165,10 +174,14 @@ impl Glbs<'_> {
         })
     }
 
-    /// The rounds' scenes, one mesh of each layout and material.
-    pub(crate) fn rounds(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
-        let rounds = self.rounds.0.iter().flat_map(|round| self.scene(round));
-        one_of_each(rounds, |authored| key(meshes, authored))
+    /// The scenes of the rounds as they fly, one mesh of each layout and material.
+    pub(crate) fn flying_rounds(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
+        self.scenes(&self.rounds.flying, meshes)
+    }
+
+    /// The same of the rounds seen from close by.
+    pub(crate) fn near_rounds(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
+        self.scenes(&self.rounds.near, meshes)
     }
 
     /// One of the tanks' track shoes for each finish a belt draws them in: it lays them all out alike.
@@ -186,10 +199,12 @@ impl Glbs<'_> {
         tracks.into_iter().map(shoe).collect()
     }
 
-    /// Every mesh of `scene`.
-    fn scene(&self, scene: &Handle<WorldAsset>) -> Vec<Authored> {
-        let drawn = drawn(&self.scenes.get(scene).expect(LOADED).world);
-        drawn.into_iter().map(|(.., authored)| authored).collect()
+    /// One mesh of `scenes` of each layout and material.
+    fn scenes(&self, scenes: &[Handle<WorldAsset>], meshes: &Assets<Mesh>) -> Vec<Authored> {
+        let drawn = (scenes.iter())
+            .flat_map(|scene| drawn(&self.scenes.get(scene).expect(LOADED).world))
+            .map(|(.., authored)| authored);
+        one_of_each(drawn, |authored| key(meshes, authored))
     }
 }
 

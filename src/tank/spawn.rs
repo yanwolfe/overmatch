@@ -295,7 +295,7 @@ mod proxy_tests {
         world
             .run_system_once(move |field: crate::aim::AimField| {
                 rays.iter()
-                    .map(|&ray| field.distance(ray, max, own))
+                    .map(|&ray| field.distance(ray, 0.0, max, own))
                     .collect::<Vec<f32>>()
             })
             .expect("the aim probe runs")

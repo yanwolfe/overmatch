@@ -1042,12 +1042,26 @@ pub struct LensPlace {
     pub(crate) ahead_m: Sourced<f32>,
 }
 
+/// Where the commander's eyes are, head out of the hatch, beside the turret's node ([`TurretSpec`]), in
+/// metres: the outside camera's nearest place, which stands clear of all steel about it by its own size.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct EyesPlace {
+    /// From the turret's axis to its left, seen along its gun; negative is right of it.
+    pub(crate) left_m: Sourced<f32>,
+    /// Above the node.
+    pub(crate) up_m: Sourced<f32>,
+    /// From the turret's axis toward the gun; negative is behind it.
+    pub(crate) ahead_m: Sourced<f32>,
+}
+
 /// The Commander's view: unaided, on the orbit camera.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderSpec {
     /// Vertical field of view (degrees).
     pub(crate) field_deg: Sourced<f32>,
+    pub(crate) eyes: EyesPlace,
     /// Gates the view, as [`GunnerSpec::requires`].
     pub requires: Requirement,
 }
@@ -2708,7 +2722,7 @@ TankSpec(
         ),
         requires: [Gunner, Breech],
     )),
-    commander: (field_deg: (60.0, Fixture("view")), requires: []),
+    commander: (field_deg: (60.0, Fixture("view")), eyes: (left_m: (0.3, Fixture("eyes")), up_m: (1.5, Fixture("eyes")), ahead_m: (-0.2, Fixture("eyes"))), requires: []),
     hull_keeps_out_db: (20.0, Fixture("a hull")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),

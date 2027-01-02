@@ -367,8 +367,6 @@ fn a_round_is_dressed_from_its_authored_body_and_streak() {
     let mut app = headless_shell();
     app.add_plugins(crate::ballistics::view_plugin);
     finish_plugins(&mut app);
-    // `Startup` builds the shell scene handle and the streak mesh/material the observer clones.
-    app.update();
 
     let streaked_round = FlightEffects {
         streak: Some(StreakEmission {
@@ -2960,6 +2958,17 @@ fn armor_sandbox_boots_headless() {
     let [first_round] = guns.as_slice() else {
         panic!("the free shooter holds no range gun (or more than one)");
     };
+
+    // The first shot is drawn: every body the range gun fires is asked for before it.
+    let world = app.world();
+    let asked = &world.resource::<PresentationLoads>().0;
+    for body in world.resource::<Lineup>().round_bodies() {
+        assert!(
+            asked.iter().any(|(glb, _)| glb == body.flight),
+            "the armour sandbox asks for {} only as it is fired",
+            body.flight
+        );
+    }
 
     // The weapon clock advances one tick per fixed step, as the game's does: each range round's
     // `ShotId` names its tick.

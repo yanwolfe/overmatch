@@ -5,7 +5,7 @@ Subject: a video game's vehicle; game state only. Run in the repository's root, 
 <tank> is a folder of assets/: its sheet and its model say what the game has already. A <pack> is the tank of one year as the tank viewer's packer leaves it (tank.json, tank.bin), so page and game are made from one thing.
 
 The model: metres, Y up, nose to -Z, as <tank>.glb. Joints stand where the pack's rig has them, unturned, named as in the game. Under a joint hangs one mesh for each part and each joint a piece of it moves with, `<Part>_Inside`, `_on_<Joint>` for the joints after its first,
-and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. One shell of each round lies along +X, its base at the origin, under the round's name; where each lies is the sheet's to say.
+and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. Of a shell it draws nothing: a round has its own model (scripts/rounds/make.py), and where each lies is the sheet's to say.
 Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each of the sheet's places, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
 What is wrong stops it, with every fault named; nothing is written then."""
 import itertools, json, pathlib, re, struct, sys
@@ -235,17 +235,11 @@ def draw_parts(glb, joints, got, why_open):
     return named, count
 
 
-def lay_shells(glb, joints, pack, racks, shared):
-    """Puts in one shell of each round: {round: its triangles}, and for each group of the sheet the (round, whether no other fits) of its places."""
+def lay_shells(joints, racks, shared):
+    """The sheet's rounds, and for each group of the sheet the (round, whether no other fits) of its places."""
     rounds = {s['round'] for w in shared['weapons'].values() for s in single(w, 'stowage')}
-    ids = [k['id'] for k in racks['kinds']]; shells = {}
+    ids = [k['id'] for k in racks['kinds']]
     if set(ids) != rounds: NOTE.append(f'rounds: the racks have {sorted(ids)}, the sheet {sorted(rounds)}')
-    for g in pack.tank['meshes']:
-        if g['part'] == 'Shell' and g['kind'] in rounds: shells.setdefault(g['kind'], Shape()).add(g['shine'], *pack.placed(g, 0, 'Hull'), g['col'])
-    if lost := rounds - set(shells): BAD.append(f'no shell for {sorted(lost)}')
-    for k, shape in sorted(shells.items()):
-        glb.node(k, mesh=glb.mesh(k, shape.done()))
-        if edges := shape.loose(): BAD.append(f'{k}: {edges} edges are not closed')
     held = [group for w in shared['weapons'].values() for group in places(w)]; lies = [[] for _ in held]; drawn = [[] for _ in held]
     for p in racks['places']:
         ends = [UP @ np.array(p[k], float) - joints.place(p['on']) for k in ('base', 'nose')]
@@ -254,7 +248,7 @@ def lay_shells(glb, joints, pack, racks, shared):
     for g, (here, there) in enumerate(zip(drawn, held)):
         for n, ((on, *ends), (node, *own)) in enumerate(zip(here, there)):
             if on != node or np.abs(np.array(ends) - np.array(own, float)).max() > 1e-4: BAD.append(f'the place {n} of group {g} is not where the sheet has it')
-    return {k: s.triangles for k, s in sorted(shells.items())}, lies
+    return sorted(rounds), lies
 
 
 def say(packs, got, named, shells, said):
@@ -265,7 +259,7 @@ def say(packs, got, named, shells, said):
         for g in tank['meshes']:
             if g['layer'] != 'round' and 'with' not in g: groups.setdefault(g['part'], set()).add(g['group'])
         for p, w in tank['parts'].items():
-            pieces = [[k] for k in sorted(shells)] if p == 'Shell' else [sorted(got[y][1].get(p, set())) + sorted(named[y].get(p, set()))]
+            pieces = [[k] for k in shells] if p == 'Shell' else [sorted(got[y][1].get(p, set())) + sorted(named[y].get(p, set()))]
             if not any(pieces): BAD.append(f'{y}: {p} has words and nothing to see'); continue
             if not (w.get('line') or w.get('card')): BAD.append(f'{y}: {p} does not say what it is: give it a line or a card')
             layers = [LAYERS[g] for g in LAYERS if g in {*groups[p], *w.get('also', [])}]
@@ -389,7 +383,7 @@ def main():
     may_open = {k: v for p in packs for k, v in p.tank['open'].items()}; crew = {g['part'] for p in packs for g in p.tank['meshes'] if g['group'] == 'crew'}
     if cut := sorted({*may_open} - crew): BAD.append(f'show.OPEN: {cut} are not of the crew, the one layer that the Garage never cuts')
     named, count = draw_parts(glb, joints, got, may_open)
-    shells, lies = lay_shells(glb, joints, packs[0], racks, sheet['shared']); count |= shells
+    shells, lies = lay_shells(joints, racks, sheet['shared'])
     parts, cards = entries(say(packs, got, named, shells, said), game, years)
     moves = moving(packs, joints, game)
     files = {'inside.glb': glb.bytes(), 'inside.ron': own_file(better, lies, moves).encode(), 'words.ron': words_file(parts, cards).encode()}

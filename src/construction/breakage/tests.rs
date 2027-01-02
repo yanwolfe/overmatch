@@ -687,11 +687,20 @@ fn what_flies_down_an_opening_meets_nothing() {
             .map_or(f32::MAX, |met| met.distance)
     };
     assert!(blown(origin) > far && (blown(wall) - 0.5).abs() < 1e-3);
+    // The eye goes where a line does, the sign for a round's way where the whole round does.
+    let rim = origin + side * 0.9 * bored;
     let sight = move |field: crate::aim::AimField| {
-        [origin, wall].map(|from| field.distance(Ray3d::new(from, dir), far, Entity::PLACEHOLDER))
+        let met =
+            |from, radius| field.distance(Ray3d::new(from, dir), radius, far, Entity::PLACEHOLDER);
+        let ways = [(rim, 0.0), (ways[1], round), (wall, 0.0), (rim, round)];
+        ways.map(|(from, radius)| met(from, radius))
     };
-    let [open, shut] = app.world_mut().run_system_once(sight).unwrap();
-    assert!(open == far && (shut - 0.5).abs() < 1e-3, "{open} {shut}");
+    let met = app.world_mut().run_system_once(sight).unwrap();
+    assert!(met[..2].iter().all(|&open| open == far), "{met:?}");
+    assert!(
+        met[2..].iter().all(|shut| (shut - 0.5).abs() < 1e-3),
+        "{met:?}"
+    );
 }
 
 /// THE RECORD A REPLICA DERIVES FROM IS THE AUTHORITY'S STATE: the laws run on the authority's

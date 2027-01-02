@@ -34,6 +34,7 @@ use super::shade::{Shade, ShadeMaterial};
 use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Choice, Garage, REST, Step};
+use crate::assets::{PresentationLoads, required_loaded};
 use crate::bake::MeshGeometry;
 use crate::ballistics::box_classes::BoxClasses;
 use crate::battle_mode::Lineup;
@@ -92,17 +93,25 @@ fn garage_app() -> App {
     app
 }
 
-/// Update until every tank of the lineup has its look and the room's file is read, and ask for the
+/// Update until every tank of the lineup has its look, the room's file is read and every other glb the
+/// loading screen waits for is there, which a rig reads as it stands (`warm_up::Glbs`), and ask for the
 /// start screen.
 fn open_garage(app: &mut App) {
     let started = Instant::now();
+    let glbs_are_there = |world: &World| {
+        let server = world.resource::<AssetServer>();
+        let asked = world.resource::<PresentationLoads>().0.iter();
+        (asked.filter(|(path, _)| path.ends_with(".glb")))
+            .all(|(path, load)| required_loaded(server, path, load.id()))
+    };
     app.update();
     while !(app.world().resource::<Looks>().all_made()
-        && app.world().contains_resource::<Building>())
+        && app.world().contains_resource::<Building>()
+        && glbs_are_there(app.world()))
     {
         assert!(
             started.elapsed() < BOOT_DEADLINE,
-            "a tank's view glb or the room's has not landed"
+            "a view glb of a tank or a round, or the room's, has not landed"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
         app.update();

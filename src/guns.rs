@@ -31,7 +31,8 @@
 //! ammunition table, or one naming a round twice; a row naming no round; a row whose round the force
 //! law cannot state at its speed ([`RoundFacts::fired_at`]); a row whose round has no positive finite
 //! launched mass, or whose speed is not positive and finite, which leaves its shot no muzzle energy,
-//! naming the round's file or the row; a row whose powder leaves no blast behind its shell. And for
+//! naming the round's file or the row; a row whose powder leaves no blast behind its shell; a round of a
+//! `Single` gun without a drawn body, which the player would see neither fly nor lie in a rack. And for
 //! the registry as a whole: a round no gun's table lists, which no shot could ever fire.
 //!
 //! [`RoundFacts::fired_at`]: crate::rounds::RoundFacts::fired_at
@@ -229,6 +230,12 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
             let facts = rounds
                 .get(&round_key)
                 .map_err(|err| format!("ammunition: {err}"))?;
+            if mechanism == Mechanism::Single && facts.effects.body.is_none() {
+                return Err(format!(
+                    "ammunition {round_key:?}: assets/rounds/{round_key}.round.ron's `effects.body` is \
+                     None, and a round loaded by itself is seen — name its model"
+                ));
+            }
             let speed = row.muzzle_speed.0;
             let energy =
                 MuzzleEnergy::of(facts.launched_mass(), speed).map_err(|err| match err {
@@ -422,10 +429,11 @@ mod tests {
             .expect("the fixture rounds load")
     }
 
-    /// A gun file of name `name`, calibre `caliber` and ammunition `rows` (`(round, speed)`), a
-    /// single-shot silent gun, each value with a fixture provenance.
+    /// A gun file of name `name`, calibre `caliber` and ammunition `rows` (`(round, speed)`), fed by a
+    /// belt, since the fixture round draws no body, each value with a fixture provenance.
     fn gun_file(name: &str, caliber: &str, rows: &[(&str, &str)]) -> String {
-        gun_file_with(name, caliber, rows, "Single")
+        let belt = r#"Automatic(cyclic_rpm: (600.0, Fixture("x")))"#;
+        gun_file_with(name, caliber, rows, belt)
     }
 
     /// [`gun_file`] with mechanism `mechanism` as authored.
@@ -598,9 +606,10 @@ mod tests {
     /// Each refusal of one gun file names the gun and the field: no name or an undrawable one, a
     /// calibre not finite and positive, a cyclic rate of no time or under a step, an empty table, a row
     /// naming no round, a round outside the force law's domain at its speed, a powder charge its
-    /// shell outweighs, a speed or a cyclic rate without provenance and a round listed twice. Every
-    /// one would otherwise hand the shot a round it cannot state, a blast of no size, a belt with no
-    /// cyclic interval, or a gun nobody can show.
+    /// shell outweighs, a round loaded by itself that draws no body, a speed or a cyclic rate without
+    /// provenance and a round listed twice. Every one would otherwise hand the shot a round it cannot
+    /// state, a blast of no size, a belt with no cyclic interval, a shell nobody sees, or a gun nobody can
+    /// show.
     #[test]
     fn a_gun_that_cannot_fire_or_be_shown_is_refused() {
         let rounds = fixture_rounds(&["Probe"]);
@@ -608,8 +617,6 @@ mod tests {
         load(gun_file("Gun Mk. 1", "0.05", &[("Probe", "700.0")])).expect("the fixture gun loads");
         let belt =
             |mechanism: &str| gun_file_with("Gun Mk. 1", "0.05", &[("Probe", "700.0")], mechanism);
-        load(belt(r#"Automatic(cyclic_rpm: (600.0, Fixture("x")))"#))
-            .expect("the fixture belt gun loads");
         for (text, word) in [
             (
                 with_muzzle(
@@ -641,6 +648,7 @@ mod tests {
                     .replace("powder_kg: (3.0", "powder_kg: (0.1"),
                 "powder_kg",
             ),
+            (belt("Single"), "effects.body"),
             (
                 belt(r#"Automatic(cyclic_rpm: (0.0, Fixture("x")))"#),
                 "cyclic_rpm",
