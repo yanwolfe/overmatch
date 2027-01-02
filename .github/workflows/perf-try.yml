@@ -1,0 +1,99 @@
+name: Perf build (never merged)
+on:
+  push:
+    branches: [try/perf-*]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_PERF_STRIP: "false"
+  CARGO_PROFILE_PERF_DEBUG: limited
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: server, os: ubuntu-24.04, shas: 1c3d61262 1c4d2ca51 f91fbd508}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+          fetch-depth: 0
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+      - uses: ./.github/actions/rust-toolchain
+      - if: matrix.side == 'server'
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || true
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev llvm linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.kptr_restrict=0
+      - env:
+          RUSTFLAGS: ${{ matrix.side == 'server' && '-C target-cpu=x86-64-v3 -C force-frame-pointers=yes -C symbol-mangling-version=v0' || '' }}
+          FEATURES: ${{ matrix.side == 'client' && 'bevy/trace_chrome' || '' }}
+        run: |
+          set -o pipefail
+          git diff f91fbd508 HEAD -- src > "$RUNNER_TEMP/tri.patch"
+          git worktree add --detach "$RUNNER_TEMP/build" HEAD
+          cd "$RUNNER_TEMP/build"
+          for short in ${{ matrix.shas }}; do
+            sha=$(git rev-parse $short)
+            git reset --hard --quiet; git switch --detach --quiet "$sha"; git apply "$RUNNER_TEMP/tri.patch"
+            cargo build --locked --profile perf --features "$FEATURES" --bin overmatch --bin overmatch-server 2>&1 | tail -n 3
+            mkdir -p "$RUNNER_TEMP/bins/$sha"
+            cp target/perf/overmatch target/perf/overmatch-server "$RUNNER_TEMP/bins/$sha/"
+            ls -l "$RUNNER_TEMP/bins/$sha"; date -u
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "bins-${{ matrix.side }}", path: "${{ runner.temp }}/bins", retention-days: 3, compression-level: 3}
+      - run: |
+          df -h .; rm -r "${RUNNER_TEMP:?}/build/target"
+          for sha in $(ls "$RUNNER_TEMP/bins"); do mkdir -p "$RUNNER_TEMP/arms/$sha"; mv "$RUNNER_TEMP/bins/$sha" "$RUNNER_TEMP/arms/$sha/bins"; git worktree add --detach "$RUNNER_TEMP/arms/$sha/tree" $sha 2>&1 | tail -1; done; df -h .
+          lscpu | grep 'Model name'
+      - run: |
+          cat > keep.py <<'PY'
+          # keep.py DIR ROUNDS <landings.py words>: runs landings.py, keeps every run's call chains as sampled
+          import gzip, json, pathlib, sys
+          sys.path.insert(0, "scripts/perf")
+          import landings as l
+          old, n, keep = l.by_system, [0], pathlib.Path(sys.argv.pop(1))
+          l.ROUNDS = int(sys.argv.pop(1)); keep.mkdir(parents=True, exist_ok=True)
+          def by(chains):
+              n[0] = len(list(keep.iterdir())) + 1
+              with gzip.open(keep / f"{n[0]:03}.json.gz", "wt") as f: f.write(json.dumps([[list(c), k] for c, k in chains.items()]))
+              return old(chains)
+          l.by_system = by
+          # The tree before the valley reads a workload's tanks in other words: it drives its own file, on the turn's trajectory.
+          new = l.drive
+          def drive(scene, turn, arm, held, out):
+              command = new(scene, turn, arm, held, out)
+              words = json.loads((arm.tree / f"scripts/aws/drive/{scene.workload}.json").read_text())
+              if "server_script" in words:
+                  if scene.drive:
+                      assert "Shuttle(reach_m: 20, hold_m_s: 4.17)" in words["server_script"]
+                      words["server_script"] = words["server_script"].replace("Shuttle(reach_m: 20, hold_m_s: 4.17)", scene.drive)
+                  (out / "workload.json").write_text(json.dumps(words | dict(nudges_m=l.NUDGES)))
+              return command
+          l.drive = drive
+          l.main()
+
+          PY
+          python3 keep.py "$RUNNER_TEMP/chains" 3 measure server "$RUNNER_TEMP/arms/$(git rev-parse 1c4d2ca51)" "$RUNNER_TEMP/arms/$(git rev-parse 1c3d61262)=moving,battle,rest,house" --out "$RUNNER_TEMP/out/1c4d2ca51"
+          python3 keep.py "$RUNNER_TEMP/chains" 3 measure server "$RUNNER_TEMP/arms/$(git rev-parse f91fbd508)" "$RUNNER_TEMP/arms/$(git rev-parse 1c4d2ca51)=battle,rest,moving,house" --out "$RUNNER_TEMP/out/f91fbd508"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: out-server, path: "${{ runner.temp }}/out/**/*.json", retention-days: 5, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: logs-server, path: "${{ runner.temp }}/out/**/server.log", retention-days: 5, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: chains-server, path: "${{ runner.temp }}/chains", retention-days: 5, if-no-files-found: ignore}
