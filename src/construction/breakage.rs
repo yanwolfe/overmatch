@@ -2635,19 +2635,31 @@ fn owner_geometry(
     deposit: &RawDeposit,
     stages: Option<&Stages>,
 ) -> OwnerGeometry {
-    let kind = &breakage.kind;
-    let (lo, hi) = kind.bounds();
-    let bounds = Block::cuboid(lo, hi);
-    let spall: Vec<(&RayDeposit, Vec3)> = (deposit.rays.iter())
+    let mut spall = (deposit.rays.iter())
         .filter(|ray| ray.energy > 0.0 && frame.may_hold(ray.end, STOP_TOLERANCE_M))
         .map(|ray| (ray, frame.local(ray.end)))
-        .filter(|(_, end)| bounds.outside(*end) <= STOP_TOLERANCE_M)
-        .collect();
-    let burst: Vec<(usize, Vec3, Vec3, f32)> = (deposit.burst.iter())
+        .peekable();
+    let mut burst = (deposit.burst.iter())
         .flat_map(|burst| {
             let from = frame.local(burst.at);
             (burst.rays_to(frame)).map(move |(ray, way, reach)| (ray, from, way, reach))
         })
+        .peekable();
+    if spall.peek().is_none() && burst.peek().is_none() {
+        // So lie most of a map's constructions, and a bounding block costs a hull.
+        return OwnerGeometry {
+            root,
+            field: Vec::new(),
+            burst: Vec::new(),
+        };
+    }
+    let kind = &breakage.kind;
+    let (lo, hi) = kind.bounds();
+    let bounds = Block::cuboid(lo, hi);
+    let spall: Vec<(&RayDeposit, Vec3)> = spall
+        .filter(|(_, end)| bounds.outside(*end) <= STOP_TOLERANCE_M)
+        .collect();
+    let burst: Vec<(usize, Vec3, Vec3, f32)> = burst
         .filter(|&(_, from, way, _)| bounds.span(from, way).is_some())
         .collect();
     if let Some(stages) = stages {
