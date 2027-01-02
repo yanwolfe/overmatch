@@ -3615,12 +3615,14 @@ pub(crate) mod tests {
     /// drawn about another origin. Mutant: an offset left out, and a fallen wall's holes cut through its bricks.
     #[test]
     fn a_wall_s_units_lie_where_its_faces_show_them() {
-        let kind = bare_house();
-        let (e, chunks) = chunked_element(&kind);
-        let look = ElementLook::of(&kind, e);
-        let p = kind.baked_centroid(chunks.start);
+        let kind = shipped_house();
+        let c = (0..kind.layout.blocks.len())
+            .find(|&c| kind.layout.laid_of_units(c))
+            .expect("the shipped house is of brick");
+        let look = ElementLook::of(&kind, usize::from(kind.layout.element_of[c]));
+        let p = kind.baked_centroid(c);
         for origin in [Vec3::ZERO, Vec3::new(0.7, 1.1, -0.4)] {
-            let [run, up, into, cell, _] = laid(&kind, chunks.start, origin);
+            let [run, up, into, cell, _] = laid(&kind, c, origin);
             let place = [run, up, into].map(|axis| axis.truncate().dot(p - origin) + axis.w);
             let units = relief::units("brick").expect("brick is laid in units");
             let want = [
