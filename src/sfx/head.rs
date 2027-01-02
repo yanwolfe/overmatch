@@ -232,6 +232,10 @@ impl Heard {
         }
     }
 
+    pub(super) fn toward(&self) -> Vec3 {
+        self.toward
+    }
+
     /// Nothing of what it was told is left to hear.
     pub(super) fn rests(&self) -> bool {
         let silent = |samples: &[f32]| samples.iter().all(|x| x.abs() < super::hearing::SILENT);

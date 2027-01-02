@@ -482,6 +482,15 @@ impl AudioNode for TankNode {
     }
 }
 
+/// Resolution: parts nearer to each other than the first of these, as the ear sees them, go through the head
+/// as one sound, and part again past the second, as cosines. The sharpest ears tell two places straight
+/// ahead apart from about 1 degree on, and at the side far less (A. W. Mills, "On the minimum audible
+/// angle", 1958, https://doi.org/10.1121/1.1909553). A way through the head costs more than all else that is
+/// done to a part. Between 1 and 2 degrees what has joined stays, or a tank that trembles on its springs
+/// would part and join all the time.
+const JOINS: f32 = 0.999_847_7;
+const PARTS_AGAIN: f32 = 0.999_390_8;
+
 /// A part that sounds, from block to block.
 struct Sounding {
     level: Glides,
@@ -490,8 +499,10 @@ struct Sounding {
     seat: SvfState,
     seat_lets: (f32, SvfCoeff),
     air: f32,
-    /// None of one that comes from nowhere.
-    head: Option<head::Heard>,
+    /// Where it is from the ears. None of one that comes from nowhere.
+    toward: Option<Vec3>,
+    /// The part whose way through the head it takes, its own or another's. None before its first.
+    way: Option<usize>,
 }
 
 impl Default for Sounding {
@@ -502,7 +513,8 @@ impl Default for Sounding {
             seat: SvfState::default(),
             seat_lets: (0.0, lets(OPEN_HZ)),
             air: 0.0,
-            head: None,
+            toward: None,
+            way: None,
         }
     }
 }
@@ -515,7 +527,11 @@ struct Tank {
     node: TankNode,
     /// None of one that is silent.
     parts: [Option<Sounding>; PARTS],
-    alone: Vec<f32>,
+    /// The ways through the head, by the part that leads each. None where nothing is left to hear.
+    ways: [Option<head::Heard>; PARTS],
+    /// Each part's sound as it comes to the ears, one behind the other.
+    come: Vec<f32>,
+    sum: Vec<f32>,
     bench: Bench,
 }
 
@@ -524,66 +540,124 @@ impl Tank {
         Self {
             node,
             parts: [(); PARTS].map(|()| None),
-            alone: vec![0.0; most_frames],
+            ways: [(); PARTS].map(|()| None),
+            come: vec![0.0; PARTS * most_frames],
+            sum: vec![0.0; most_frames],
             bench: Bench::new(most_frames),
         }
     }
 
     /// Adds every part to what the `ears` have and to what the hull answers. Whether any sounded.
     fn hear(&mut self, inputs: &[&[f32]], ears: &mut [&mut [f32]; EARS], room: &mut [f32]) -> bool {
-        let (law, air_dulls) = (&mix().engine, mix().air_dulls_hz_m.0.0);
-        let mut any = false;
+        let frames = room.len();
         for (n, sound) in inputs.iter().enumerate() {
-            let sounds = sound.iter().any(|sample| *sample != 0.0);
-            if !sounds && self.parts[n].is_none() {
+            self.come(n, sound, room);
+        }
+        // Of each part its way until now and its way from now on.
+        let mut ways = [(None, None); PARTS];
+        for (n, way) in ways.iter_mut().enumerate() {
+            let Some(part) = &self.parts[n] else {
+                continue;
+            };
+            let now = part.toward.map(|toward| self.way(n, toward));
+            *way = (part.way, now);
+            self.parts[n].as_mut().expect("it sounds").way = now;
+        }
+        let mut any = false;
+        for (n, come) in self.come.chunks(frames).take(PARTS).enumerate() {
+            // Whole in both ears.
+            if self.parts[n]
+                .as_ref()
+                .is_some_and(|part| part.toward.is_none())
+            {
+                any = true;
+                for ear in ears.iter_mut() {
+                    (ear.iter_mut().zip(come)).for_each(|(out, sample)| *out += sample);
+                }
+            }
+        }
+        for (lead, way) in self.ways.iter_mut().enumerate() {
+            let sum = &mut self.sum[..frames];
+            sum.fill(0.0);
+            let mut takes = false;
+            for ((was, now), come) in ways.iter().zip(self.come.chunks(frames)) {
+                let share = |way: &Option<usize>| f32::from(*way == Some(lead));
+                // It goes over from one way to the other within the block.
+                let shares = [share(&was.or(*now)), share(now)];
+                if shares == [0.0; 2] {
+                    continue;
+                }
+                takes = true;
+                for (sum, (sample, share)) in sum.iter_mut().zip(along(come, shares)) {
+                    *sum += sample * share;
+                }
+            }
+            if !takes && way.is_none() {
                 continue;
             }
             any = true;
-            let heard = self.node.parts[n];
-            let from = self.node.place(heard.from);
-            let frames = sound.len();
-            let part = self.parts[n].get_or_insert_default();
-            let (db, hz) = heard.let_through(self.node.own, self.node.inside);
-            let from_m = from.map_or(0.0, Vec3::length);
-            let level = db_to_amp(db) * fallen(from_m, law.near_m.0.0, law.far_falls.0.0);
-            let levels = part.level.to(level, frames);
-            let [_, highest] = part.highest.to(hz.ln(), frames);
-            // Settled, it is as good as where it goes.
-            if (highest - part.seat_lets.0.ln()).abs() > 1e-3 {
-                part.seat_lets = (highest.exp(), lets(highest.exp()));
-            }
-            let alone = &mut self.alone[..frames];
-            let mut loudest: f32 = 0.0;
-            for (n, (sample, level)) in along(sound, levels).enumerate() {
-                if heard.in_the_room {
-                    room[n] += sample * level * FRAC_1_SQRT_2;
-                }
-                alone[n] = part.seat.process(sample * level, &part.seat_lets.1);
-                loudest = loudest.max(alone[n].abs());
-            }
-            lows_of(alone, &mut part.air, air_dulls / from_m.max(1.0));
-            match from.map(toward) {
-                Some(toward) => {
-                    (part.head.get_or_insert_with(|| head::Heard::new(toward))).hear(
-                        alone,
-                        toward,
-                        &mut self.bench,
-                        ears,
-                    );
-                }
-                // Whole in both.
-                None => {
-                    for ear in ears.iter_mut() {
-                        (ear.iter_mut().zip(&*alone)).for_each(|(out, sample)| *out += sample);
-                    }
-                }
-            }
-            let rests = part.head.as_ref().is_none_or(head::Heard::rests);
-            if !sounds && rests && loudest.max(part.air.abs()) < SILENT {
-                self.parts[n] = None;
+            let leads = self.parts[lead].as_ref().and_then(|part| part.toward);
+            let head = way.get_or_insert_with(|| {
+                head::Heard::new(leads.expect("a part that leads a way is somewhere"))
+            });
+            // What is left of a way whose part has fallen silent ends where that was.
+            let toward = leads.unwrap_or_else(|| head.toward());
+            head.hear(sum, toward, &mut self.bench, ears);
+            if !takes && head.rests() {
+                *way = None;
             }
         }
         any
+    }
+
+    /// The way through the head of the `n`th part, `toward` which it is: its own, or that of one before it
+    /// that is as good as there.
+    fn way(&self, n: usize, toward: Vec3) -> usize {
+        let apart = |lead: usize| {
+            let part = self.parts[lead].as_ref()?;
+            (part.way == Some(lead)).then(|| part.toward.expect("it has a way").dot(toward))
+        };
+        let was = self.parts[n].as_ref().and_then(|part| part.way);
+        (was.filter(|&was| was < n && apart(was).is_some_and(|near| near > PARTS_AGAIN)))
+            .or_else(|| (0..n).find(|&lead| apart(lead).is_some_and(|near| near > JOINS)))
+            .unwrap_or(n)
+    }
+
+    /// Puts the `n`th part's `sound`, as it comes to the ears, in its place in `come`, and adds to what the
+    /// hull answers.
+    fn come(&mut self, n: usize, sound: &[f32], room: &mut [f32]) {
+        let (law, air_dulls) = (&mix().engine, mix().air_dulls_hz_m.0.0);
+        let frames = sound.len();
+        let come = &mut self.come[n * frames..][..frames];
+        let sounds = sound.iter().any(|sample| *sample != 0.0);
+        if !sounds && self.parts[n].is_none() {
+            return;
+        }
+        let heard = self.node.parts[n];
+        let from = self.node.place(heard.from);
+        let part = self.parts[n].get_or_insert_default();
+        part.toward = from.map(toward);
+        let (db, hz) = heard.let_through(self.node.own, self.node.inside);
+        let from_m = from.map_or(0.0, Vec3::length);
+        let level = db_to_amp(db) * fallen(from_m, law.near_m.0.0, law.far_falls.0.0);
+        let levels = part.level.to(level, frames);
+        let [_, highest] = part.highest.to(hz.ln(), frames);
+        // Settled, it is as good as where it goes.
+        if (highest - part.seat_lets.0.ln()).abs() > 1e-3 {
+            part.seat_lets = (highest.exp(), lets(highest.exp()));
+        }
+        let mut loudest: f32 = 0.0;
+        for (n, (sample, level)) in along(sound, levels).enumerate() {
+            if heard.in_the_room {
+                room[n] += sample * level * FRAC_1_SQRT_2;
+            }
+            come[n] = part.seat.process(sample * level, &part.seat_lets.1);
+            loudest = loudest.max(come[n].abs());
+        }
+        lows_of(come, &mut part.air, air_dulls / from_m.max(1.0));
+        if !sounds && loudest.max(part.air.abs()) < SILENT {
+            self.parts[n] = None;
+        }
     }
 }
 
@@ -816,6 +890,56 @@ mod tests {
                 assert!(heard.distance(ought) < 1e-3, "{heard}, not {ought}");
             }
         }
+    }
+
+    /// WHAT LIES TOGETHER TO THE EAR IS HEARD AS ONE SOUND, AND NOBODY HEARS IT JOIN OR PART: a tank far off
+    /// costs one way through the head, a near one many, and a tank that comes nearer makes no step in the
+    /// sound. Mutants: parts that join at once, or jump from way to way; one that joins what has joined
+    /// another; a tank whose parts never join.
+    #[test]
+    fn what_lies_together_is_heard_as_one() {
+        let kind = shipped_kinds().next().unwrap();
+        let of = |far_m: f32| TankNode {
+            at: Vec3::new(0.3, -0.05, -1.0) * far_m,
+            own: true,
+            ..TankNode::of(kind)
+        };
+        let ways = |tank: &Tank| tank.ways.iter().flatten().count();
+        let places = due(kind);
+        let tone: Vec<f32> = (0..BLOCK * 400)
+            .map(|n| (n as f32 * 300.0 * TAU / rate()).sin())
+            .collect();
+        let (mut tank, silence) = (Tank::new(of(8.0), BLOCK), [0.0; BLOCK]);
+        let (mut counts, mut last, mut roughest) = (Vec::new(), [[0.0; 2]; EARS], 0.0_f32);
+        // Fixture: out to 400 m and back, past every angle at which two parts join or part.
+        for (n, block) in tone.chunks(BLOCK).enumerate() {
+            let there = 1.0 - (n as f32 / 200.0 - 1.0).abs();
+            tank.node = of(8.0 * 50.0_f32.powf(there));
+            let mut inputs = [&silence[..]; PARTS];
+            for (input, _) in &places {
+                inputs[*input] = block;
+            }
+            let [mut left, mut right] = [[0.0; BLOCK]; EARS];
+            tank.hear(&inputs, &mut [&mut left, &mut right], &mut [0.0; BLOCK]);
+            counts.push(ways(&tank));
+            for (last, ear) in last.iter_mut().zip([left, right]) {
+                let run: Vec<f32> = last.iter().chain(&ear).copied().collect();
+                let loud = ear.iter().fold(1e-9, |loud: f32, x| loud.max(x.abs()));
+                if n > 1 {
+                    let bends = run.windows(3).map(|x| (x[2] - 2.0 * x[1] + x[0]).abs());
+                    roughest = roughest.max(bends.fold(0.0, f32::max) / loud);
+                }
+                *last = [ear[BLOCK - 2], ear[BLOCK - 1]];
+            }
+        }
+        let (near, far) = (counts[2], counts[200]);
+        assert!(near > 6 && far == 1, "{near} near, {far} far");
+        // The tone's own bend.
+        let bend = (300.0 * TAU / rate()).powi(2);
+        assert!(
+            roughest < 1.5 * bend,
+            "{roughest}, and the tone bends by {bend}"
+        );
     }
 
     /// A part that has fallen silent costs nothing, and the tank's node sleeps with the last of them.
