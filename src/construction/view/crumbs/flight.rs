@@ -216,12 +216,14 @@ impl Scene<'_> {
             if !calm {
                 flight.calm_s = 0.0;
             }
-            // It rests in no other, and on none that may still go; but two do not each wait for the other for ever.
+            // It rests in no other, and on none that may still go; but two do not each wait for the other for ever, and
+            // one between others that hold it is wedged: were it free it would come out of them faster.
+            let wedged = late && flight.velocity.length() < (RESTS_M - SLOP_M) * EASES_PER_S;
             let waits = |contact: &Contact| {
                 if contact.moves() {
                     contact.normal.y > BEARING_COS && !late
                 } else {
-                    contact.bit && contact.deep > RESTS_M
+                    contact.bit && contact.deep > RESTS_M && !wedged
                 }
             };
             if borne && (flight.calm_s > CALM_S || late) && !contacts.iter().any(waits) {
