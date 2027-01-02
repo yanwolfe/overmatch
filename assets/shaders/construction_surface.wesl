@@ -216,7 +216,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
 
     // The wood of the wall, along its grain and across it; on the end of a splinter, over that end.
     let wall_grain = select(
-        vec2(wall_place.x, wall_way.z * wall_place.y - wall_way.y * wall_place.z),
+        vec2(wall_place.x, select(wall_place.y, wall_place.z, abs(wall_way.y) > abs(wall_way.z))),
         wall_place.yz,
         abs(wall_way.x) > 0.7);
 

@@ -131,6 +131,13 @@ struct Torn {
     light: f32,
 }
 
+// The share of a bared joint that mortar still covers `at` a place along it, m: in patches as large as a unit is
+// high, which crumble at their edges.
+fn bedded_at(laid: Laid, at: vec2<f32>) -> f32 {
+    let patches = noise_at(at / laid.course_m).x + 0.35 * noise_at(at / (0.2 * laid.course_m) + 3.1).x;
+    return smoothstep(-0.35, 0.35, patches + 2.0 * surface.bedded_share - 1.0);
+}
+
 // What shows at `place`, on a side of the matter that faces `way`, both along its axes. `crushed` where a
 // round or a burst ground it, which leaves no face of a unit. `joint_m` is how wide its joints are, and a pixel
 // spans `footprint` m. For matter laid of units.
@@ -152,21 +159,21 @@ fn torn_at(laid: Laid, place: vec3<f32>, way: vec3<f32>, crushed: bool, joint_m:
     let from_joint = 0.5 * size - abs(off);
     let blur = max(footprint, 1e-4);
     let at_joint = 1.0 - smoothstep(vec3(0.5 * joint_m - blur), vec3(0.5 * joint_m + blur), from_joint);
-    // What is left of its bed on a unit that came out whole.
-    let patch_m = 0.3 * laid.course_m;
-    let bedded = smoothstep(-0.1, 0.3, noise_at(place.xz / patch_m + 9.1 * own).x + 2.0 * surface.bedded_share - 1.0);
     let side = abs(way);
+    // What is left of its bed on a unit that came out whole, along the two axes that the side runs along.
+    let on_side = select(select(place.xy, place.xz, side.y > side.z), place.zy, side.x > max(side.y, side.z));
+    let bedded = bedded_at(laid, on_side + own);
     if crushed {
         torn.picture = middle.xy + 0.5 * off.zy;
         torn.core = 1.0;
-        torn.mortar = max(at_joint.x, max(at_joint.y, at_joint.z));
+        // A joint shows where the break crosses it, and no line of it where the break runs along it.
+        let across = at_joint * (1.0 - side * side);
+        torn.mortar = max(across.x, max(across.y, across.z));
     } else if side.x > side.y && side.x > side.z {
         // An end: of a whole unit at its joint, else where it broke.
         torn.picture = middle.xy + vec2(0.9 * off.z, off.y);
         torn.core = smoothstep(0.0, 0.5 * joint_m, from_joint.x - 0.5 * joint_m);
-        let on_end = smoothstep(
-            -0.1, 0.3, noise_at(place.zy / patch_m + 5.3 * own).x + 2.0 * surface.bedded_share - 1.0);
-        torn.mortar = max(at_joint.y, (1.0 - torn.core) * on_end);
+        torn.mortar = max(at_joint.y, (1.0 - torn.core) * bedded);
     } else if side.y > side.z {
         torn.picture = middle.xy + vec2(off.x, off.z * 0.8 * laid.course_m / laid.leaf_m);
         torn.core = 0.0;
