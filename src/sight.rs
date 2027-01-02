@@ -391,7 +391,6 @@ mod tests {
                     tank.insert(DrawnAsMet {
                         standings: default(),
                         scope: VisualScope::WORLD_EFFECT,
-                        cut: None,
                     });
                 } else {
                     tank.remove::<DrawnAsMet>();

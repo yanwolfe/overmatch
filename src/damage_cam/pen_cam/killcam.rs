@@ -31,9 +31,7 @@
 
 use bevy::prelude::*;
 
-use super::plan::Plan;
-use super::stage;
-use super::timeline::{self, CornerKind};
+use super::timeline::{self, Pace};
 use super::{Showing, Surface};
 use crate::overlay::Overlay;
 use crate::spec::TankSpec;
@@ -117,13 +115,11 @@ impl Beat {
     }
 }
 
-/// The lesson's length (real seconds) for the record of `plan`: until the record has settled in
-/// the glass at [`LESSON_RATE`] ([`stage::pace`]) and held [`LESSON_HOLD_S`] on it, never under
-/// [`LESSON_S`]; that minimum when the stage has no plan to draw.
-pub fn lesson_length(plan: Option<&Plan>) -> f32 {
-    plan.map_or(LESSON_S, |plan| {
-        let settle = stage::pace(plan, CornerKind::Glass).settle;
-        LESSON_S.max(settle / LESSON_RATE + LESSON_HOLD_S)
+/// The lesson's length (real seconds) for a record of `pace`: until it has settled at [`LESSON_RATE`] and held
+/// [`LESSON_HOLD_S`] on it, never under [`LESSON_S`]; that minimum without a record the stage can draw.
+pub fn lesson_length(pace: Option<&Pace>) -> f32 {
+    pace.map_or(LESSON_S, |pace| {
+        LESSON_S.max(pace.hold / LESSON_RATE + LESSON_HOLD_S)
     })
 }
 
@@ -182,17 +178,15 @@ impl Beats {
 /// The turn index the lesson's stage is keyed by: no corner turn has it.
 const LESSON_TURN: usize = usize::MAX - 1;
 
-/// The stage's record and clock in the lesson: the glass, drawn on the world.
-pub fn lesson_showing(beats: Beats, t: f32, record: usize) -> Option<Showing> {
+/// The stage's record and clock in the lesson, drawn on the world, in which its own frame is `frame`.
+pub fn lesson_showing(beats: Beats, t: f32, record: usize, frame: Transform) -> Option<Showing> {
     beats.lesson_c(t).map(|c| Showing {
         record,
         turn: LESSON_TURN,
-        kind: CornerKind::Glass,
         c,
         opacity: 1.0,
         scale: 1.0,
-        remaining: 1.0,
-        surface: Surface::World,
+        surface: Surface::World(frame),
     })
 }
 
@@ -243,7 +237,7 @@ impl Rig {
         if reduce {
             0.0
         } else {
-            timeline::ORBIT_DEG_S.to_radians() * (t - beats.lesson()).max(0.0)
+            timeline::clock().orbit_deg_per_s.0.0.to_radians() * (t - beats.lesson()).max(0.0)
         }
     }
 
@@ -459,6 +453,8 @@ pub(super) fn spawn_prompt(commands: &mut Commands, fonts: &UiFonts, label: &str
 
 #[cfg(test)]
 mod tests {
+    use super::super::plan::Plan;
+    use super::super::plan::tests::Library;
     use super::*;
     use crate::camera::{ORBIT_FAR, orbit_body};
 
@@ -512,11 +508,9 @@ mod tests {
     }
 
     /// The beats run in order; the camera is captive exactly in the lesson and the killer beats;
-    /// by the lesson's end the record's corner clock is past its settle for every recorded
-    /// scenario (the nose at the span's end, a field's front at its longest reach, a component's
-    /// fill), held there [`LESSON_HOLD_S`], and the lesson is never under [`LESSON_S`]. The
-    /// records hold one that settles too late for the minimum alone, so a lesson blind to its
-    /// record fails here.
+    /// by the lesson's end every recorded scenario's end result has stood [`LESSON_HOLD_S`], and the lesson is
+    /// never under [`LESSON_S`]. The records hold one that settles too late for the minimum alone, so a lesson blind to
+    /// its record fails here.
     #[test]
     fn the_beats_run_in_order() {
         let beats = Beats {
@@ -538,13 +532,14 @@ mod tests {
         }
         assert!(beats.lesson_c(beats.killer()).is_none());
         assert_eq!(lesson_length(None), LESSON_S);
-        let library = super::super::plan::tests::Library::load();
+        let library = Library::load();
         let longer = library.records.iter().filter(|record| {
+            let pace = Pace::of(&Plan::through_glass(&record.report));
             let beats = Beats {
-                lesson_s: lesson_length(Some(&record.plan)),
+                lesson_s: lesson_length(Some(&pace)),
                 ..beats
             };
-            let settle = stage::pace(&record.plan, CornerKind::Glass).settle;
+            let settle = pace.hold;
             let held = beats.killer() - LESSON_HOLD_S + 1e-3;
             assert!(
                 beats.lesson_c(held).unwrap() >= settle,

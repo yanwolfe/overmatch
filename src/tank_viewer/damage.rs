@@ -3,12 +3,11 @@
 //! aboard, each told at the mouse with its HP and what needs it ([`needs`]).
 //!
 //! A component is a volume of the sheet as the tank's own model draws it; a shell is the body a round meets in
-//! its place (`crate::tank::stowed`). A tank on view is whole; one in a battle, or in the picture of a hit, is drawn as it
-//! stands ([`live`]), and may be cut ([`cut`]).
+//! its place (`crate::tank::stowed`). A tank on view is whole; one in a battle is drawn as it stands
+//! ([`live`]).
 
 use std::collections::{BTreeSet, HashMap};
 
-use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -16,7 +15,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::world_serialization::WorldInstanceReady;
 
 use super::landing::{Landing, VolumeMesh};
-use super::section::{self, Faceless, Faces};
+use super::section::{self, Faceless};
 use super::{Drawn, Thing, Viewed, When, armour, look};
 use crate::bake::MeshGeometry;
 use crate::ballistics::box_classes::BoxClasses;
@@ -29,20 +28,18 @@ use crate::tank::loading::Racks;
 use crate::track::belt_draw;
 use crate::warm_up;
 
-mod cut;
 mod glass;
 mod live;
 mod needs;
 mod part;
 
-pub(crate) use cut::CutHull;
 pub(crate) use glass::{BeltGlass, Glass};
 pub(crate) use live::DrawnAsMet;
 pub(crate) use part::{PartLook, Standing};
 
 /// What a piece is to the player, who can take each away by itself.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum Block {
+pub(crate) enum Block {
     Armour,
     Gear,
     Module,
@@ -60,7 +57,7 @@ impl Block {
     ];
 
     /// Of the volume `node` of `kind`'s sheet.
-    fn of(kind: &Kind, node: &str) -> Self {
+    pub(crate) fn of(kind: &Kind, node: &str) -> Self {
         match &kind.sheet().volumes[node] {
             VolumeSpec::Component(component) if component.crew.is_some() => Self::Crew,
             VolumeSpec::Component(_) => Self::Module,
@@ -369,40 +366,6 @@ fn lay(
             }
             commands.entity(glass).insert(VisualScope::GLOW);
         }
-    }
-}
-
-/// The share of its colour a hit's field keeps once the hit has played.
-pub(crate) fn fields_keep() -> f32 {
-    look::get().damage.fields_keep.0.0
-}
-
-/// For the warm-up of a view of its own, as the picture of a hit is: a damage model, whole and cut.
-#[derive(SystemParam)]
-pub(crate) struct DamageSpecimens<'w> {
-    models: Res<'w, Models>,
-    faces: Res<'w, Faces>,
-}
-
-impl DamageSpecimens<'_> {
-    /// Lay under `group` what a view of tanks whose meshes have the layouts of `tanks` draws of their damage models.
-    pub(crate) fn show(
-        &self,
-        commands: &mut Commands,
-        group: Entity,
-        tanks: &[Handle<Mesh>],
-        meshes: &mut Assets<Mesh>,
-    ) {
-        let (models, cut) = (&self.models, meshes.add(cut::layout()));
-        let faceted = meshes.add(super::inside::layout());
-        for mesh in tanks.iter().chain([&faceted, &cut]) {
-            models.show_glass(commands, group, mesh);
-        }
-        for mesh in tanks.iter().chain([&faceted]) {
-            warm_up::show(commands, group, mesh, &models.module);
-        }
-        let (face, material) = section::face_specimen(&self.faces, meshes);
-        warm_up::show(commands, group, &face, &material);
     }
 }
 

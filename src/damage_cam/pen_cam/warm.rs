@@ -1,27 +1,21 @@
 //! The game's damage-model view, game state only.
 //!
 //! The damage camera's specimens for the warm-up ([`crate::warm_up`]): one of every pipeline the
-//! corner, the kill cam's lesson and the x-ray draw a record with, and of the tank in the corner; a
+//! corner, the kill cam's lesson and the x-ray draw a record with; a
 //! tank's damage model in the player's view is the tank viewer's (`crate::tank_viewer::damage_model`).
 //! Three things choose a mesh's pipeline, and each is the live draw's:
 //!
 //! - its camera's view key: the player's camera draws its own specimens, and the inset's are drawn
-//!   by cameras that the live one's own function builds ([`stage::inset_camera`]), one in each
-//!   projection a frame gives it. Both draw all of the inset's: the tank as built in the slice's
-//!   projection, a cut face in the other, a few pipelines that no frame uses;
-//! - its vertex layout: a mesh of each layout in the tank's view glb, the rounds' meshes, and the
-//!   shapes the stage makes itself;
-//! - its material's type, blend and key: materials made by the functions that dress the live views.
+//!   by one that the live one's own function builds ([`stage::inset_camera`]);
+//! - its vertex layout: the rounds' meshes, and a mesh made as the stage's own are;
+//! - its material's type, blend and key: every pass of the stage's, and the materials of the rounds' scenes.
 
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::fields::{self, FieldsMaterial};
-use super::material::GlowMaterial;
-use super::potency::Potency;
-use super::stage;
+use super::material::Pass;
+use super::stage::{self, Workshop};
+use super::{form, hud};
 use crate::render_policy::VisualScope;
-use crate::tank_viewer::DamageSpecimens;
 use crate::warm_up::{self, Authored};
 
 /// The cameras the damage camera draws with, each compiling pipelines of its own.
@@ -33,175 +27,106 @@ pub(super) enum View {
     Inset,
 }
 
-/// What the damage camera draws that it does not make itself.
-struct Sources {
-    /// One of the tanks' meshes of each layout, their LOD rungs included.
-    tank: Vec<Handle<Mesh>>,
-    /// The tanks' scenes, one mesh of each layout and material.
-    authored: Vec<Authored>,
-    /// The rounds' scenes, likewise.
-    rounds: Vec<Authored>,
-}
-
-/// The stores the specimens are made in.
-#[derive(SystemParam)]
-pub(super) struct Stores<'w> {
-    images: ResMut<'w, Assets<Image>>,
-    meshes: ResMut<'w, Assets<Mesh>>,
-    glows: ResMut<'w, Assets<GlowMaterial>>,
-    volumes: ResMut<'w, Assets<FieldsMaterial>>,
-}
-
-/// Put the damage camera's specimens under the warm-up's rig, and the cameras that draw those the
+/// Put the damage camera's specimens under the warm-up's rig, and the camera that draws those the
 /// player's does not.
 pub(super) fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
-    models: DamageSpecimens,
-    mut stores: Stores,
+    mut shop: Workshop,
     mut commands: Commands,
 ) {
-    let meshes = &stores.meshes;
-    let sources = Sources {
-        tank: glbs.tank_layouts(meshes),
-        authored: glbs.tank(meshes),
-        rounds: glbs.near_rounds(meshes),
-    };
-    draw(&mut commands, add.entity, &sources, &models, &mut stores);
+    let rounds = glbs.near_rounds(shop.meshes());
+    draw(&mut commands, add.entity, &rounds, &mut shop);
 }
 
-/// Spawn under `rig` a specimen of every pipeline the damage camera draws `sources`, their damage
-/// models and its own shapes with, in each [`View`], and the inset's cameras.
-fn draw(
-    commands: &mut Commands,
-    rig: Entity,
-    sources: &Sources,
-    models: &DamageSpecimens,
-    stores: &mut Stores,
-) {
-    for lens in [
-        Projection::Perspective(default()),
-        Projection::Orthographic(OrthographicProjection::default_3d()),
-    ] {
-        let camera = stage::inset_camera(&mut stores.images, true, lens);
-        commands.spawn((View::Inset, camera, ChildOf(rig)));
-    }
-    let [player, inset] = [
+/// Spawn under `rig` a specimen of every pipeline the damage camera draws `rounds` and its own meshes with, in each
+/// [`View`], and the inset's camera.
+fn draw(commands: &mut Commands, rig: Entity, rounds: &[Authored], shop: &mut Workshop) {
+    let image = hud::corner_image(shop.images(), UVec2::new(16, 10));
+    let camera = stage::inset_camera(image, true);
+    commands.spawn((View::Inset, camera, ChildOf(rig)));
+    let body = shop.meshes().add(form::specimen());
+    let (_, pass) = shop.bodies();
+    let (_, strokes, light) = shop.strokes();
+    for (view, scope) in [
         (View::Player, VisualScope::WORLD_EFFECT),
         (View::Inset, VisualScope::PEN_CAM_STAGE),
-    ]
-    .map(|(view, scope)| {
+    ] {
         let group = warm_up::group(commands, rig, scope);
         commands.entity(group).insert(view);
-        group
-    });
-
-    for Authored { mesh, material } in &sources.authored {
-        warm_up::show(commands, inset, mesh, material);
-    }
-    models.show(commands, inset, &sources.tank, &mut stores.meshes);
-
-    let piece = stores.meshes.add(Tetrahedron::default());
-    let glow = GlowMaterial::additive(LinearRgba::BLACK, 0.0);
-    let glow = stores.glows.add(glow);
-    let lines = [
-        stores.meshes.add(Cylinder::default()),
-        stores.meshes.add(Torus::default()),
-    ];
-    // No field is drawn, so any crew face serves.
-    let volume = fields::volume(&Potency::of_crew_face(1.0), None);
-    let volume = stores.volumes.add(volume);
-    let bounds = stores.meshes.add(Cuboid::default());
-    for group in [player, inset] {
-        // The round, and the pieces of its burst in its material.
-        for Authored { mesh, material } in &sources.rounds {
-            for mesh in [mesh, &piece] {
-                warm_up::show(commands, group, mesh, material);
-            }
+        for Authored { mesh, material } in rounds {
+            warm_up::show(commands, group, mesh, material);
         }
-        for line in &lines {
-            warm_up::show(commands, group, line, &glow);
+        for of in Pass::ALL {
+            warm_up::show(commands, group, &body, &pass(of));
         }
-        warm_up::show(commands, group, &bounds, &volume);
+        warm_up::show(commands, group, &strokes, &light);
     }
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use std::collections::HashSet;
-    use std::mem::{Discriminant, discriminant};
 
     use bevy::ecs::query::QueryFilter;
     use bevy::ecs::system::RunSystemOnce;
 
+    use super::super::form::Forms;
+    use super::super::light::LightMaterial;
+    use super::super::material::BodyMaterial;
+    use super::super::plan::tests::Library;
+    use super::super::{Corner, Exhibit, Exhibits, Showing, Surface};
     use super::*;
     use crate::battle_mode::Lineup;
     use crate::render_policy::{self, CameraProfile};
-    use crate::tank_viewer::{Glass, PartLook, damage_model};
     use crate::warm_up::Pipeline;
+    use bevy::render::storage::ShaderBuffer;
 
-    /// A pipeline as a camera compiles it: the camera's view, its lens's kind and the mesh's share.
-    pub type Drawn = (View, Discriminant<Projection>, Pipeline);
+    /// A pipeline as a camera compiles it: the camera's view and the mesh's share.
+    pub type Drawn = (View, Pipeline);
 
-    /// Every mesh `F` admits in a live `world`, as `view` draws it through `lens`.
-    pub fn drawn<F: QueryFilter>(
-        world: &mut World,
-        view: View,
-        lens: &Projection,
-    ) -> HashSet<Drawn> {
+    /// Every mesh `F` admits in a live `world`, as `view` draws it.
+    pub fn drawn<F: QueryFilter>(world: &mut World, view: View) -> HashSet<Drawn> {
         let mut meshes = world.query_filtered::<Entity, (With<Mesh3d>, F)>();
         meshes
             .iter(world)
-            .map(|mesh| (view, discriminant(lens), pipeline(world, mesh)))
+            .map(|mesh| (view, pipeline(world, mesh)))
             .collect()
     }
 
     /// The pipeline of the drawn mesh `entity`. A material the warm-up does not know fails here.
     fn pipeline(world: &World, entity: Entity) -> Pipeline {
-        Pipeline::of::<GlowMaterial>(world, entity)
-            .or_else(|| Pipeline::of::<FieldsMaterial>(world, entity))
+        Pipeline::of::<BodyMaterial>(world, entity)
+            .or_else(|| Pipeline::of::<LightMaterial>(world, entity))
             .or_else(|| Pipeline::of::<StandardMaterial>(world, entity))
-            .or_else(|| Pipeline::of::<Glass>(world, entity))
-            .or_else(|| Pipeline::of::<PartLook>(world, entity))
             .expect("the damage camera draws a material with no specimen: add it to `warm::draw`")
     }
 
-    /// The real [`draw`] over a tank that is `tank` and a `round`, both in a default material, its
+    /// The real [`draw`] over a `round` in a default material, its
     /// scopes and profiles resolved; the player's camera stands beside it.
-    fn bench(tank: &Mesh, round: &Mesh) -> App {
+    fn bench(round: &Mesh) -> App {
         let mut app = App::new();
         app.add_plugins((
             TaskPoolPlugin::default(),
             AssetPlugin::default(),
-            bevy::world_serialization::WorldSerializationPlugin,
             render_policy::plugin,
         ))
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
-        .init_asset::<GlowMaterial>()
-        .init_asset::<FieldsMaterial>()
-        .insert_resource(Lineup::of_every_shipped_kind())
-        .add_plugins(damage_model);
-        app.update();
+        .init_asset::<ShaderBuffer>()
+        .init_asset::<BodyMaterial>()
+        .init_asset::<LightMaterial>()
+        .insert_resource(Forms::blank());
         let world = app.world_mut();
-        let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        let (tank, round) = (meshes.add(tank.clone()), meshes.add(round.clone()));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(round.clone());
         let material = world
             .resource_mut::<Assets<StandardMaterial>>()
             .add(StandardMaterial::default());
-        let authored = |mesh| Authored {
-            mesh,
-            material: material.clone(),
-        };
-        let sources = Sources {
-            tank: vec![tank.clone()],
-            authored: vec![authored(tank)],
-            rounds: vec![authored(round)],
-        };
-        let lay = move |mut commands: Commands, models: DamageSpecimens, mut stores: Stores| {
+        let rounds = [Authored { mesh, material }];
+        let lay = move |mut commands: Commands, mut shop: Workshop| {
             let rig = commands.spawn(Transform::IDENTITY).id();
-            draw(&mut commands, rig, &sources, &models, &mut stores);
+            draw(&mut commands, rig, &rounds, &mut shop);
         };
         world.run_system_once(lay).unwrap();
         app.world_mut().spawn((
@@ -223,27 +148,26 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// Every camera that draws, with its view and its lens's kind.
-    fn cameras(world: &mut World) -> Vec<(Entity, View, Discriminant<Projection>)> {
-        let mut cameras = world.query::<(Entity, &View, &Camera, &Projection)>();
+    /// Every camera that draws, with its view.
+    fn cameras(world: &mut World) -> Vec<(Entity, View)> {
+        let mut cameras = world.query::<(Entity, &View, &Camera)>();
         cameras
             .iter(world)
-            .filter(|(_, _, camera, _)| camera.is_active)
-            .map(|(entity, view, _, lens)| (entity, *view, discriminant(lens)))
+            .filter(|(.., camera)| camera.is_active)
+            .map(|(entity, view, _)| (entity, *view))
             .collect()
     }
 
-    /// Everything [`draw`]'s cameras draw of its specimens when every mesh of the tank is `tank` and
-    /// the round's is `round`, in a default material.
-    pub fn warmed(tank: &Mesh, round: &Mesh) -> HashSet<Drawn> {
-        let mut app = bench(tank, round);
+    /// Everything [`draw`]'s cameras draw of its specimens when the round's mesh is `round`, in a default material.
+    pub fn warmed(round: &Mesh) -> HashSet<Drawn> {
+        let mut app = bench(round);
         let world = app.world_mut();
         let specimens = specimens(world);
         let mut warmed = HashSet::new();
-        for (camera, view, lens) in cameras(world) {
+        for (camera, view) in cameras(world) {
             for &(_, mesh) in &specimens {
                 if render_policy::reaches(world, camera, mesh) {
-                    warmed.insert((view, lens, pipeline(world, mesh)));
+                    warmed.insert((view, pipeline(world, mesh)));
                 }
             }
         }
@@ -256,16 +180,72 @@ pub(super) mod tests {
     #[test]
     fn each_specimen_is_drawn_by_its_own_view() {
         let mesh = Mesh::from(Cuboid::default());
-        let mut app = bench(&mesh, &mesh);
+        let mut app = bench(&mesh);
         let world = app.world_mut();
         let specimens = specimens(world);
         let cameras = cameras(world);
         for (view, mesh) in specimens {
-            assert!(cameras.iter().any(|(_, of, _)| *of == view), "{view:?}");
-            for &(camera, of, _) in &cameras {
+            assert!(cameras.iter().any(|(_, of)| *of == view), "{view:?}");
+            for &(camera, of) in &cameras {
                 let drawn = render_policy::reaches(world, camera, mesh);
                 assert_eq!(drawn, of == view, "a {view:?} specimen by a {of:?} camera");
             }
         }
+    }
+
+    /// Everything the stage draws of a hit, however it is told, is among the specimens. The player relies on it: what is not
+    /// freezes the match at its first hit. Mutant: a pass without a specimen; a cut's faces of another layout than the
+    /// bodies.
+    #[test]
+    fn everything_the_stage_draws_is_in_the_warm_up() {
+        let round = Mesh::from(Cuboid::default());
+        let warm = warmed(&round);
+        let mut app = bench(&round);
+        app.add_plugins(bevy::world_serialization::WorldSerializationPlugin)
+            .insert_resource(Lineup::of_every_shipped_kind());
+        super::super::presentation(&mut app);
+        let world = app.world_mut();
+        world.run_system_once(form::forge).unwrap();
+        let spawn = |mut commands: Commands, mut shop: Workshop| {
+            stage::spawn(&mut commands, &mut shop);
+        };
+        world.run_system_once(spawn).unwrap();
+        for (turn, record) in Library::load().records.into_iter().enumerate() {
+            let (stem, way) = (record.stem, record.plan.way);
+            let exhibit = Exhibit::begin(record.kind, &record.report, record.plan);
+            while exhibit.telling.told().is_none() {
+                std::thread::yield_now();
+            }
+            world.resource_mut::<Exhibits>().0 = vec![exhibit];
+            world.resource_mut::<Corner>().showing = Some(Showing {
+                record: 0,
+                turn,
+                c: 0.0,
+                opacity: 1.0,
+                scale: 1.0,
+                surface: Surface::Corner,
+            });
+            world.run_system_once(stage::rebuild).unwrap();
+            let mut drawers = world.query_filtered::<(Entity, &Visibility), With<stage::Drawer>>();
+            let shown: Vec<Entity> = (drawers.iter(world))
+                .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+                .map(|(drawer, _)| drawer)
+                .collect();
+            assert!(!shown.is_empty(), "{stem}: no tank");
+            for drawer in shown {
+                let asked = (View::Inset, pipeline(world, drawer));
+                assert!(warm.contains(&asked), "{stem}, {way:?}: {asked:?}");
+            }
+        }
+        let mut light =
+            world.query_filtered::<(Entity, &ChildOf), With<MeshMaterial3d<LightMaterial>>>();
+        let light: Vec<Entity> = (light.iter(world))
+            .filter(|(_, on)| world.entity(on.parent()).contains::<stage::Stage>())
+            .map(|(light, _)| light)
+            .collect();
+        let [light] = light[..] else {
+            panic!("the stage has one drawing of light, not {}", light.len());
+        };
+        assert!(warm.contains(&(View::Inset, pipeline(world, light))));
     }
 }

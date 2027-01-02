@@ -65,11 +65,11 @@ CLEARS = re.compile(r"pen cam: the slot shows nothing at t=(?P<t>[0-9.]+) s")
 RUN = re.compile(r"kill cam: the run (?P<edge>starts|ends) at t=(?P<t>[0-9.]+) s")
 GLASS = re.compile(r"pen cam: the x-ray is (?P<edge>on|off) at t=(?P<t>[0-9.]+) s")
 
-# The slot's kinds by surface class. The shooter's corner frames (src/damage_cam/pen_cam/timeline.rs
-# `CornerKind`): Glass is the penetration frame, Slice the non-penetration, Ricochet and Damaged the
+# The slot's kinds by surface class. How the corner tells a record (src/damage_cam/pen_cam/plan.rs
+# `Way`): Glass through the tank, Cut where the armour held the round, Bounce and Outside the
 # rest; Victim is the victim frame's drawing mode, which the slot no longer runs. The x-ray
 # (game/xray.rs) draws beside the slot and writes its own marks (`xray::log_presence`).
-CORNER_KINDS = frozenset({"Glass", "Slice", "Ricochet", "Damaged"})
+CORNER_KINDS = frozenset({"Glass", "Cut", "Bounce", "Outside"})
 GLASS_KINDS = frozenset({"Victim"})
 SURFACES = ("corner", "glass", "lesson", "killcam")
 STATS = (("p50", 50), ("p95", 95), ("p99", 99), ("worst", 100))
