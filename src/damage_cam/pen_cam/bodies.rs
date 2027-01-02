@@ -135,7 +135,7 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
             place,
         );
     }
-    for (at, mesh) in &geometry.dressing {
+    for (at, mesh) in kind.dressing() {
         let node = &*geometry.nodes[*at].name;
         add(node, None, Part::Dressing, true, false, mesh, stands[*at]);
     }

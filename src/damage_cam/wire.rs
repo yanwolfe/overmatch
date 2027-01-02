@@ -1555,7 +1555,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
         consequences,
         components,
     };
-    super::validation::check(&report).map_err(CodecError::Semantic)?;
+    super::validation::admit(&report).map_err(CodecError::Semantic)?;
     Ok(report)
 }
 

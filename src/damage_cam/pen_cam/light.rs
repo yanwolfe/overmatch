@@ -15,9 +15,10 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use super::plan::{Plan, Way};
-use super::telling::{Ends, Mark, MarkKind, Piece, Traces};
+use super::telling::{Ends, MARKS, Mark, MarkKind, Piece, Traces};
 use super::timeline::{Pace, ease_enter, progress};
-use crate::tank_viewer::{StrokeLook, hit_look};
+use crate::damage_cam::validation::MOST_POINTS;
+use crate::tank_viewer::{StrokeLook, StrokeShade, hit_look};
 use crate::track::belt_draw::ATTRIBUTE_RECORD;
 
 const SHADER: &str = "shaders/pen_cam_light.wesl";
@@ -25,10 +26,12 @@ const SHADER: &str = "shaders/pen_cam_light.wesl";
 /// Resolution: at most so many pieces of debris are drawn, of more every so many: a burst alone may throw as many.
 const PIECES: usize = 384;
 
-/// Resolution: room for three strokes a piece, the round's way twice over, its marks, a burst and the ground.
-pub(super) const STROKES: usize = 3 * PIECES + 384;
+/// Room for three strokes a piece, the round's way twice over, which its contact and the two ends of what is drawn of it
+/// part once more, its marks, a burst and the ground.
+pub(super) const STROKES: usize = 3 * PIECES + 2 * (MOST_POINTS + 2) + MARKS + 2;
 
-/// The lanes of a stroke, behind one for the picture.
+/// The lanes before the strokes: one for the picture, and the looks the shader reads. Then those of each stroke.
+const HEADER: usize = 1 + StrokeShade::LANES;
 const LANES: usize = 5;
 
 /// Resolution, metres: so far before its place the sign of a burst is drawn, in a tank and on its outside, so that
@@ -163,8 +166,9 @@ impl Strokes {
     pub(super) fn lanes(&self) -> Vec<Vec4> {
         assert!(self.all.len() <= STROKES, "{} strokes", self.all.len());
         let mut lanes = vec![Vec4::X * self.pixel];
+        lanes.extend(hit_look().strokes.lanes());
         lanes.extend(self.all.as_flattened());
-        lanes.resize(1 + LANES * STROKES, Vec4::ZERO);
+        lanes.resize(HEADER + LANES * STROKES, Vec4::ZERO);
         lanes
     }
 
@@ -483,6 +487,7 @@ mod tests {
     use super::super::plan::tests::Record;
     use super::super::telling::tests::TOLD;
     use super::*;
+    use crate::damage_cam::{PathPoint, PenetrationReport};
 
     /// The round's nose stands where the record has it when the record has it there, and a round that stopped stays where it
     /// stopped. The player reads from it how far it came. Mutants: a nose ahead by the round's length; a clock that
@@ -531,10 +536,37 @@ mod tests {
         assert!(stopped > 0, "a recorded round stopped");
     }
 
-    /// Every picture has room for its strokes at any moment: one past it would stop the game. Mutant: a table for fewer.
+    /// `report` with more points along the legs of its path, as many as a record is admitted with.
+    fn crowded(report: &PenetrationReport) -> PenetrationReport {
+        let mut report = report.clone();
+        let legs = report.path.len() - 1;
+        let more = MOST_POINTS - report.path.len();
+        let mut path = Vec::new();
+        for (leg, ends) in report.path.windows(2).enumerate() {
+            path.push(ends[0]);
+            let on_it = more / legs + usize::from(leg < more % legs);
+            path.extend((1..=on_it).map(|nth| {
+                let share = nth as f32 / (on_it + 1) as f32;
+                let at = Vec3::from(ends[0].point).lerp(Vec3::from(ends[1].point), share);
+                PathPoint {
+                    t: ends[0].t.lerp(ends[1].t, share),
+                    point: at.to_array(),
+                }
+            }));
+        }
+        path.extend(report.path.last());
+        report.path = path;
+        report
+    }
+
+    /// Every picture has room for its strokes at any moment, one of the longest path a record is admitted with too: one
+    /// past it would stop the game. Mutant: a table for fewer.
     #[test]
     fn every_picture_fits_its_table() {
-        for (Record { plan, .. }, told) in &*TOLD {
+        for (Record { report, .. }, told) in &*TOLD {
+            let report = crowded(report);
+            assert_eq!(report.path.len(), MOST_POINTS);
+            let plan = &Plan::new(&report);
             let pace = Pace::of(plan);
             for tenth in 0..=(10.0 * pace.long) as u32 {
                 let moment = Moment {
@@ -547,7 +579,7 @@ mod tests {
                 let mut strokes = Strokes::new(0.001);
                 strokes.ground();
                 moment.draw(&mut strokes, 0.0);
-                assert_eq!(strokes.lanes().len(), 1 + LANES * STROKES);
+                assert_eq!(strokes.lanes().len(), HEADER + LANES * STROKES);
             }
         }
     }

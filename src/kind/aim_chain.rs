@@ -136,7 +136,6 @@ mod tests {
             roadwheels: vec![],
             collision_proxies: vec![],
             ballistic_volumes: vec![],
-            dressing: Vec::new(),
             deck_stop: None,
         };
         (spec, geometry, moving)

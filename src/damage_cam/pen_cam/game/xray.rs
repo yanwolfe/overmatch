@@ -194,6 +194,9 @@ pub(super) struct XRayState {
     /// can come back as the latest. A connection clears it ([`forget_shown`]): a new match's keys
     /// start over.
     shown: BTreeMap<ExplanationKey, f64>,
+    /// The record last laid over a tank: told once, however often the key is let go, so that its round and light stand
+    /// there in the first frame it is held again.
+    last: Option<(ExplanationKey, Exhibit)>,
 }
 
 impl XRayState {
@@ -308,9 +311,13 @@ pub(super) fn drive(
     let (Some(of), Some((.., kind))) = (of, seen) else {
         return; // It draws nothing.
     };
-    let shot = latest.map(|(_, stored)| {
+    let shot = latest.map(|(key, stored)| {
         let report = &stored.report;
-        let exhibit = Exhibit::begin(kind, report, Plan::through_glass(report));
+        let exhibit = match &state.last {
+            Some((last, exhibit)) if *last == key => exhibit.clone(),
+            _ => Exhibit::begin(kind, report, Plan::through_glass(report)),
+        };
+        state.last = Some((key, exhibit.clone()));
         let (light, drawn) = shop.light(VisualScope::WORLD_EFFECT);
         commands.spawn((drawn, XRayItem, ChildOf(of.hull)));
         if let Some(model) = exhibit.plan.body {
@@ -334,6 +341,7 @@ pub(super) fn drive(
 /// ([`drive`]).
 pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
     state.shown.clear();
+    state.last = None;
 }
 
 /// Play the x-ray from its clock, corner seconds since the record first showed, until its end result stands: the record's
@@ -353,16 +361,20 @@ pub(super) fn animate(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     tanks: Query<&DrawnAsMet>,
 ) {
-    let XRayState { built, shown } = &mut *state;
+    let XRayState { built, shown, .. } = &mut *state;
     let Some(Built { of, shot }) = built else {
         return; // It draws nothing.
     };
     let played = (shot.as_ref().zip(of.record)).map(|(Shot { exhibit, light }, key)| {
-        // A record's first showing starts its clock; every later showing continues it.
+        // A record's first showing starts its clock once it is told; every later showing continues it, whether it is told
+        // anew or still has to be.
         let told = exhibit.telling.told();
         let now = time.elapsed_secs_f64();
-        let since = told.map(|_| *shown.entry(key).or_insert(now));
-        let c = since.map_or(0.0, |since| (now - since) as f32);
+        let since = match told {
+            Some(_) => *shown.entry(key).or_insert(now),
+            None => shown.get(&key).copied().unwrap_or(now),
+        };
+        let c = (now - since) as f32;
         (exhibit, light, told, c.min(exhibit.pace.hold))
     });
     if let Some((Exhibit { plan, pace, .. }, light, Some(told), c)) = played

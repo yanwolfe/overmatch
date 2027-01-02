@@ -94,7 +94,22 @@ fn ordered(times: impl Iterator<Item = f32>, field: &'static str) -> Result<(), 
     Ok(())
 }
 
-/// Admit a parsed report before any view constructs a plan from it.
+/// Resolution: the most points a path may have: seven times those of the longest recorded, and as many as the picture of a
+/// hit has room to draw (`pen_cam::light`).
+pub(super) const MOST_POINTS: usize = 128;
+
+/// Admit a report read from a file or off the wire, before any view constructs a plan from it.
+pub(super) fn admit(report: &PenetrationReport) -> Result<(), ValidationError> {
+    if report.path.len() > MOST_POINTS {
+        return Err(ValidationError::Path(
+            "supply no more points than a picture has room for",
+        ));
+    }
+    check(report)
+}
+
+/// What every report holds to, the authority's own among them, which is not sent without it. How long its path is is not
+/// among it: whoever receives one too long goes without its picture, and no match ends for it.
 pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
     if !report.synthetic
         && crate::rounds::RoundRegistry::shipped()
@@ -427,6 +442,10 @@ mod tests {
             |r| r.projectile.caliber_mm = -1.0,
             |r| r.path[1].t = r.path[0].t - 1.0,
             |r| r.path[0].point[0] += 1.0,
+            |r| {
+                let last = *r.path.last().unwrap();
+                r.path.resize(MOST_POINTS + 1, last);
+            },
             |r| r.path.iter_mut().for_each(|node| node.point = r.origin),
             |r| {
                 r.impact.verdict = ShotVerdict::Ricochet;

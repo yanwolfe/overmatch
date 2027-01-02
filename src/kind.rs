@@ -8,15 +8,15 @@
 //! `.agents/docs/design/tank-kinds.md`.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use crate::bake::{
-    Check, Finding, Severity, Stage, Subject, TankAsset, TankBlueprint, by_year, read_asset,
-    read_sheet, render,
+    Check, Finding, MeshGeometry, Severity, Stage, Subject, TankAsset, TankBlueprint, by_year,
+    read_asset, read_sheet, render,
 };
 use crate::ballistics::spall_cone::BurstFields;
 use crate::damage_cam::shapes;
@@ -137,6 +137,8 @@ struct KindData {
     drivetrain: Drivetrain,
     crew_face: Option<f32>,
     texts: Arc<Texts>,
+    /// As [`Kind::dressing`].
+    dressing: OnceLock<Vec<(usize, MeshGeometry)>>,
 }
 
 /// What a tank's folder says of all its years beside the sheet.
@@ -174,6 +176,22 @@ impl Kind {
     /// The model's geometry, what a spawn assembles from it, and how it stands on the ground.
     pub(crate) fn body(&self) -> &Body {
         &self.0.body
+    }
+
+    /// What is drawn of it and no round meets ([`crate::bake::dressing`]). Read when first asked for: a client draws it in
+    /// the picture of a hit and asks while the game loads, a server never does and so never holds it.
+    pub(crate) fn dressing(&self) -> &[(usize, MeshGeometry)] {
+        self.0.dressing.get_or_init(|| {
+            let root = crate::assets::asset_root();
+            let model = certified(&root, &self.id().tank, TrioMember::Sim);
+            crate::bake::dressing(&model, self.sheet(), &self.0.blueprint.geometry)
+        })
+    }
+
+    /// Whether nobody has asked for its dressing.
+    #[cfg(test)]
+    pub(crate) fn is_undressed(&self) -> bool {
+        self.0.dressing.get().is_none()
     }
 
     /// The mean face (m²) of its crew stations as they stand in the model, by which the pen cam
@@ -284,6 +302,7 @@ impl Kind {
             drivetrain,
             crew_face: *crew_face,
             texts: Arc::clone(texts),
+            dressing: OnceLock::new(),
         }))
     }
 
@@ -348,6 +367,7 @@ impl Kind {
             drivetrain,
             crew_face,
             texts,
+            dressing: OnceLock::new(),
         })))
     }
 }
@@ -472,11 +492,6 @@ impl Kinds {
     #[cfg(test)]
     pub(crate) fn share(&self) -> Self {
         Self(self.0.iter().map(Kind::share).collect())
-    }
-
-    /// The [`shot_vocabulary`] of a record kept in a file, which may strike any shipped kind.
-    pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary {
-        shot_vocabulary(&self.0)
     }
 
     /// The kind data calls `name`, as [`KindId`] is written.

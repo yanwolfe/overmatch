@@ -36,6 +36,9 @@ const IDLE: usize = 24;
 /// Resolution: at most so many places debris is thrown from are drawn, a burst's among them: more would be a tangle.
 const PLACES: usize = 8;
 
+/// Resolution: no picture shows more marks: the first of a path show how the round went.
+pub(super) const MARKS: usize = 14;
+
 /// Resolution: how many pieces at most end at one part, and at one that is put out of action: enough to see that several did.
 const ENDS: (usize, usize) = (3, 7);
 
@@ -400,31 +403,36 @@ impl Cut {
 fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
     /// Resolution: no plate is as thick, met however aslant.
     const FAR: f32 = 3.0;
-    let weld = WalkLaws::default().weld_perp;
+    let laws = WalkLaws::default();
     let frame = DiscFrame::anchored(along).expect("the round went somewhere");
     let lines = layout(&frame, disc_radius(calibre));
     // What a line meets later than this is another wall.
     let latest = depth.max(calibre);
     let left = lines.iter().map(|beside| {
-        let (mut start, mut end, mut inside) = (0.0, f32::NEG_INFINITY, 0);
+        let (mut start, mut last, mut inside) = (0.0, None, 0);
+        let mut omitted = 0.0;
         for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
             let at = hit.at - FAR;
             if !hit.enters {
-                (end, inside) = (at, (inside - 1).max(0));
+                (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
                 continue;
             }
-            if inside == 0 && at - end > weld {
-                if end > 0.0 {
+            let goes_on = inside > 0
+                || last.is_some_and(|(end, exit)| {
+                    let gap = f64::from(at - end);
+                    laws.welds(along, (exit, hit.normal), gap, &mut omitted)
+                });
+            if !goes_on {
+                if last.is_some_and(|(end, _)| end > 0.0) {
                     break; // A gap ends it.
                 }
                 start = at;
             }
             inside += 1;
         }
-        if end > 0.0 && start < latest {
-            (end - start - depth).max(0.0)
-        } else {
-            0.0 // It went by beside it.
+        match last {
+            Some((end, _)) if end > 0.0 && start < latest => (end - start - depth).max(0.0),
+            _ => 0.0, // It went by beside it.
         }
     });
     left.sum::<f32>() / lines.len() as f32
@@ -468,8 +476,8 @@ impl Look {
 
 /// The marks the round left, in the order it made them, none on top of one before it.
 fn marks(plan: &Plan, met: &Met) -> Vec<Mark> {
-    /// Resolution: marks nearer than so many calibres are one, and no picture shows more than so many.
-    const APART: (f32, usize) = (1.3, 14);
+    /// Resolution: marks nearer than so many calibres are one.
+    const APART: f32 = 1.3;
     let impact = |kind| Mark {
         at: plan.impact_point,
         normal: plan.impact_normal,
@@ -524,8 +532,8 @@ fn marks(plan: &Plan, met: &Met) -> Vec<Mark> {
     all.sort_by(|a, b| a.t.total_cmp(&b.t));
     let mut marks: Vec<Mark> = Vec::new();
     for mark in all {
-        let is_apart = |other: &Mark| other.at.distance(mark.at) >= APART.0 * plan.calibre;
-        if marks.len() < APART.1 && marks.iter().all(is_apart) {
+        let is_apart = |other: &Mark| other.at.distance(mark.at) >= APART * plan.calibre;
+        if marks.len() < MARKS && marks.iter().all(is_apart) {
             marks.push(mark);
         }
     }
@@ -965,7 +973,7 @@ pub(super) mod tests {
 
     /// The steel left before a round is counted over its width, as the game charges it, and ends at the first gap. The
     /// player reads from it how near the round came to getting in. Mutants: the middle line alone; the wall behind the
-    /// gap counted in.
+    /// gap counted in; a weld measured along the round's way.
     #[test]
     fn the_steel_left_is_that_before_the_whole_round() {
         let slab = |low: [f32; 3], high: [f32; 3]| {
@@ -982,7 +990,7 @@ pub(super) mod tests {
         let plate = slab([0.0, -1.0, -1.0], [0.1, 1.0, 1.0]);
         let lip = slab([0.1, 0.01, -1.0], [0.3, 1.0, 1.0]);
         let wall = slab([1.0, -1.0, -1.0], [1.2, 1.0, 1.0]);
-        let left = |meshes: &[&MeshGeometry]| {
+        let left = |along: Vec3, meshes: &[&MeshGeometry]| {
             let bodies: Vec<Body> = (meshes.iter().enumerate())
                 .map(|(number, mesh)| Body {
                     number,
@@ -995,12 +1003,38 @@ pub(super) mod tests {
                     stands: Affine3A::IDENTITY,
                 })
                 .collect();
-            steel_left(&Rays::new(&bodies), Vec3::ZERO, Vec3::X, 0.04, 0.1)
+            steel_left(&Rays::new(&bodies), Vec3::ZERO, along, 0.04, 0.1)
         };
-        let flat = left(&[&plate, &wall]);
+        let flat = left(Vec3::X, &[&plate, &wall]);
         assert!((flat - 0.06).abs() < 1e-4, "{flat} m");
-        let some = left(&[&plate, &lip, &wall]);
+        let some = left(Vec3::X, &[&plate, &lip, &wall]);
         assert!(0.07 < some && some < 0.25, "{some} m");
+        // The air is narrower than a weld, and the way across it is longer.
+        let second = slab([0.1015, -1.0, -1.0], [0.2015, 1.0, 1.0]);
+        let aslant = Quat::from_rotation_z(std::f32::consts::FRAC_PI_3) * Vec3::X;
+        let both = left(aslant, &[&plate, &second]);
+        assert!((both - (0.2015 / aslant.x - 0.04)).abs() < 1e-3, "{both} m");
+    }
+
+    /// Debris thrown where the round's path ends flies to what it meets like any other, there at once as the record times
+    /// what it takes. The player would see a light hang where it was thrown. Mutant: a speed of 0 there.
+    #[test]
+    fn debris_thrown_where_the_path_ends_arrives() {
+        let mut thrown = 0;
+        for (Record { report, kind, .. }, _) in &*TOLD {
+            let mut report = report.clone();
+            let end = *report.path.last().unwrap();
+            for exit in &mut report.spall {
+                exit.t = end.t;
+            }
+            let told = Told::of(kind, &report, &Plan::new(&report));
+            for piece in told.traces.pieces.iter().filter(|piece| !piece.is_of_burst) {
+                let there = piece.t + piece.length / piece.speed;
+                assert!((there - end.t).abs() < 1e-6, "{there} s, {} s", end.t);
+                thrown += 1;
+            }
+        }
+        assert!(thrown > 0, "a record throws debris");
     }
 
     /// A cut goes through the steel that held the round, where the round went, and nobody stands before it. The player

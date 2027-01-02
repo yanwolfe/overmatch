@@ -451,6 +451,7 @@ fn drive(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use bevy::render::storage::ShaderBuffer;
@@ -1317,8 +1318,9 @@ mod tests {
     }
 
     /// While a record plays, the tank stands as it did at that moment: a component the shot took HP
-    /// from is whole as the record opens and as it is now at its end. The player relies on it to see
-    /// what the shot did. Mutant: its live state from the first frame.
+    /// from is whole as the record opens and as it is now at its end, and from the first frame on when the key is let go
+    /// and held again. The player relies on it to see what the shot did. Mutants: its live state from
+    /// the first frame; a record told anew each time it shows.
     #[test]
     fn the_tank_stands_as_the_record_plays() {
         let (mut app, player, _) = world_xray_app();
@@ -1332,6 +1334,18 @@ mod tests {
         run(&mut app, plays);
         let end = stands(&app, player, &struck);
         assert!(matches!(end, Some(Standing::Reduced(_))), "{end:?}");
+        let telling = |app: &App| {
+            let xray = app.world().resource::<xray::XRayState>();
+            Arc::clone(&xray.exhibit().expect("a record lies over it").telling)
+        };
+        let once = telling(&app);
+        let_go_x(&mut app);
+        hold_x(&mut app);
+        assert_eq!(stands(&app, player, &struck), end, "held again");
+        assert!(
+            Arc::ptr_eq(&once, &telling(&app)),
+            "told once, or its light and round are missing until it is told again"
+        );
     }
 
     /// `name`'s record of another tank's round striking the player's first life: the player's
@@ -1470,7 +1484,8 @@ mod tests {
     /// every clock with the store: the same key in the next match plays afresh.
     #[test]
     fn an_older_record_back_as_the_latest_continues_its_clock() {
-        let (mut app, ..) = world_xray_app();
+        let (mut app, player, _) = world_xray_app();
+        let struck = reduce(&mut app, Some(&report("s1_through_crew").doses[0].volume));
         let since = |app: &App| app.world().resource::<xray::XRayState>().since();
         let latest = |app: &App| {
             xray::latest(app.world().resource::<ShotExplanations>(), me()).map(|(key, _)| key)
@@ -1481,8 +1496,13 @@ mod tests {
         let (a, a_vocabulary) = incoming_at("s1_through_crew", 1299, 1300, 1302);
         let a_key = ExplanationKey::of(&a);
         receive(&mut app, a, &a_vocabulary);
-        run(&mut app, 0.2);
+        step(&mut app);
+        let plays = app.world().resource::<xray::XRayState>().exhibit();
+        let plays = plays.expect("a record lies over it").pace.hold;
+        run(&mut app, plays);
         let a_since = since(&app).expect("built");
+        let a_end = stands(&app, player, &struck);
+        assert!(matches!(a_end, Some(Standing::Reduced(_))), "{a_end:?}");
         let (b, b_vocabulary) = incoming_at("s3_ricochet", 1290, 1310, 1312);
         receive(&mut app, b, &b_vocabulary);
         run(&mut app, 0.2);
@@ -1502,6 +1522,9 @@ mod tests {
             receive(&mut app, explanation, &filler_vocabulary);
         }
         assert_eq!(latest(&app), Some(a_key), "B evicted, A the latest again");
+        step(&mut app);
+        let first = stands(&app, player, &struck);
+        assert_eq!(first, a_end, "its end from the first frame, told or not");
         run(&mut app, 0.2);
         assert_eq!(since(&app), Some(a_since), "A continues its clock");
 

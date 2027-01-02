@@ -20,7 +20,7 @@ use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use super::form::ATTRIBUTE_SWELL;
 use super::telling::Cut;
-use crate::tank_viewer::{damage_tones, hit_look};
+use crate::tank_viewer::{BodyShade, damage_tones, hit_look};
 use crate::track::belt_draw::ATTRIBUTE_RECORD;
 
 const SHADER: &str = "shaders/pen_cam_body.wesl";
@@ -268,7 +268,7 @@ pub(super) struct Header {
 pub(super) const CORNERS: usize = 8;
 
 /// The lanes before the bodies' own, and those of each body.
-const HEADER: usize = 9 + CORNERS;
+const HEADER: usize = 9 + BodyShade::LANES + CORNERS;
 const BODY: usize = 5;
 
 /// The table the stage's bodies are drawn from.
@@ -299,6 +299,7 @@ impl Table {
             vec4(header.keeps, header.pixel, solid, tones.upright),
             tones.light_from.extend(tones.edges_narrow),
         ];
+        lanes.extend(hit_look().bodies.lanes());
         lanes.extend(corners.iter().map(|corner| corner.extend(0.0)));
         lanes.resize(size(bodies), Vec4::ZERO);
         Self(lanes)

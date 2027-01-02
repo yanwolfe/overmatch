@@ -488,6 +488,15 @@ fn sample_server_round_removal(
     );
 }
 
+/// What is drawn of a tank and no round meets is for the picture of a hit, which a server never shows: its memory, which
+/// the players' matches share, holds none of it. Mutant: a start that reads it with the rest of the model.
+#[test]
+fn a_server_composition_reads_no_dressing() {
+    let app = booted_sim();
+    let kinds = app.world().resource::<crate::kind::Kinds>();
+    assert!(kinds.iter().all(crate::kind::Kind::is_undressed));
+}
+
 /// The game's damage model: a server composition fires through the real spawn path and carries
 /// no render components. The invariant is independent of calibre, weapon count and how long a
 /// round survives: the birth/removal observers also see a round stopping in its first tick.

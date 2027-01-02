@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::checked::{Amount, Finite, Fraction, Positive, Positives, Share, Span, Tint};
+use crate::checked::{Amount, Finite, Fraction, Lane, Positive, Positives, Share, Span, Tint};
 use crate::damage_cam::ShotVerdict;
 use crate::provenance::Sourced;
 use crate::tank_surface::Srgb;
@@ -13,6 +13,41 @@ use crate::tank_viewer::Block;
 /// `srgb` as light.
 pub(crate) fn light(srgb: Srgb) -> Vec3 {
     super::colour(srgb, 1.0).to_linear().to_vec3()
+}
+
+/// Looks that a shader reads as they are, in the order of its own `struct Shade`.
+macro_rules! shade {
+    ($(#[$doc:meta])* $name:ident: $($lane:ident)+) => {
+        $(#[$doc])*
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(crate) struct $name {
+            $($lane: Sourced<Lane>,)+
+        }
+
+        impl $name {
+            pub(crate) const LANES: usize = [$(stringify!($lane)),+].len();
+
+            pub(crate) fn lanes(&self) -> [Vec4; Self::LANES] {
+                [$(self.$lane.0.0),+]
+            }
+
+            #[cfg(test)]
+            fn names() -> [&'static str; Self::LANES] {
+                [$(stringify!($lane)),+]
+            }
+        }
+    };
+}
+
+shade! {
+    /// Of `assets/shaders/pen_cam_body.wesl`.
+    BodyShade: lit gloss lamp glass behind inner quiet held held_light heat channel rim rim_from pop seam
+}
+
+shade! {
+    /// Of `assets/shaders/pen_cam_light.wesl`.
+    StrokeShade: halo halo_from hole crew scar scored burst rough ball spikes fire fire_core glow glows room
 }
 
 #[derive(Deserialize)]
@@ -28,6 +63,8 @@ pub(crate) struct HitLook {
     pub(crate) marks: MarksLook,
     pub(crate) burst: BurstLook,
     pub(crate) ground: (Sourced<Tint>, Sourced<Tint>),
+    pub(crate) bodies: BodyShade,
+    pub(crate) strokes: StrokeShade,
 }
 
 /// The corner on the screen, in UI pixels.
@@ -332,4 +369,27 @@ pub(crate) struct BurstLook {
     pub(crate) lamp_flash: Sourced<Share>,
     pub(crate) lamp_glow: Sourced<Share>,
     pub(crate) lamp_glow_outside: Sourced<Share>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shader reads each look under the name data gives it. The player would see one look worn by another thing, and
+    /// nothing would refuse it. Mutant: two lanes that changed places.
+    #[test]
+    fn the_shaders_read_the_looks_in_the_order_they_are_written() {
+        let read = |shader: &str| -> Vec<String> {
+            let text = crate::assets::asset_root().join("shaders").join(shader);
+            let text = std::fs::read_to_string(text).unwrap();
+            let (_, shade) = text.split_once("struct Shade {").expect("it has its looks");
+            let (shade, _) = shade.split_once('}').unwrap();
+            (shade.lines())
+                .filter_map(|line| line.trim().strip_suffix(": vec4<f32>,"))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(read("pen_cam_body.wesl"), BodyShade::names());
+        assert_eq!(read("pen_cam_light.wesl"), StrokeShade::names());
+    }
 }

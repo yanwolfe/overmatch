@@ -23,9 +23,29 @@ struct Stroke {
     face: vec4<f32>,
 }
 
+// Looks: `hit.strokes` in `assets/ui/tank_viewer.ron` says what each is.
+struct Shade {
+    halo: vec4<f32>,
+    halo_from: vec4<f32>,
+    hole: vec4<f32>,
+    crew: vec4<f32>,
+    scar: vec4<f32>,
+    scored: vec4<f32>,
+    burst: vec4<f32>,
+    rough: vec4<f32>,
+    ball: vec4<f32>,
+    spikes: vec4<f32>,
+    fire: vec4<f32>,
+    fire_core: vec4<f32>,
+    glow: vec4<f32>,
+    glows: vec4<f32>,
+    room: vec4<f32>,
+}
+
 struct Light {
     // x: a px as a share of the picture's height.
     picture: vec4<f32>,
+    shade: Shade,
     strokes: array<Stroke>,
 }
 
@@ -39,6 +59,12 @@ const HOLE = 4u;
 const CREW = 5u;
 const SCAR = 6u;
 const BURST = 7u;
+
+// Resolution: a square reaches so far that what fades on it has faded: of a mark in its radii, of a burst in its sizes.
+const MARK_REACH = 4.5;
+const BURST_REACH = 2.2;
+// Resolution, metres: a mark lies so far before its face, which may curve, and so far toward the eye.
+const BEFORE = vec2(0.004, 0.02);
 
 struct Corner {
     @builtin(instance_index) instance_index: u32,
@@ -86,8 +112,7 @@ fn vertex(in: Corner) -> Point {
                 return out; // On the far side of its body.
             }
             out.radius = max(stroke.start.w, stroke.end.w * pixel(start));
-            // Before its face, which may curve.
-            let over = start + normal * 0.004 + to_eye * 0.02;
+            let over = start + normal * BEFORE.x + to_eye * BEFORE.y;
             if u32(stroke.face.w) == SCAR {
                 let leg = (to_world * vec4(stroke.end.xyz - stroke.start.xyz, 0.0)).xyz;
                 let reach = 2.0 * out.radius;
@@ -97,14 +122,14 @@ fn vertex(in: Corner) -> Point {
                 out.clip = view.clip_from_world * vec4(place, 1.0);
                 return out;
             }
-            out.at = side * 4.5;
+            out.at = side * MARK_REACH;
             let up = select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(normal.y) > 0.9);
             let right = normalize(cross(up, normal));
             let place = over + (right * out.at.x + cross(normal, right) * out.at.y) * out.radius;
             out.clip = view.clip_from_world * vec4(place, 1.0);
         }
         case BURST: {
-            out.at = side * 2.2;
+            out.at = side * BURST_REACH;
             let near = start + normalize(view.world_position - start) * stroke.end.x;
             let right = view.world_from_view[0].xyz;
             let up = view.world_from_view[1].xyz;
@@ -122,6 +147,7 @@ fn pixel(place: vec3<f32>) -> f32 {
     return 2.0 * depth * light.picture.x / view.clip_from_view[1][1];
 }
 
+// The numbers of chance hold no look, only that none repeats in sight.
 fn random(at: f32) -> f32 {
     return fract(sin(at * 127.1) * 43758.5453);
 }
@@ -150,14 +176,17 @@ fn over(under: vec4<f32>, colour: vec3<f32>, share: f32) -> vec4<f32> {
 
 // The glow round a mark, `off` radii from its middle.
 fn halo(off: f32, heat: f32) -> vec4<f32> {
-    return over(vec4(0.0), vec3(1.9, 0.62, 0.12), exp(-max(off - 1.4, 0.0) * 1.3) * heat * 0.8);
+    let look = light.shade.halo;
+    let from_rim = light.shade.halo_from;
+    return over(vec4(0.0), look.rgb, exp(-max(off - from_rim.x, 0.0) * from_rim.y) * heat * look.w);
 }
 
 fn hole(stroke: Stroke, at: vec2<f32>, soft: f32) -> vec4<f32> {
+    let look = light.shade.hole;
     let off = length(at);
     let rim = mix(stroke.first.rgb, stroke.last.rgb, stroke.first.w);
-    let glow = over(halo(off, stroke.first.w), rim, 1.0 - smoothstep(1.5 - soft, 1.5 + soft, off));
-    return over(glow, vec3(0.006), 1.0 - smoothstep(1.0 - soft, 1.0 + soft, off));
+    let glow = over(halo(off, stroke.first.w), rim, 1.0 - smoothstep(look.y - soft, look.y + soft, off));
+    return over(glow, vec3(look.x), 1.0 - smoothstep(1.0 - soft, 1.0 + soft, off));
 }
 
 // Bare steel drawn out the way the round went, narrower toward its end.
@@ -166,12 +195,14 @@ fn scar(stroke: Stroke, at: vec2<f32>, radius: f32, across: f32) -> vec4<f32> {
     let run = saturate(at.x / far);
     var off = length(vec2(at.x - run * far, at.y)) / radius;
     let glow = halo(off, stroke.first.w);
-    let broad = mix(1.0, 0.25, run * run);
+    let look = light.shade.scar;
+    let grooves = light.shade.scored;
+    let broad = mix(1.0, look.x, run * run);
     off /= broad;
     let soft = across / (radius * broad);
-    let scored = stroke.first.rgb * (0.55 + 0.7 * noise(at.y / radius * 7.0 + 31.0));
+    let scored = stroke.first.rgb * (grooves.x + grooves.y * noise(at.y / radius * grooves.z + 31.0));
     let colour = mix(scored, stroke.last.rgb, stroke.first.w);
-    return over(glow, colour, 1.0 - smoothstep(0.8 - soft, 1.0 + soft, off));
+    return over(glow, colour, 1.0 - smoothstep(look.y - soft, 1.0 + soft, off));
 }
 
 // The sign of a burst: a ball and rays that come at once and go, and a glow that stays.
@@ -179,18 +210,25 @@ fn burst(stroke: Stroke, at: vec2<f32>) -> vec3<f32> {
     let age = stroke.end.y;
     let seed = stroke.end.w;
     let far = length(at);
-    let grown = 1.0 - pow(1.0 - min(age * 6.0, 1.0), 3.0);
-    let turn = (atan2(at.y, at.x) / 6.28318 + 0.5) * 48.0;
-    let ray = mix(noise(turn + seed), noise(seed), smoothstep(46.0, 48.0, turn));
-    let rough = noise_2(at * 2.3 + seed) * 0.65 + noise_2(at * 5.1 + seed * 2.0) * 0.35;
+    let shade = light.shade;
+    let grown = 1.0 - pow(1.0 - min(age * shade.burst.x, 1.0), 3.0);
+    let rays = shade.burst.y;
+    let turn = (atan2(at.y, at.x) / 6.28318 + 0.5) * rays;
+    // The last two rays run into the first.
+    let ray = mix(noise(turn + seed), noise(seed), smoothstep(rays - 2.0, rays, turn));
+    let lumps = shade.rough;
+    let rough = noise_2(at * lumps.x + seed) * lumps.y + noise_2(at * lumps.z + seed * 2.0) * lumps.w;
     let left = max(1.0 - age, 0.0);
-    let ball = far / (grown * (0.42 + 0.5 * rough) + 1e-4);
-    let spike = far / (grown * mix(0.3, 1.15, ray * ray * ray) + 1e-4);
-    let core = 1.15 * exp(-ball * ball * 1.5) * left * left
-        + 0.9 * pow(max(1.0 - spike, 0.0), 1.6) * left * left * left;
-    let fire = mix(vec3(2.6, 0.72, 0.09), vec3(7.0, 5.6, 3.8), smoothstep(0.15, 1.0, core)) * core;
-    let glow = exp(-far * far * 2.0) * left * left * 0.8 + exp(-far * far * 9.0) * stroke.end.z;
-    return (fire + vec3(1.7, 0.55, 0.1) * glow) * (1.0 - smoothstep(1.8, 2.2, far));
+    let ball = far / (grown * (shade.ball.x + shade.ball.y * rough) + 1e-4);
+    let spike = far / (grown * mix(shade.spikes.x, shade.spikes.y, ray * ray * ray) + 1e-4);
+    let core = shade.ball.w * exp(-ball * ball * shade.ball.z) * left * left
+        + shade.spikes.w * pow(max(1.0 - spike, 0.0), shade.spikes.z) * left * left * left;
+    let fire = mix(shade.fire.rgb, shade.fire_core.rgb, smoothstep(shade.fire.w, 1.0, core)) * core;
+    let wide = exp(-far * far * shade.glows.x) * left * left * shade.glows.y;
+    let glow = wide + exp(-far * far * shade.glows.z) * stroke.end.z;
+    // Nothing of it ends at the square's edge.
+    let fades = 1.0 - smoothstep(BURST_REACH - 0.4, BURST_REACH, far);
+    return (fire + shade.glow.rgb * glow) * fades;
 }
 
 // What it adds, and how much of what is behind it it hides.
@@ -201,8 +239,9 @@ fn fragment(in: Point) -> @location(0) vec4<f32> {
     let soft = max(fwidth(in.at.x), fwidth(in.at.y));
     switch u32(stroke.face.w) {
         case GROUND: {
-            let off = length(vec2(in.at.x * 0.8, in.at.y + 0.1));
-            return vec4(mix(stroke.first.rgb, stroke.last.rgb, smoothstep(0.1, 1.25, off)), 1.0);
+            let look = light.shade.room;
+            let off = length(vec2(in.at.x * look.x, in.at.y + look.y));
+            return vec4(mix(stroke.first.rgb, stroke.last.rgb, smoothstep(look.z, look.w, off)), 1.0);
         }
         case LINE: {
             return vec4(shown(in.colour.rgb) * in.colour.a, in.colour.a);
@@ -214,7 +253,7 @@ fn fragment(in: Point) -> @location(0) vec4<f32> {
             return vec4(shown(burst(stroke, in.at)), 0.0);
         }
         case CREW: {
-            let share = exp(-0.9 * dot(in.at, in.at));
+            let share = exp(-light.shade.crew.x * dot(in.at, in.at));
             return vec4(shown(stroke.last.rgb * share) * share, share);
         }
         case HOLE: {

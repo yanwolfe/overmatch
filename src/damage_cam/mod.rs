@@ -291,8 +291,8 @@ impl SpallExit {
 
 /// How fast (m/s) the debris thrown at `t` flies: the round's own speed on the leg of `path` leaving
 /// the node nearest that time, a stand-in, since the march knows no fragment speed, never under
-/// [`SLOWEST_FRONT_MPS`]. Zero past the path's end; infinite on a leg with no time span. A leg no
-/// longer than [`MERGED_M`] is none.
+/// [`SLOWEST_FRONT_MPS`]. Infinite where the path ends and on a leg with no time span: what is thrown there is
+/// wherever it goes at once. A leg no longer than [`MERGED_M`] is none.
 pub(crate) fn debris_speed(path: &[PathPoint], t: f32) -> f32 {
     let nearest = (0..path.len())
         .min_by(|&a, &b| (path[a].t - t).abs().total_cmp(&(path[b].t - t).abs()))
@@ -305,7 +305,7 @@ pub(crate) fn debris_speed(path: &[PathPoint], t: f32) -> f32 {
             (length, leg[1].t - leg[0].t)
         })
         .find(|&(length, _)| length > MERGED_M)
-        .map_or(0.0, |(length, dt)| {
+        .map_or(f32::INFINITY, |(length, dt)| {
             if dt > 0.0 {
                 (length / dt).max(SLOWEST_FRONT_MPS)
             } else {
@@ -500,7 +500,7 @@ pub enum Role {
 impl PenetrationReport {
     pub fn from_ron(text: &str) -> Result<Self, ReportLoadError> {
         let report = ron::from_str(text).map_err(ReportLoadError::Parse)?;
-        validation::check(&report).map_err(ReportLoadError::Invalid)?;
+        validation::admit(&report).map_err(ReportLoadError::Invalid)?;
         Ok(report)
     }
 

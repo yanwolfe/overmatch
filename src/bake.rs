@@ -353,9 +353,6 @@ pub(crate) struct TankGeometry {
     /// substance primitive, or the bake refuses it. Name-sorted, so spawn order is deterministic
     /// without depending on the glTF node order.
     pub ballistic_volumes: Vec<usize>,
-    /// What is drawn of the tank and no round meets, by its node, for a picture of the whole: a
-    /// fender, a tool box, an exhaust. No shadow proxy is among it.
-    pub dressing: Vec<(usize, MeshGeometry)>,
     /// Where the hull holds the Gunner's gun up. `None` for a sheet with no Gunner, and for a gun
     /// whose weapon names no `barrel` node to come down on it.
     pub deck_stop: Option<DeckStop>,
@@ -1111,24 +1108,6 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
     })
 }
 
-/// bevy_gltf's conversion of the same name, verbatim.
-fn node_transform(node: &gltf::Node) -> Transform {
-    match node.transform() {
-        gltf::scene::Transform::Matrix { matrix } => {
-            Transform::from_matrix(Mat4::from_cols_array_2d(&matrix))
-        }
-        gltf::scene::Transform::Decomposed {
-            translation,
-            rotation,
-            scale,
-        } => Transform {
-            translation: Vec3::from(translation),
-            rotation: Quat::from_array(rotation),
-            scale: Vec3::from(scale),
-        },
-    }
-}
-
 /// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
 /// for both runtime and offline compilation: every node but the ones its year lacks. Beside it, what
 /// the report tells the author of a pair that passed.
@@ -1216,7 +1195,6 @@ fn capture_tank_geometry(
     by_name.insert(nodes[0].name.clone(), 0);
     let mut findings: Vec<Finding> = Vec::new();
     let mut decor: BTreeSet<String> = BTreeSet::new();
-    let mut dressing: Vec<(usize, MeshGeometry)> = Vec::new();
 
     // Depth-first traversal mirrors the loader's spawn recursion.
     let mut stack: Vec<(gltf::Node, usize)> = scene.nodes().map(|n| (n, 0usize)).collect();
@@ -1225,7 +1203,21 @@ fn capture_tank_geometry(
         if parts.lacks.contains(&name) {
             continue; // With everything below it.
         }
-        let transform = node_transform(&node);
+        // bevy_gltf's `node_transform` conversion, verbatim.
+        let transform = match node.transform() {
+            gltf::scene::Transform::Matrix { matrix } => {
+                Transform::from_matrix(Mat4::from_cols_array_2d(&matrix))
+            }
+            gltf::scene::Transform::Decomposed {
+                translation,
+                rotation,
+                scale,
+            } => Transform {
+                translation: Vec3::from(translation),
+                rotation: Quat::from_array(rotation),
+                scale: Vec3::from(scale),
+            },
+        };
         // `rig_world_pose`'s composition, verbatim (root at identity): bit-equal by construction.
         let root_position =
             nodes[parent].root_position + nodes[parent].root_rotation * transform.translation;
@@ -1233,24 +1225,18 @@ fn capture_tank_geometry(
         // Avian's own composition, verbatim (`collider_transform/plugin.rs:133`).
         let root_scale = nodes[parent].root_scale * transform.scale;
 
-        let index = nodes.len();
         let primitives = match node.mesh() {
             Some(mesh) if capture.declares(&name) => {
                 capture.primitives(&mesh, &name, root_scale, &mut findings)
             }
             Some(mesh) => {
                 capture.undeclared(&mesh, &name, &mut decor, &mut findings);
-                if !spec.shadow_proxies.contains(&name) {
-                    for primitive in mesh.primitives() {
-                        let body = capture.geometry(&primitive, &name, None, &mut findings);
-                        dressing.extend(body.map(|body| (index, body)));
-                    }
-                }
                 Vec::new()
             }
             None => Vec::new(),
         };
 
+        let index = nodes.len();
         // Blender enforces unique object names and the fallback names are unique by index; a
         // collision would make the name-keyed join ambiguous, so it is fatal at extract time.
         if by_name.insert(name.clone(), index).is_some() {
@@ -1308,7 +1294,6 @@ fn capture_tank_geometry(
         roadwheels,
         collision_proxies,
         ballistic_volumes,
-        dressing,
         deck_stop: None,
     };
     let refused_at_capture: BTreeSet<String> = findings
@@ -1448,6 +1433,50 @@ fn deck_stop(
                  model, or raise the pitch servo's upper stop",
             )
         })
+}
+
+/// What a model draws and no round meets, by its node in `geometry`, which a start read from it by `spec`: a fender, a
+/// tool box, an exhaust. No shadow proxy is among it. Only a picture of the whole tank needs it, so no start keeps it.
+pub(crate) fn dressing(
+    model: &CertifiedModel,
+    spec: &TankSpec,
+    geometry: &TankGeometry,
+) -> Vec<(usize, MeshGeometry)> {
+    const READ: &str = "the start read this very file";
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(model.path()).expect(READ);
+    let blob = blob.expect(READ);
+    let is_declared = |name: &String| {
+        spec.volumes.contains_key(name)
+            || spec.compartments.contains_key(name)
+            || spec.shadow_proxies.contains(name)
+            || spec.colliders.iter().any(|collider| collider.node == *name)
+    };
+    let mut dressing = Vec::new();
+    for node in document.nodes() {
+        let name = node_name(&node);
+        let (Some(&at), Some(mesh)) = (geometry.by_name.get(&name), node.mesh()) else {
+            continue; // Its year lacks it, or nothing of it is drawn.
+        };
+        if is_declared(&name) {
+            continue;
+        }
+        dressing.extend(mesh.primitives().map(|primitive| {
+            let reader = primitive.reader(|_| Some(&blob));
+            let positions = reader.read_positions().unwrap_or_else(|| {
+                let file = model.path().display();
+                panic!("{file}: {name} draws a mesh without places: export it again")
+            });
+            let indices = reader.read_indices();
+            let mesh = MeshGeometry {
+                positions: positions.collect(),
+                indices: indices.map_or_else(Vec::new, |indices| indices.into_u32().collect()),
+                substance: None,
+                colliders: ColliderCache::default(),
+            };
+            (at, mesh)
+        }));
+    }
+    dressing
 }
 
 /// bevy_gltf's `node_name` rule, verbatim: every node ends up named.
@@ -1681,8 +1710,26 @@ impl MeshCapture<'_> {
                 .primitives()
                 .nth(index)
                 .expect("`captured` indexes this mesh's own primitives");
-            let Some(geometry) = self.geometry(&primitive, name, substance, findings) else {
+            let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
+            let Some(positions) = reader.read_positions() else {
+                findings.push(Finding::new(
+                    &L2_PRIMITIVE_FORM,
+                    Subject::node(name).element(format!("primitive {index}")),
+                    "no POSITION accessor",
+                    "re-export the mesh — a primitive the sim consumes must carry its vertex \
+                     positions",
+                ));
                 continue;
+            };
+            let indices: Vec<u32> = reader
+                .read_indices()
+                .map(|i| i.into_u32().collect())
+                .unwrap_or_default();
+            let geometry = MeshGeometry {
+                positions: positions.collect(),
+                indices,
+                substance,
+                colliders: ColliderCache::default(),
             };
             if self.prove
                 && (geometry.substance.is_some() || is_air)
@@ -1693,34 +1740,6 @@ impl MeshCapture<'_> {
             primitives.push(geometry);
         }
         primitives
-    }
-
-    /// The places and triangles of `primitive` of node `name`, which wears `substance`. One without
-    /// places joins `findings`.
-    fn geometry(
-        &self,
-        primitive: &gltf::Primitive,
-        name: &str,
-        substance: Option<PrimitiveSubstance>,
-        findings: &mut Vec<Finding>,
-    ) -> Option<MeshGeometry> {
-        let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
-        let Some(positions) = reader.read_positions() else {
-            findings.push(Finding::new(
-                &L2_PRIMITIVE_FORM,
-                Subject::node(name).element(format!("primitive {}", primitive.index())),
-                "no POSITION accessor",
-                "re-export the mesh — a primitive the game reads must carry its vertex positions",
-            ));
-            return None;
-        };
-        let indices = (reader.read_indices()).map(|indices| indices.into_u32().collect());
-        Some(MeshGeometry {
-            positions: positions.collect(),
-            indices: indices.unwrap_or_default(),
-            substance,
-            colliders: ColliderCache::default(),
-        })
     }
 }
 
