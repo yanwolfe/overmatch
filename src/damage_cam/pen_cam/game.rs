@@ -707,6 +707,13 @@ mod tests {
         (rig, insets, all)
     }
 
+    /// Whether the corner's camera draws.
+    pub(super) fn corner_draws(app: &mut App) -> bool {
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&Camera, With<StageCamera>>();
+        cameras.iter(world).any(|camera| camera.is_active)
+    }
+
     /// Run `seconds` of frames, collecting each shown turn and the verdict it shows; at most one inset at a time.
     fn run(app: &mut App, seconds: f32) -> Vec<(usize, ShotVerdict)> {
         let mut shown = Vec::new();
@@ -717,7 +724,9 @@ mod tests {
                 app.world().resource::<Exhibits>().0.len() <= 1,
                 "never two surfaces"
             );
-            if let Some(showing) = app.world().resource::<Corner>().showing {
+            let showing = app.world().resource::<Corner>().showing;
+            assert_eq!(corner_draws(app), showing.is_some(), "it draws what shows");
+            if let Some(showing) = showing {
                 assert_eq!(showing.surface, Surface::Corner);
                 let plan = &app.world().resource::<Exhibits>().0[showing.record].plan;
                 let turn = (showing.turn, plan.verdict);

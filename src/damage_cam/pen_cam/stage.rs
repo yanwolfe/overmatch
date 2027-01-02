@@ -287,18 +287,23 @@ fn on_show<'a>(
     ))
 }
 
-/// Lay the record on show on the stage: its tank's meshes, the faces of its cut, the passes it needs and its round.
+/// Lay the record on show on the stage: its tank's meshes, the faces of its cut, the passes it needs and its round. The
+/// corner's camera is awake while the corner shows one, and only then: the lesson is seen by the battlefield's.
 pub(super) fn rebuild(
     (corner, exhibits): (Res<Corner>, Res<Exhibits>),
     mut stages: Query<(&mut Stage, &mut Transform, &mut Visibility)>,
     mut drawers: Query<(Entity, &Drawer, &mut Visibility), Without<Stage>>,
+    mut cameras: Query<&mut Camera, With<StageCamera>>,
     shells: Query<Entity, With<StageShell>>,
     (forms, server): (Res<Forms>, Res<AssetServer>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
     let (mut stage, mut stands, mut visibility) = stages.single_mut().expect(ONE);
-    let Some((showing, exhibit, told)) = on_show(&corner, &exhibits) else {
+    let shown = on_show(&corner, &exhibits);
+    cameras.single_mut().expect(ONE).is_active =
+        shown.is_some_and(|(showing, ..)| showing.surface == Surface::Corner);
+    let Some((showing, exhibit, told)) = shown else {
         visibility.set_if_neq(Visibility::Hidden);
         stage.shown = None;
         return;

@@ -1,7 +1,8 @@
 //! The game's damage-model view tests, game state only.
 
 use super::super::tests::{
-    STEP_S as FRAME_S, census, corner_app_with, corner_length, default_image_kept, receive, step_by,
+    STEP_S as FRAME_S, census, corner_app_with, corner_draws, corner_length, default_image_kept,
+    receive, step_by,
 };
 use bevy::camera::visibility::RenderLayers;
 
@@ -228,6 +229,10 @@ fn until(app: &mut App, seconds: f32, done: impl Fn(&App) -> bool) -> bool {
             let is_world = matches!(showing.surface, Surface::World(_));
             assert!(is_world, "the slot stays closed");
         }
+        assert!(
+            !corner_draws(app),
+            "the battlefield's camera sees the lesson"
+        );
         if done(app) {
             return true;
         }
