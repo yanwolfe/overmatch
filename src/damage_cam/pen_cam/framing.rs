@@ -248,8 +248,8 @@ fn beside_bounce(look: &HitEyes, plan: &Plan, turn: f32, tank: &[Vec3]) -> (Eye,
     let shown = [
         at - into * arm,
         at + away * arm,
-        at + face * arm * 0.65,
-        at - face * arm * 0.3,
+        at + face * arm * by.over.0.0,
+        at - face * arm * by.under.0.0,
     ];
     let whole = Eye::fit(tank, toward, look.edge.0.0, field);
     let close = Eye::fit(&shown, toward, look.edge.0.0, field);
@@ -277,7 +277,7 @@ fn among_parts(
     let is_outside = plan.way == Way::Outside;
     let all = &look.parts;
     let by = if is_outside { &all.outside } else { &all.glass };
-    let into = plan.line.way((plan.contact_arc - 0.01).max(0.0));
+    let into = plan.line.way((plan.contact_arc - OFF).max(0.0));
     let face = plan.impact_normal;
     let hits = Rays::new(met.of_boxes(plan, BoxPlan::struck));
     // What went out of action is what is to be seen; where nothing did, what lost HP.
@@ -287,11 +287,13 @@ fn among_parts(
         .filter(|(_, b)| is_shown(b))
         .map(|(index, _)| (index, samples(&met.boxes[index])))
         .collect();
-    // A hit on the outside is seen where nothing of the tank stands before it, nor a hand's breadth beside it.
+    /// Resolution, metres: a hit on the outside is seen where nothing of the tank stands before it nor so far beside
+    /// it, asked so far off its face.
+    const BESIDE: (f32, f32) = (0.3, 0.05);
     let walls = is_outside.then(|| Rays::new(met.bodies.iter().filter(|body| body.is_outside)));
     let (side, up) = face.any_orthonormal_pair();
     let spots: Vec<Vec3> = [Vec3::ZERO, side, -side, up, -up]
-        .map(|beside| plan.impact_point + face * 0.05 + beside * 0.3)
+        .map(|beside| plan.impact_point + face * BESIDE.1 + beside * BESIDE.0)
         .into();
     let seen = |toward: Vec3| match &walls {
         Some(walls) => mean(&spots, |&spot| {
@@ -313,8 +315,8 @@ fn among_parts(
             mean(faces, |&(at, normal)| {
                 let turned = normal.dot(toward);
                 let is_free = || hits.first(at + toward * OFF, toward, AWAY).is_none();
-                if turned > 0.12 && is_free() {
-                    up_to(turned, 0.4)
+                if turned > all.side_from.0.0 && is_free() {
+                    up_to(turned, all.side_enough.0.0)
                 } else {
                     0.0
                 }
@@ -337,9 +339,11 @@ fn among_parts(
             + if from_left { all.from_left.0.0 } else { 0.0 }
             - all.off_rise.0.0 * (rise - all.rise_deg.0.0).abs()
     };
-    // Plunging fire comes from no side: all round then, else so far to either side of where the round came from.
+    /// Resolution: a sine; a round that falls more steeply comes from no side.
+    const PLUNGES: f32 = 0.94;
+    // All round then, else so far to either side of where the round came from.
     let back = (-into * Vec3::new(1.0, 0.0, 1.0)).try_normalize();
-    let back = back.filter(|_| into.y.abs() <= 0.94);
+    let back = back.filter(|_| into.y.abs() <= PLUNGES);
     let asides: Vec<f32> = match back {
         Some(_) => (all.asides_deg.0.iter())
             .flat_map(|aside| [aside.0, -aside.0])
@@ -367,7 +371,8 @@ fn among_parts(
         return (whole, close);
     }
     let (right, up) = basis(toward);
-    let round_entry = [Vec3::ZERO, right, -right, up, -up].map(|beside| entry + beside * 0.45);
+    let round_entry =
+        [Vec3::ZERO, right, -right, up, -up].map(|beside| entry + beside * all.round_hit_m.0.0);
     let of_shown = shown
         .iter()
         .flat_map(|(index, _)| outline(met.boxes[*index].iter().copied()));
@@ -376,7 +381,7 @@ fn among_parts(
             .at(plan.contact_arc.lerp(plan.end_arc, step as f32 / 8.0))
     });
     let points: Vec<Vec3> = (round_entry.into_iter())
-        .chain([entry - into * 0.25])
+        .chain([entry - into * all.before_hit_m.0.0])
         .chain(of_shown)
         .chain(run)
         .chain(plan.burst.iter().map(|burst| burst.point))
@@ -385,7 +390,7 @@ fn among_parts(
     // A push too short to be one is none.
     (
         whole,
-        if close.far < whole.far * 0.9 {
+        if close.far < whole.far * all.least_push.0.0 {
             close
         } else {
             whole
@@ -413,7 +418,7 @@ fn struck_faces(plan: &Plan, met: &Met, traces: &Traces) -> Vec<Vec<(Vec3, Vec3)
     faces.filter(|faces| !faces.is_empty()).collect()
 }
 
-/// The parts that lost some HP and cover, seen along `toward`, an eighth of one that went out of action.
+/// The parts that lost some HP and cover, seen along `toward`, enough of one that went out of action.
 fn hiding(plan: &Plan, met: &Met, toward: Vec3) -> BTreeSet<usize> {
     let reduced = Rays::new(met.of_boxes(plan, |b| b.struck() && !b.lost));
     let place = |name: &str| plan.boxes.iter().position(|b| b.name == name);
@@ -428,7 +433,8 @@ fn hiding(plan: &Plan, met: &Met, toward: Vec3) -> BTreeSet<usize> {
                 .collect();
             before.into_iter().for_each(|index| covered[index] += 1);
         }
-        let hides = |&index: &usize| 8 * covered[index] >= corners.len();
+        let enough = hit_look().eyes.parts.hides.0.0 * corners.len() as f32;
+        let hides = |&index: &usize| covered[index] as f32 >= enough;
         hiding.extend(
             (0..covered.len())
                 .filter(|index| covered[*index] > 0)

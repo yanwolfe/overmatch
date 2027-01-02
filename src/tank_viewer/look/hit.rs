@@ -125,6 +125,8 @@ pub(crate) struct BounceEye {
     pub(crate) rises_deg: Sourced<Vec<Finite>>,
     pub(crate) leg_m: Sourced<Positive>,
     pub(crate) leg_calibres: Sourced<Positive>,
+    pub(crate) over: Sourced<Share>,
+    pub(crate) under: Sourced<Share>,
     pub(crate) nearest: Sourced<Fraction>,
 }
 
@@ -138,6 +140,12 @@ pub(crate) struct PartsEye {
     pub(crate) off_rise: Sourced<Amount>,
     pub(crate) rise_deg: Sourced<Finite>,
     pub(crate) asides_deg: Sourced<Vec<Finite>>,
+    pub(crate) side_from: Sourced<Fraction>,
+    pub(crate) side_enough: Sourced<Fraction>,
+    pub(crate) round_hit_m: Sourced<Positive>,
+    pub(crate) before_hit_m: Sourced<Positive>,
+    pub(crate) least_push: Sourced<Fraction>,
+    pub(crate) hides: Sourced<Fraction>,
     pub(crate) onto_hit: Sourced<Share>,
     pub(crate) glass: SideEye,
     pub(crate) outside: SideEye,
@@ -202,6 +210,7 @@ pub(crate) struct TankLook {
     pub(crate) struck: GlassLook,
     pub(crate) struck_lit: Sourced<Share>,
     pub(crate) struck_flash: Sourced<Share>,
+    pub(crate) flash_fades_per_s: Sourced<Positive>,
     pub(crate) struck_tone: Sourced<Share>,
     pub(crate) still: GlassLook,
     pub(crate) clear: GlassLook,
@@ -278,10 +287,20 @@ pub(crate) struct DebrisLook {
     pub(crate) end_px: Sourced<Positives>,
     pub(crate) end_share: Sourced<(Share, Share)>,
     pub(crate) end_fades_per_s: Sourced<Positive>,
-    pub(crate) onto_plate: Sourced<Tint>,
-    pub(crate) onto_plate_px: Sourced<Positives>,
-    pub(crate) onto_plate_reach_px: Sourced<Positive>,
-    pub(crate) onto_plate_s: Sourced<Positive>,
+    pub(crate) onto_plate: OntoPlateLook,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OntoPlateLook {
+    pub(crate) light: Sourced<Tint>,
+    pub(crate) flash: Sourced<Positive>,
+    pub(crate) px: Sourced<Positives>,
+    pub(crate) share: Sourced<(Share, Share)>,
+    pub(crate) reach_px: Sourced<Positive>,
+    pub(crate) least: Sourced<Share>,
+    pub(crate) start: Sourced<Share>,
+    pub(crate) drawn_s: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
@@ -293,7 +312,8 @@ pub(crate) struct MarksLook {
     pub(crate) hot: Sourced<Tint>,
     pub(crate) crew: Sourced<Tint>,
     pub(crate) scar: Sourced<Tint>,
-    pub(crate) scar_calibres: Sourced<Positive>,
+    pub(crate) scar_calibres: Sourced<Positives>,
+    pub(crate) scar_radius_calibres: Sourced<Positive>,
     pub(crate) scar_px: Sourced<Positive>,
     pub(crate) scar_s: Sourced<Positive>,
     pub(crate) keeps: Sourced<Share>,

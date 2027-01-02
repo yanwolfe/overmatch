@@ -35,7 +35,7 @@ const LANES: usize = 5;
 /// what it is at does not cut it through.
 const BEFORE: (f32, f32) = (0.17, 0.62);
 
-/// Resolution, metres: a scratch lies so far over its plate.
+/// Resolution, metres: a scratch, and the sign of a burst on a plate, lie so far over it.
 const OVER: f32 = 0.012;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -289,11 +289,7 @@ impl Moment<'_> {
         let since = self.since(burst.t);
         let (stays, more) = &look.glows.0;
         let glow = stays.0 + more.0 * (-since * look.glow_fades_per_s.0.0).exp();
-        let off = if self.plan.is_outside() {
-            0.1 * look.size_m.0.0
-        } else {
-            0.0
-        };
+        let off = if self.plan.is_outside() { OVER } else { 0.0 };
         let at = burst.point + self.plan.impact_normal * off;
         (since >= 0.0).then_some(((since / look.lasts_s.0.0).min(1.0), glow, at))
     }
@@ -323,12 +319,13 @@ impl Moment<'_> {
         let broad: &StrokeLook = broad.unwrap_or(of_round);
         let start = start.max(0.0);
         let (length, grown) = self.round();
-        // A little of it lies in the round.
+        /// Resolution: of the round's length, a little less than all, so that no gap shows before the line.
+        const BEHIND: f32 = 0.98;
         let end = end
             - if self.is_gone() {
                 0.0
             } else {
-                0.98 * length * grown
+                BEHIND * length * grown
             };
         if end <= start {
             return;
@@ -385,14 +382,15 @@ impl Moment<'_> {
         }
         let (at, along) = (piece.from, piece.along);
         if let Ends::Along(along, share) = piece.ends {
-            let drawn = ease_enter(progress(since, 0.0, look.onto_plate_s.0.0));
-            let reach = share.max(0.35) * look.onto_plate_reach_px.0.0 * self.px * drawn;
-            let (light, px) = (look.onto_plate.0.0, look.onto_plate_px.0.0);
-            let heat = 1.1 + 1.6 * (-since * look.end_fades_per_s.0.0).exp();
+            let fades = (-since * look.end_fades_per_s.0.0).exp();
+            let look = &look.onto_plate;
+            let drawn = ease_enter(progress(since, 0.0, look.drawn_s.0.0));
+            let reach = along * share.max(look.least.0.0) * look.reach_px.0.0 * self.px * drawn;
+            let (px, (first, last)) = (look.px.0.0, &look.share.0);
+            let light = look.light.0.0 * (1.0 + look.flash.0.0 * fades);
             let at = piece.end() + self.plan.impact_normal * OVER;
-            let near = (at + along * 0.18 * reach, px.x, light * heat, 0.8);
-            let far = (at + along * reach, px.y, 0.87 * light * heat, 0.25);
-            strokes.line(Kind::Glow, near, far);
+            let near = (at + reach * look.start.0.0, px.x, light, first.0);
+            strokes.line(Kind::Glow, near, (at + reach, px.y, light, last.0));
             return;
         }
         let is_spent = piece.ends == Ends::Spent;
@@ -423,20 +421,21 @@ impl Moment<'_> {
             let tail = (front - piece.longest * look.head_reach.0.0).max(0.0);
             let px = look.head_px.0.0;
             let px = if piece.is_of_burst { px.y } else { px.x };
+            // Over the second half of its way.
             let thins = if is_spent {
-                1.0 - progress(front, 0.5 * length, 0.6 * length)
+                1.0 - progress(front, 0.5 * length, 0.5 * length)
             } else {
                 1.0
             };
             let share = left * look.head_share.0.0 * thins;
             let light = look.head.0.0;
-            let tail = (at + along * tail, 1.0, light, 0.0);
+            let tail = (at + along * tail, thin, light, 0.0);
             strokes.line(Kind::Glow, tail, (head, px, light, share));
         }
         if took && there >= 0.0 {
             let (px, (stays, more)) = (look.end_px.0.0, &look.end_share.0);
             let share = stays.0 + more.0 * (-there * look.end_fades_per_s.0.0).exp();
-            let (start, light) = (length - look.end_m.0.0.min(0.4 * length), look.end.0.0);
+            let (start, light) = (length - look.end_m.0.0.min(0.5 * length), look.end.0.0);
             let start = (at + along * start, px.x, light, 0.0);
             strokes.line(Kind::Glow, start, (at + along * length, px.y, light, share));
         }
@@ -461,16 +460,13 @@ impl Moment<'_> {
                 (Kind::Crew, ends, Vec3::ZERO, look.crew.0.0)
             }
             MarkKind::Scar(along) => {
-                let reach = self.plan.calibre * look.scar_calibres.0.0;
                 let drawn = ease_enter(progress(since, 0.0, look.scar_s.0.0));
-                let reach = along * reach.max(look.scar_px.0.0 * self.px) * drawn;
-                let start = (mark.at - 0.2 * reach).extend(0.8 * radius);
-                (
-                    Kind::Scar,
-                    [start, (mark.at + reach).extend(0.8 * least)],
-                    look.scar.0.0,
-                    hot,
-                )
+                let Vec2 { x: back, y: on } = self.plan.calibre * look.scar_calibres.0.0;
+                let on = on.max(look.scar_px.0.0 * self.px);
+                let radius = self.plan.calibre * look.scar_radius_calibres.0.0;
+                let start = (mark.at - along * back * drawn).extend(radius);
+                let end = (mark.at + along * on * drawn).extend(least);
+                (Kind::Scar, [start, end], look.scar.0.0, hot)
             }
         };
         strokes.push_on(

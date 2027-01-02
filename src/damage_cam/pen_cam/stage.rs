@@ -386,11 +386,13 @@ pub(super) struct Viewers<'w, 's> {
 impl Viewers<'_, '_> {
     /// Stand the corner's camera at `eye`.
     fn stand(&mut self, eye: &Eye) {
+        /// Resolution: the near plane, in metres and of the way to what the eye looks at, before anything it sees.
+        const NEAR: (f32, f32) = (0.02, 0.04);
         let (mut place, mut lens) = self.corner.single_mut().expect(ONE);
         *place = eye.pose();
         *lens = Projection::Perspective(PerspectiveProjection {
             fov: eye.field,
-            near: (0.04 * eye.far).max(0.02),
+            near: NEAR.0.max(NEAR.1 * eye.far),
             ..default()
         });
     }
@@ -652,7 +654,7 @@ impl Scene<'_> {
         }
         let since = (self.moment.c - self.moment.pace.contact).max(0.0);
         let lit = ease_enter(progress(since, 0.0, clock().verdict_s.0.0));
-        let flash = look.struck_flash.0.0 * (-3.0 * since).exp();
+        let flash = look.struck_flash.0.0 * (-since * look.flash_fades_per_s.0.0).exp();
         let tone = light_of(verdict_color(self.moment.plan.verdict));
         Glazing {
             colour: colour.lerp(tone, look.struck_tone.0.0 * lit),
