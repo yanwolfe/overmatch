@@ -2193,6 +2193,10 @@ mod tests {
             // of them 11 m by 6 m and down in 2 s.
             for (ordinal, (x, z)) in [(3, (30.0, -5.0)), (4, (146.0, -5.0)), (5, (44.0, -5.0))] {
                 view.world.resource_mut::<Rubble>().crumbs.clock_s += 300.0;
+                // What is missed less for its age alone goes by itself.
+                for _ in 0..120 {
+                    view.show_of(ordinal, &[]);
+                }
                 let (before, mut blinked) = (near(&view), 0);
                 for frame in 0..600 {
                     let falls = |k: usize| k * 120 / chunks.len() == frame;
