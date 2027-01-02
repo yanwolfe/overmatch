@@ -99,6 +99,7 @@ fn shapes() -> Drawn {
         base,
         corners,
         uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        shades: [1.0; 4],
     };
     Drawn {
         near,

@@ -136,7 +136,7 @@ pub fn client_plugin(app: &mut App) {
     );
 }
 
-/// Pick a world point through screen centre, past the own tank ([`OrbitCamera::past_pivot`]; the orbit
+/// Pick a world point through screen centre, past the own tank ([`OrbitCamera::past_centre`]; the orbit
 /// camera is world-locked, ADR-0038), and commit
 /// the gunner's mark to it, or hold the committed point through free-look; then send the gun's
 /// point for it. Stored in the hull's frame, a held point sweeps with the hull, so not picking
@@ -178,7 +178,7 @@ fn commit_aim(
             ray.origin.is_finite(),
             "an active aim camera has a finite ray origin"
         );
-        let ray = orbit.past_pivot(ray);
+        let ray = orbit.past_centre(ray);
         let point = ray.get_point(aim_distance(&spatial, &armour, ray, *MAX_RANGE, tank));
         committed.set(tank, hull.inverse() * point);
     }
@@ -1416,28 +1416,28 @@ pub(crate) mod tests {
     /// same from wherever on its line the camera sees it. Mutant: the aim picked from the camera on.
     #[test]
     fn the_aim_is_picked_past_the_own_tank() {
-        /// Fixture: the orbit's pivot, a post behind it and a wall ahead of it.
-        const PIVOT: Vec3 = EYE;
+        /// Fixture: the orbit's centre, a post behind it and a wall ahead of it.
+        const CENTRE: Vec3 = EYE;
         let mut rig = AimRig::new();
         crate::tests::stand_box(
             &mut rig.world,
-            PIVOT + Vec3::Z * 7.0,
+            CENTRE + Vec3::Z * 7.0,
             Vec3::new(0.2, 9.0, 0.2),
         );
         crate::tests::stand_box(
             &mut rig.world,
-            PIVOT - Vec3::Z * 40.5,
+            CENTRE - Vec3::Z * 40.5,
             Vec3::new(50.0, 50.0, 1.0),
         );
         for behind in [18.0, 9.0, 4.0, 0.0] {
             rig.world.entity_mut(rig.camera).insert((
-                GlobalTransform::from_translation(PIVOT + Vec3::Z * behind),
+                GlobalTransform::from_translation(CENTRE + Vec3::Z * behind),
                 OrbitCamera::standing(behind),
             ));
             rig.run(commit_aim);
             let hull = rig.pose_of(rig.hull, rig.tank);
             let point = (rig.world.resource::<CommittedAim>().get(rig.tank)).unwrap();
-            let off = (hull.0 + hull.1 * point).distance(PIVOT - Vec3::Z * 40.0);
+            let off = (hull.0 + hull.1 * point).distance(CENTRE - Vec3::Z * 40.0);
             // Slack: `f32` roundings half a kilometre out.
             assert!(off < 1e-2, "from {behind} m behind, {off} m off the wall");
         }

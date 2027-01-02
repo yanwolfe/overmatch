@@ -1541,7 +1541,7 @@ mod tests {
     /// of a fine spread it is that stratum's weight (DERIVED: a stratum's share over its width is
     /// the density at its midpoint to second order; tolerance 1e-4 at 4096 strata), under the ball
     /// below `λ = 1` and the ring too, the ring's zero off its band. The spread is this density
-    /// in strata, and the pen cam's law (`pen_cam::fields::law`) its mean over a stratum.
+    /// in strata.
     #[test]
     fn the_continuous_weight_is_the_spreads_limit() {
         for field in SPHERE_RATIOS

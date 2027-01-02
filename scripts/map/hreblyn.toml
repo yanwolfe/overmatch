@@ -893,8 +893,9 @@ edge_m = 1.6
 # What is kept clear for carts, from the gate to the fields, and how often each kind of wheels has gone there.
 drive_m = 3.2
 passes = { farm_carts = 3 }
-# A farm's fences run down a slope in steps no higher than this.
-fence_relief_m = [-0.22, 0.22]
+# A farm's fences run down a slope in steps no higher than this, so that of the least deep, a withy hedge 0.72 m in the
+# ground, as much stays in it as check_map.py asks (DUG).
+fence_relief_m = [-0.18, 0.18]
 
 # Things people set up out of doors, placed after the buildings and before the trees.
 [props]

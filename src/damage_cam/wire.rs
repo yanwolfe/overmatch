@@ -879,11 +879,6 @@ impl ShooterReplay {
         Ok(Self { record, report })
     }
 
-    /// The struck vehicle, as data calls it ([`crate::kind::KindId`]).
-    pub(crate) fn vehicle(&self) -> &str {
-        (self.report.vehicle.as_deref()).expect("a decoded record names its vehicle")
-    }
-
     /// An offline first encounter at `shot`'s tick, with no world impact or hull pose.
     pub(crate) fn bind(
         self,
@@ -1560,7 +1555,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
         consequences,
         components,
     };
-    super::validation::check(&report).map_err(CodecError::Semantic)?;
+    super::validation::admit(&report).map_err(CodecError::Semantic)?;
     Ok(report)
 }
 

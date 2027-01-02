@@ -36,6 +36,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Loading and breech | the load's progress, its direction and who does it (below) | built, off the player's own `WeaponGate` | machines that load |
 | Empty case | gun fired, case material and size | built for a whole brass case, which both tanks' guns throw out | what a gun throws out, once one burns its case |
 | What breaks: walls, trees, what strikes a hull | the energy of it, off the pieces' own ways and the record of breaks (below) | built (`src/sfx/breaking.rs`) | what a tree's branches are; what loose brick costs a belt |
+| The burst of an explosive shell | its blast, by its cube root; what it bursts on; what it tears off, as that is drawn landing (below) | built (`src/sfx/shell_burst.rs`) | the density of each ground |
 | Ears: dulling, ringing | peak decibels at the ear | built (`src/sfx/ear.rs`) | measured numbers for what a hull keeps out |
 
 ## The engine
@@ -122,8 +123,8 @@ Nothing simulates the air. These are the known tricks, and what fits this game:
 Built:
 
 - **Distance** makes a gun quieter, duller and later.
-- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/): 5 dB where the gun just goes out of sight. The land's answer keeps its strength, so more of a hidden gun is echo.
-- On Hreblyn's ground, trees and houses left out, 46 % of the ways of 150 to 300 m are hidden and 66 % of those of 300 to 500 m; half of the latter lose more than 8 dB at 125 Hz and 14 at 1 kHz (MEASURED on the height map, 4,000 ways each, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
+- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/), but from nothing where the gun just goes out of sight. His 5 dB there come by degrees while the line still passes over the crest; taken all at once they would jump with every bump it grazes. The land's answer keeps its strength, so more of a hidden gun is echo.
+- On Hreblyn's ground, trees and houses left out, 46 % of the ways of 150 to 300 m are hidden and 66 % of those of 300 to 500 m; half of the latter lose more than 6 dB at 125 Hz and 14 at 1 kHz (MEASURED on the height map, 4,000 ways each, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
 - Each shot of another's costs one ray through the ground's cells, and only where that hits, one walk over the heights of the whole way, one every 1.5 m and 1,450 at the most (DERIVED); not timed.
 - Not done: houses and woods in the way; engines behind a hill, which are heard over short ways, and of those of 50 to 150 m 17 % are hidden; the strike at the ear, where a hill would change what an 85 mm at 150 m does by about 1 dB (DERIVED).
 
@@ -180,7 +181,21 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 - **Two stand-ins, for laws the game does not have:** what rolling over rubble costs a tank, and the branches of a tree.
 - A piece is known by its middle, so a long beam that comes down on one end sounds too soft.
 - What a tank pushes over rubble that lies still, and not over the ground, passes for carried by the tank and is not heard to grind: what bears a piece is not told.
-- Not done: the burst of an explosive round, what it throws off a wall's far side and the earth it throws (`effects` owns the first and the last); a hill or a house in the way; the answer of the walls around.
+- Not done: what a burst throws off a wall's far side; a hill or a house in the way; the answer of the walls around.
+
+## Shell bursts
+
+Game state only. Built (`src/sfx/shell_burst.rs`) from a page with three directions. The owner chose "Crack", a sharp edge over a short body and little bass, over "Crump" and "Roll".
+
+- **It reads what the drawn burst reads**, and nothing is sent for it: `ShellBurst` for the burst, `Scattered` for each lump as it is drawn landing.
+- **One law: a burst is played as the pieces of a gun's shot**, of a gun whose size is the cube root of the burst's blast. So it is late, far, dull, hidden by a hill and hard on the ear as a gun is, and no shell has a number of its own. The blast is the filler's energy less what the casing takes. It is heard from where its flash stands, clear of the ground: a way from the ground itself would be hidden by every bump.
+- **Where it bursts sets the levels**: the ground dulls its edge; a wall, wood and the air leave it bare, softer below, which keeps room for the breaking; a plate rings. A burst inside a hull is a thud through steel with the hull's notes and its hatches rattling, which tells players that a shell went through. Whoever sits in that hull hears it bare.
+- **Inside is what the sheet's compartments say** (`src/tank/air.rs`, one question for any tank, for the client and the server alike), asked 5 cm before the struck face. Of the hits from outside 0.8 % on the T-34-85 and 0.3 % on the Tiger are taken for inside (MEASURED on the models, 1,500 lines at each).
+- From the gunner's seat a struck plate rings through the hull as all else outside does, and bright only if it is of their own tank. No fact says whose a plate is: one within the reach of their own hull is taken for theirs.
+- An armour-piercing shell's casing takes more of its small filler's energy than a high-explosive one's. The page sized both by the filler alone, so a burst inside a hull sounds 1.32 times as large as by its blast: as its filler, for the armour-piercing shell, the one that gets there.
+- **The earth comes down for seconds**: the nine hardest clods one by one, the rest as a bed that follows their energy, among those of the four loudest places (`beds.rs`). Off a wall only the five hardest chips are heard, as the matter struck.
+- Stand-in: one density for every ground.
+- Not done: a solid shot striking armour or earth is silent; a wall or a house between a burst and the ear takes nothing.
 
 ## How to build it
 
@@ -206,10 +221,10 @@ New data still to come: per gun, gas or spring, what it leaves behind, a plain m
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 9.7 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 10.3 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 
 ## Later, not in this pass
 
-Crew voices and radio, boots in mud, impacts by material, bursts far away, the howl of a round that glances off, garage ambience.
+Crew voices and radio, boots in mud, impacts by material, the howl of a round that glances off, garage ambience.

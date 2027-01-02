@@ -24,17 +24,22 @@ pub(super) struct Struck {
 /// The peak of a shot fired `along` its bore at an ear that lies `way` (m) from its muzzle, behind
 /// `hull_db` of steel.
 pub(super) fn peak_db(blast: MuzzleBlast, along: Dir3, way: Vec3, hull_db: f32) -> f32 {
-    let law = &mix().ear;
-    // Resolution: no ear is nearer than this to a muzzle, and the law has no end there.
-    let distance_m = way.length().max(1.0);
     let brake_db = if blast.braked() {
         // It throws its gas aside and back, none of it ahead.
-        law.brake_db.0.0 * (1.0 - along.dot(way.normalize_or_zero()).max(0.0))
+        mix().ear.brake_db.0.0 * (1.0 - along.dot(way.normalize_or_zero()).max(0.0))
     } else {
         0.0
     };
-    let size = (blast.energy_j / law.peak_blast_j.0.0).cbrt();
-    law.peak_db.0.0 + brake_db - hull_db + amp_to_db(size * law.peak_at_m.0.0 / distance_m)
+    blast_db(blast.energy_j, way.length(), hull_db) + brake_db
+}
+
+/// The same of a gun's blast that no brake turns.
+pub(super) fn blast_db(energy_j: f32, distance_m: f32, hull_db: f32) -> f32 {
+    let law = &mix().ear;
+    // Resolution: no ear is nearer than this to a blast, and the law has no end there.
+    let distance_m = distance_m.max(1.0);
+    let size = (energy_j / law.peak_blast_j.0.0).cbrt();
+    law.peak_db.0.0 - hull_db + amp_to_db(size * law.peak_at_m.0.0 / distance_m)
 }
 
 /// How far an ear is shut, from 0 to 1, and how long before it starts to open.

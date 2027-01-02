@@ -1117,6 +1117,12 @@ fn checked_hard(name: &str, substance: HardSubstance) -> Result<HardSubstance, S
             "substance {name:?}: friction must be finite and not negative (got {friction})"
         ));
     }
+    if substance.bulk.is_none() && substance.feedback.thrown.chips().is_some() {
+        return Err(format!(
+            "substance {name:?}: feedback.thrown.chips above 0 need `bulk` — a chip lands with its \
+             weight, and it sounds as the matter it is off: state the density, or chips 0"
+        ));
+    }
     if let Some(bulk) = &substance.bulk {
         if substance.facts.is_some() {
             return Err(format!(
@@ -1596,7 +1602,8 @@ mod tests {
     /// A ROW STATES ITS DENSITY ONCE: density alone admits bulk-only matter; the construction
     /// bake reads it for every chunk's mass, and a row stating bulk beside material facts (each with a
     /// density) is refused, as is a bulk fact out of its domain. A mutant reading the density off
-    /// the wrong block, or letting two densities stand, fails here.
+    /// the wrong block, or letting two densities stand, fails here. Matter that gives chips has to state
+    /// it: a mutant that lets them stand without is a chip that lands unheard.
     #[test]
     fn bulk_facts_state_a_non_metal_s_density_once() {
         let bulk = r#"bulk: Some((density: (1800.0, Fixture("fixture"))))"#;
@@ -1611,6 +1618,16 @@ mod tests {
         assert_eq!(registry.hard("Ref").unwrap().density(), Some(7850.0));
         let bare = SubstanceRegistry::from_ron(&row("facts: None")).unwrap();
         assert_eq!(bare.hard("Clay").unwrap().density(), None);
+        let chipped = |extra: &str| {
+            let text = row(extra);
+            let (before, after) =
+                (text.rsplit_once(r#"chips: (0.0, Fixture("fixture"))"#)).unwrap();
+            let chips = r#"chips: (0.5, Fixture("f")), chip_length: Some((2.0, Fixture("f")))"#;
+            SubstanceRegistry::from_ron(&format!("{before}{chips}{after}"))
+        };
+        assert!(chipped(&format!("facts: None, {bulk}")).is_ok());
+        let weightless = chipped("facts: None").unwrap_err().to_string();
+        assert!(weightless.contains("thrown.chips"), "{weightless}");
         let both = format!(
             r#"facts: Some((density: (7850.0, Fixture("f")), flow_strength: (1.0e9, Fixture("f")), youngs_modulus: (205.0e9, Fixture("f")), poisson_ratio: (0.29, Fixture("f")))), {bulk}"#
         );

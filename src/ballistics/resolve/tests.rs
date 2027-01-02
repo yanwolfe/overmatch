@@ -992,13 +992,13 @@ fn a_step_refuses_the_crossing_past_its_count() {
 // A fresh start's membership is established, never declared
 // ---------------------------------------------------------------------------------------------
 
-/// A static certified trimesh volume of steel, posed by `at`.
-fn mesh_volume(app: &mut App, mesh: (Collider, BallisticSurfaces), at: Transform) -> Entity {
+/// A static volume of steel of the closed `shape`, a certified trimesh or a convex solid, posed by `at`.
+fn mesh_volume(app: &mut App, shape: impl Bundle, at: Transform) -> Entity {
     app.world_mut()
         .spawn((
             at,
             RigidBody::Static,
-            mesh,
+            shape,
             CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
             BallisticVolume {
                 material: walk::VolumeMaterial::fixture(STEEL),
@@ -1206,22 +1206,9 @@ fn a_start_on_a_face_along_its_ray_resumes_consistently() {
 #[test]
 fn a_start_inside_nested_volumes_is_inside_each() {
     let (mut app, mut built) = settled(|app| {
-        let convex = app
-            .world_mut()
-            .spawn((
-                Transform::IDENTITY,
-                RigidBody::Static,
-                Collider::cuboid(1.0, 1.0, 1.0),
-                CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
-                BallisticVolume {
-                    material: walk::VolumeMaterial::fixture(STEEL),
-                    substance: "fixture".to_string(),
-                },
-            ))
-            .id();
         vec![
             mesh_volume(app, box_trimesh(Vec3::splat(2.0)), Transform::IDENTITY),
-            convex,
+            mesh_volume(app, Collider::cuboid(1.0, 1.0, 1.0), Transform::IDENTITY),
             mesh_volume(app, box_trimesh(Vec3::splat(0.5)), Transform::IDENTITY),
         ]
     });
@@ -1235,6 +1222,62 @@ fn a_start_inside_nested_volumes_is_inside_each() {
             built,
             "sample {} is inside both nested volumes",
             seed.sample,
+        );
+    }
+}
+
+/// The game's damage model: a convex solid is read within its collider's bounds, so a line that looks
+/// back no farther than past them meets its entry before its exit. Debris thrown off a wall's back and
+/// a round starting beside or in it rely on this; a crossing missed there ends the server's match.
+/// Mutant: the faces read alone ([`super::collect`]), however far out their planes run.
+///
+/// Fixture: a wall 0.4 m thick and 2 m long whose front is folded about its middle, by less than the
+/// angle the hull's builder merges into one face, so each line here enters the one face's plane about
+/// 9 mm outside the wall's corners at one of its ends.
+#[test]
+fn a_wall_whose_face_bends_is_read_within_its_bounds() {
+    const FOLD_M: f32 = 0.0105;
+    let wall = Collider::convex_hull(
+        &[0.0, 1.0, 2.0]
+            .map(|along: f32| {
+                [0.0, 1.0].map(|up| {
+                    let front = Vec3::new(FOLD_M * (along - 1.0).abs(), up, along);
+                    [front, front.with_x(0.4)]
+                })
+            })
+            .concat()
+            .concat(),
+    )
+    .expect("the fixture is a solid");
+    let lines = [0.05, 1.95].map(|end| {
+        let front = Vec3::new(0.0, 0.5, end);
+        (front, Vec3::new(0.4, 0.5, 2.0 - end) - front)
+    });
+    let outside = lines.map(|(front, across)| {
+        let entry = crate::ballistics::convex_interval(&wall, front, across.normalize())
+            .expect("a hull has faces")
+            .expect("the line crosses the wall")
+            .0;
+        -entry as f32 * across.normalize().x
+    });
+    assert!(
+        outside[0].max(outside[1]) > 5.0 * PROBE_MARGIN,
+        "the fixture's one front face runs out past its corners: {outside:?}"
+    );
+    let (mut app, built) = settled(|app| vec![mesh_volume(app, wall, Transform::IDENTITY)]);
+    for (front, across) in lines {
+        let axis = across.normalize();
+        // In the wedge between the corners' bounds and the face's plane, in the wall, and at its back.
+        for (at, holds) in [(-0.01, false), (0.5, true), (1.0, false)] {
+            let starts = resumed(&mut app, front + at * across, axis, axis, 0.0);
+            let inside = if holds { &built[..] } else { &[] };
+            assert_eq!(inside_volumes(&starts.seeds[0]), inside, "{at} of {across}");
+        }
+        let thrown = (front + across, Dir3::new(axis).expect("a direction"), 1.0);
+        let ray = &field_rays(&mut app, vec![thrown], 1.0, built.clone())[0];
+        assert!(
+            ray.doses.is_empty(),
+            "nothing stands behind the wall: {ray:?}"
         );
     }
 }
@@ -1683,11 +1726,10 @@ fn an_unshadowed_dose_falls_as_the_inverse_square() {
     assert!((ratio - 0.25).abs() < 0.01, "D(2r)/D(r) = {ratio}");
 }
 
-/// The pen cam's potency colour reads this resolver's dose, on every support: the intensity its law draws at distance `r` along a direction (`s / (Ω r²)`,
-/// `pen_cam::potency`, `Ω` the support's solid angle) times a thin unresisting face's area there
-/// is the dose the face takes, in the strength's units. The colour's promise — a box's face wholly at or above a
-/// threshold takes at least that threshold's pool — relies on it; a pen cam law that drifts from
-/// the dose law (a lost `Ω`, a ring's band taken as the cap it lies in, a square dropped, the
+/// How far the pen cam draws debris reads this resolver's dose, on every support: the intensity at distance `r` along a
+/// direction (`s / (Ω r²)`, `pen_cam::potency`, `Ω` the support's solid angle) times a thin unresisting face's area there
+/// is the dose the face takes, in the strength's units. That a piece ends where it would no longer show a lost HP point
+/// relies on it; a pen cam law that drifts from the dose law (a lost `Ω`, a ring's band taken as the cap it lies in, a square dropped, the
 /// profile ignored) fails here.
 /// Fixture: a ball's cap ([`FIELD`]) with a 0.1 m square face-on on its axis, and a ring's band
 /// (`λ = 0.45`, half-width 10°) with a 0.2 m square face-on at its middle, each at 1.0 and 1.5 m,
@@ -1697,7 +1739,7 @@ fn an_unshadowed_dose_falls_as_the_inverse_square() {
 /// face's (DERIVED: `A / r²` over the square's exact solid angle).
 #[test]
 fn the_pen_cam_intensity_times_a_face_is_its_dose() {
-    use crate::damage_cam::pen_cam::potency::{Potency, intensity};
+    use crate::damage_cam::pen_cam::potency::{emission, intensity};
     let ring = FieldDescriptor::ring(0.45, 10.0_f32.to_radians());
     let middle = libm::atan2(1.0, 0.45) as f32;
     let fields = [
@@ -1705,8 +1747,6 @@ fn the_pen_cam_intensity_times_a_face_is_its_dose() {
         (ring, Vec3::new(middle.sin(), -middle.cos(), 0.0), 0.2),
     ];
     for (field, face, side) in fields {
-        // The fixture square's face sets only the thresholds, unread here.
-        let potency = Potency::of_crew_face(side * side);
         let spread = ConeShape::new(16384).unwrap().spread(field).unwrap();
         let (_, weight) = spread
             .directions(Dir3::NEG_Y)
@@ -1725,7 +1765,7 @@ fn the_pen_cam_intensity_times_a_face_is_its_dose() {
                 )]
             });
             let dose = field_doses_of(&mut app, &boxes, field, 10.0, 16384)[0];
-            let e = potency.emission(10.0 * weight, field.inner_angle(), field.half_angle());
+            let e = emission(10.0 * weight, field);
             let drawn = intensity(e, depth - 0.001) as f64 * (side * side) as f64;
             let ratio = drawn / dose;
             assert!(

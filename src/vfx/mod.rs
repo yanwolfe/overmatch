@@ -7,13 +7,18 @@ use bevy::prelude::*;
 
 pub(crate) mod billboard;
 mod blast;
+#[cfg(all(test, feature = "audio"))]
+pub(crate) use blast::tests::thrown_up;
+#[cfg(feature = "audio")]
+pub(crate) use blast::{Lump, Scattered, middle as middle_of_burst};
 mod ember;
 mod ground;
 mod impact;
 pub(crate) mod look;
 pub(crate) use look::{
     ConstructionCracks, construction_coat, construction_cracks, construction_joinery,
-    construction_pressed, construction_twigs, construction_wood, diagram, wires,
+    construction_mends, construction_pressed, construction_twigs, construction_wood, diagram,
+    wires,
 };
 pub(crate) mod noise;
 mod rubble_dust;

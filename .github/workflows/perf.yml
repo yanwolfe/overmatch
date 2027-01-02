@@ -1,0 +1,120 @@
+name: Perf
+
+# What every landing costs, and in which code: `scripts/perf/landings.py` owns what is measured, how and
+# where it is kept, and `scripts/perf/landings.py open` shows it. Each scene of the landing is measured against the
+# landing it was last measured at, built and run on the same machine. Nobody waits for it: it judges nothing, and a step that
+# fails leaves main's verdict alone.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '.agents/**'
+      - '**/*.md'
+      - 'upstream/**'
+
+# One run at a time. Of the landings that wait for it only the newest runs, against the last one measured, so
+# its difference holds them all.
+concurrency:
+  group: perf
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # The profiler names a sample by the binary's symbols, and what was inlined there by its debug info: line tables
+  # alone give that no path.
+  CARGO_PROFILE_PERF_STRIP: "false"
+  CARGO_PROFILE_PERF_DEBUG: limited
+
+jobs:
+  measure:
+    name: measure (${{ matrix.side }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: server, os: ubuntu-24.04}
+          - {side: client, os: macos-15}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+          fetch-depth: 0
+      - name: What each scene is measured against
+        run: |
+          python3 scripts/perf/landings.py bases ${{ matrix.side }} > "$RUNNER_TEMP/bases"
+          cat "$RUNNER_TEMP/bases"
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+      - uses: ./.github/actions/rust-toolchain
+      - name: Libraries and the profiler
+        if: matrix.side == 'server'
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "installing from the image's indexes"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev \
+            llvm linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.kptr_restrict=0
+      # All in one tree, one after the other, so the next compiles only what its landings changed. No cache: an
+      # entry of each system would push the checks' own out of GitHub's 10 GB.
+      - name: Build each
+        env:
+          RUSTFLAGS: ${{ matrix.side == 'server' && '-C target-cpu=x86-64-v3 -C force-frame-pointers=yes -C symbol-mangling-version=v0' || '' }}
+          # The client's graphs are of Bevy's spans; the measured runs filter them out.
+          FEATURES: ${{ matrix.side == 'client' && 'bevy/trace_chrome' || '' }}
+        run: |
+          set -o pipefail
+          git worktree add --detach "$RUNNER_TEMP/build"
+          for sha in $(cut -d= -f1 "$RUNNER_TEMP/bases") "$GITHUB_SHA"; do
+            git -C "$RUNNER_TEMP/build" switch --detach --quiet "$sha"
+            (cd "$RUNNER_TEMP/build" && cargo build --locked --profile perf --features "$FEATURES" --bin overmatch --bin overmatch-server 2>&1 | tail -n 3)
+            arm="$RUNNER_TEMP/arms/$sha"
+            mkdir -p "$arm/bins"
+            cp "$RUNNER_TEMP/build/target/perf/overmatch" "$RUNNER_TEMP/build/target/perf/overmatch-server" "$arm/bins/"
+            git worktree add --detach "$arm/tree" "$sha"
+          done
+          rm -r "${RUNNER_TEMP:?}/build/target"
+      - name: Measure
+        run: python3 scripts/perf/landings.py measure ${{ matrix.side }} "$RUNNER_TEMP/arms/$GITHUB_SHA" $(sed "s|^|$RUNNER_TEMP/arms/|" "$RUNNER_TEMP/bases") --out "$RUNNER_TEMP/run"
+      # The scenes that were over, if the last was cut off.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.side }}
+          path: ${{ runner.temp }}/run/*.json
+          retention-days: 7
+
+  publish:
+    needs: measure
+    if: always()
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: perf-*
+          path: ${{ runner.temp }}/runs
+      - name: Into the history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          python3 scripts/perf/landings.py publish "$RUNNER_TEMP"/runs/*/*.json

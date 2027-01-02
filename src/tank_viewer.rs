@@ -46,19 +46,20 @@ use armour::Class;
 #[cfg(test)]
 pub(crate) use armour::Says;
 pub(crate) use card::{card, cross, fact};
-use damage::Block;
 #[cfg(test)]
 pub(crate) use damage::{BeltGlass, Glass, PartLook};
-pub(crate) use damage::{
-    CutHull, DamageSpecimens, DrawnAsMet, Standing, damage_model, fields_keep,
-};
+pub(crate) use damage::{Block, DrawnAsMet, Standing, damage_model};
 use inside::Insides;
+pub(crate) use look::{
+    BodyShade, HitClock, HitEyes, StrokeLook, StrokeShade, damage_tones, glass_light, hit_look,
+    light,
+};
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;
 #[cfg(test)]
 pub(crate) use pointing::told;
 pub(crate) use pointing::{Look, Pick, Sight, Sighted, tip};
-pub(crate) use section::CutPlane;
+pub(crate) use section::{CutPlane, cut_face};
 #[cfg(test)]
 pub(crate) use section::{put_back, take_off};
 pub(crate) use view::{ResetView, View, views};

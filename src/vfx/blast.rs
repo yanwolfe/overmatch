@@ -25,6 +25,7 @@ use crate::ballistics::{BurstFace, ShellBurst};
 use crate::fill::{ShownFill, ShownGround};
 use crate::render_policy::LightProfile;
 use crate::sky::Sky;
+use crate::substances::SurfaceFeedback;
 use crate::terrain_grid::HeightGrid;
 use crate::warm_up;
 
@@ -258,6 +259,12 @@ impl Bit {
         self.start + (self.velocity + falls) * gone - falls * age
     }
 
+    /// How fast it goes then.
+    fn velocity_at(&self, age: f32) -> Vec3 {
+        let falls = Vec3::Y * (gravity_mps2() / self.drag);
+        (self.velocity + falls) * (-self.drag * age).exp() - falls
+    }
+
     /// When it comes down on `ground`.
     fn lands(&self, ground: &impl Fn(Vec2) -> f32) -> f32 {
         let under = |age: f32| {
@@ -283,6 +290,48 @@ impl Bit {
             }
         }
         below
+    }
+}
+
+/// What a shell's burst tore off a face, as it is drawn coming down: for the sound of it.
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "only the sound reads it")
+)]
+#[derive(Event)]
+pub(crate) struct Scattered {
+    /// The struck matter's; `None` is the ground's earth.
+    pub(crate) off: Option<SurfaceFeedback>,
+    pub(crate) lumps: Vec<Lump>,
+}
+
+/// One lump of it.
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "only the sound reads it")
+)]
+pub(crate) struct Lump {
+    /// When it lands, where, and how fast.
+    pub(crate) after_s: f32,
+    pub(crate) at: Vec3,
+    pub(crate) mps: f32,
+    pub(crate) m3: f32,
+}
+
+impl Scattered {
+    fn of(off: Option<SurfaceFeedback>, bits: &[Bit]) -> Self {
+        let lumps = (bits.iter())
+            .map(|bit| Lump {
+                after_s: bit.ends_s,
+                at: bit.at(bit.ends_s),
+                mps: bit.velocity_at(bit.ends_s).length(),
+                m3: 4.0 / 3.0
+                    * std::f32::consts::PI
+                    * bit.size.powi(2)
+                    * (bit.size + bit.along.length()),
+            })
+            .collect();
+        Self { off, lumps }
     }
 }
 
@@ -331,7 +380,7 @@ pub(super) struct Blaster<'w> {
 
 impl Blaster<'_> {
     /// What a strike throws off the ground.
-    pub(super) fn throw(&mut self, contact: &Contact, dice: &mut ViewRng) {
+    pub(super) fn throw(&mut self, contact: &Contact, dice: &mut ViewRng, commands: &mut Commands) {
         let (burns, size, way) = contact.push();
         let soil = contact.soil * look().burst.lumps_shade;
         let torn = Torn {
@@ -350,6 +399,9 @@ impl Blaster<'_> {
             (self.blasts).add(&self.time, contact.at, size, jets, Kind::Jets { sunlit });
         }
         let bits = self.tear(&torn, &look().clods, 1.0, dice);
+        if contact.blast_j > 0.0 {
+            commands.trigger(Scattered::of(None, &bits));
+        }
         let look = &look().burst;
         let smoke = look.smoke_share * burns;
         let cloud = Filmed {
@@ -370,7 +422,13 @@ impl Blaster<'_> {
     }
 
     /// What a burst on a face of hard matter throws beside its flash.
-    fn throw_off(&mut self, burst: &ShellBurst, face: &BurstFace, dice: &mut ViewRng) {
+    fn throw_off(
+        &mut self,
+        burst: &ShellBurst,
+        face: &BurstFace,
+        dice: &mut ViewRng,
+        commands: &mut Commands,
+    ) {
         let (look, at, size) = (look(), burst.position, size_of(burst.blast_j));
         let normal = *outward(face);
         let shaded = |linear: [f32; 3]| Vec3::from(linear) * look.burst.lumps_shade;
@@ -388,6 +446,9 @@ impl Blaster<'_> {
             };
             self.tear(&torn, &look.chips, chips.length(), dice)
         });
+        if !bits.is_empty() {
+            commands.trigger(Scattered::of(Some(face.feedback), &bits));
+        }
         let (pour, axes, rises) = if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
             (Pour::Earth, laid(normal, normal, dice), normal)
         } else {
@@ -737,15 +798,11 @@ fn burst(
     mut commands: Commands,
 ) {
     if let Some(face) = &burst.face {
-        blaster.throw_off(&burst, face, &mut dice);
+        blaster.throw_off(&burst, face, &mut dice, &mut commands);
     }
     let look = &look().flash;
     let size = size_of(burst.blast_j);
-    // Its middle stands clear of the face it burst on, and of the ground; one in the air is where it is.
-    let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
-    let at = burst.position + off * look.height_m * size;
-    let least = blaster.ground(burst.position.xz()) + look.height_m * size;
-    let at = at.with_y(at.y.max(least));
+    let at = middle(&burst, blaster.ground(burst.position.xz()));
     let glow = Bit {
         start: at,
         size: look.glow_m * size,
@@ -770,6 +827,15 @@ fn burst(
     });
     let bits = std::iter::once(glow).chain(splinters).collect();
     blaster.flash(at, bits, Flash::of_burst(at, size, 1.0), &mut commands);
+}
+
+/// The middle of its flash, and where it is heard from: clear of the face it burst on and of the ground,
+/// whose shown height there is `ground_m`. One in the air is where it is.
+pub(crate) fn middle(burst: &ShellBurst, ground_m: f32) -> Vec3 {
+    let clear_m = look().flash.height_m * size_of(burst.blast_j);
+    let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
+    let at = burst.position + off * clear_m;
+    at.with_y(at.y.max(ground_m + clear_m))
 }
 
 /// The size of what `push_j` throws or lights.
@@ -863,9 +929,8 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::substances::SurfaceFeedback;
     use crate::terrain_grid::FIXTURE_EXTENT;
     use crate::view::PlayerView;
     use bevy::ecs::system::RunSystemOnce;
@@ -908,9 +973,11 @@ mod tests {
 
     fn throw(app: &mut App, contact: Contact) {
         app.world_mut()
-            .run_system_once(move |mut blaster: Blaster, mut dice: ResMut<ViewRng>| {
-                blaster.throw(&contact, &mut dice);
-            })
+            .run_system_once(
+                move |mut blaster: Blaster, mut dice: ResMut<ViewRng>, mut commands: Commands| {
+                    blaster.throw(&contact, &mut dice, &mut commands);
+                },
+            )
             .unwrap();
     }
 
@@ -932,6 +999,34 @@ mod tests {
             .filter(|blast| matches!(blast.kind, Kind::Jets { .. }))
             .flat_map(|blast| blast.bits.clone())
             .collect()
+    }
+
+    #[derive(Resource, Default)]
+    struct Told(Vec<Scattered>);
+
+    /// Keeps what is told of as torn off.
+    fn listen(app: &mut App) {
+        app.init_resource::<Told>().add_observer(
+            |mut told: On<Scattered>, mut all: ResMut<Told>| {
+                let Scattered { off, lumps } = &mut *told;
+                let (off, lumps) = (*off, std::mem::take(lumps));
+                all.0.push(Scattered { off, lumps });
+            },
+        );
+    }
+
+    /// The earth that a shell throws up as it bursts at `at` on level ground with `blast_j`, as it is told
+    /// of.
+    #[cfg(feature = "audio")]
+    pub(crate) fn thrown_up(at: Vec3, blast_j: f32, seed: u64) -> Scattered {
+        let mut app = battlefield();
+        listen(&mut app);
+        app.insert_resource(ViewRng::seeded(seed));
+        throw(&mut app, contact(Vec3::NEG_Y * 800.0, 3.0e6, blast_j));
+        let mut told = app.world_mut().resource_mut::<Told>();
+        let mut thrown = told.0.pop().expect("level ground gives up its earth");
+        (thrown.lumps.iter_mut()).for_each(|lump| lump.at += at);
+        thrown
     }
 
     /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face of this `feedback`.
@@ -1078,6 +1173,42 @@ mod tests {
                 bits.is_sorted_by(|a, b| a.radius() >= b.radius()),
                 "{what}: a prefix is the large ones"
             );
+        }
+    }
+
+    /// What a shell's burst tears off is heard as it is drawn landing (`sfx::shell_burst`): of each lump its
+    /// matter, its moment, its place, its speed and its volume. A solid shot's earth is not told of, nor a
+    /// face that gives nothing. Mutants: the speed it left with; a chip's volume by its width alone; earth
+    /// told of as the matter of a wall.
+    #[test]
+    fn what_a_burst_tears_off_is_told_as_it_lands() {
+        let mut app = battlefield();
+        listen(&mut app);
+        throw(&mut app, contact(Vec3::NEG_Y * 800.0, 3.0e6, 0.0));
+        burst_on(&mut app, 5.0, Vec3::X, SurfaceFeedback::fixture());
+        assert!(app.world().resource::<Told>().0.is_empty());
+        app.world_mut().resource_mut::<Blasts>().clear();
+        throw(&mut app, contact(Vec3::NEG_Y * 800.0, 3.0e6, 1.5e6));
+        // Fixture: chips three times as long as wide.
+        let splinters = SurfaceFeedback::throwing(0, 255, 48);
+        burst_on(&mut app, 5.0, Vec3::X, splinters);
+        let told = &app.world().resource::<Told>().0;
+        assert_eq!(
+            told.iter().map(|all| all.off).collect::<Vec<_>>(),
+            [None, Some(splinters)]
+        );
+        for (all, (_, bits)) in told.iter().zip(clouds(&app)) {
+            assert!(!bits.is_empty() && all.lumps.len() == bits.len());
+            for (lump, bit) in all.lumps.iter().zip(bits) {
+                assert_eq!((lump.after_s, lump.at), (bit.ends_s, bit.at(bit.ends_s)));
+                let just_before_s = bit.ends_s - 0.01;
+                let mps = (lump.at - bit.at(just_before_s)).length() / (bit.ends_s - just_before_s);
+                assert!((lump.mps / mps - 1.0).abs() < 0.05, "{} of {mps}", lump.mps);
+                // As much as a round one of the radius it was torn with: its volume over that of a ball.
+                let longer = all.off.map_or(1.0, |_| 3.0);
+                let ball = 4.0 / 3.0 * std::f32::consts::PI * bit.size.powi(3);
+                assert!((lump.m3 / (longer * ball) - 1.0).abs() < 1e-3);
+            }
         }
     }
 

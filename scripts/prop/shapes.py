@@ -39,6 +39,8 @@ class Kite(NamedTuple):
     base: tuple
     corners: list
     uv: list
+    #: How much of its twigs' light each corner gives back, as a `Shape` has it; () where each gives it all.
+    shades: tuple = ()
 
 
 class _File:
@@ -119,6 +121,8 @@ def write(near, far, kites=()):
                 "TEXCOORD_0": file.column([at for kite in own for at in kite.uv]),
                 "_BASE": file.column([kite.base for kite in own for _ in range(4)]),
             }
+            if any(kite.shades for kite in own):
+                columns["_SHADE"] = file.column([(share,) for kite in own for share in kite.shades or (1,) * 4])
             firsts = range(0, 4 * len(own), 4)
             triangles = [(k, k + a, k + a + 1) for k in firsts for a in (1, 2)]
             children.append(file.mesh(limb, columns, triangles))

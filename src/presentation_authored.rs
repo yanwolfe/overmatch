@@ -12,23 +12,21 @@ pub(crate) const STYLE_FILE: &str = "assets/ui/style.ron";
 struct Camera {
     pivot_lift_m: Sourced<f32>,
     orbit_far_m: Sourced<f32>,
-    orbit_near_m: Sourced<f32>,
+    orbit_bend_m: Sourced<f32>,
     lod_budget_px: Sourced<f32>,
     terrain_lod_budget_px: Sourced<f32>,
     terrain_lod_deviation_rungs_m: Sourced<Vec<f32>>,
     killcam_record_wait_s: Sourced<f32>,
-    pivot_ahead_m: Sourced<f32>,
+    aim_held_from_m: Sourced<f32>,
     step_past_m: Sourced<f32>,
     hidden_share: Sourced<f32>,
+    clear_share: Sourced<f32>,
     hidden_wait_s: Sourced<f32>,
-    come_in_per_s: Sourced<f32>,
-    seen_hold_s: Sourced<f32>,
-    return_per_s: Sourced<f32>,
+    follow_per_s: Sourced<f32>,
     commander_fov_before_bind_rad: Sourced<f32>,
     orbit_yaw_rad_per_pixel: Sourced<f32>,
     orbit_pitch_rad_per_pixel: Sourced<f32>,
     zoom_per_scroll_unit: Sourced<f32>,
-    zoom_response_per_s: Sourced<f32>,
     free_fly_rad_per_pixel: Sourced<f32>,
     free_fly_m_per_s: Sourced<f32>,
     initial_eye_m: Sourced<[f32; 3]>,
@@ -66,7 +64,7 @@ pub(crate) fn camera_constants(text: &str) -> Result<String, String> {
     for (field, constant, value) in [
         ("pivot_lift_m", "PIVOT_LIFT", data.pivot_lift_m.0),
         ("orbit_far_m", "ORBIT_FAR", data.orbit_far_m.0),
-        ("orbit_near_m", "ORBIT_NEAR", data.orbit_near_m.0),
+        ("orbit_bend_m", "ORBIT_BEND", data.orbit_bend_m.0),
         (
             "lod_budget_px",
             "DEFAULT_LOD_BUDGET_PX",
@@ -82,13 +80,12 @@ pub(crate) fn camera_constants(text: &str) -> Result<String, String> {
             "KILLCAM_RECORD_WAIT_S",
             data.killcam_record_wait_s.0,
         ),
-        ("pivot_ahead_m", "PIVOT_AHEAD", data.pivot_ahead_m.0),
+        ("aim_held_from_m", "AIM_HELD_FROM", data.aim_held_from_m.0),
         ("step_past_m", "STEP_PAST", data.step_past_m.0),
         ("hidden_share", "HIDDEN_SHARE", data.hidden_share.0),
+        ("clear_share", "CLEAR_SHARE", data.clear_share.0),
         ("hidden_wait_s", "HIDDEN_WAIT_S", data.hidden_wait_s.0),
-        ("come_in_per_s", "COME_IN_PER_S", data.come_in_per_s.0),
-        ("seen_hold_s", "SEEN_HOLD_S", data.seen_hold_s.0),
-        ("return_per_s", "RETURN_PER_S", data.return_per_s.0),
+        ("follow_per_s", "FOLLOW_PER_S", data.follow_per_s.0),
         (
             "commander_fov_before_bind_rad",
             "COMMANDER_FOV_BEFORE_BIND",
@@ -108,11 +105,6 @@ pub(crate) fn camera_constants(text: &str) -> Result<String, String> {
             "zoom_per_scroll_unit",
             "ORBIT_ZOOM_SPEED",
             data.zoom_per_scroll_unit.0,
-        ),
-        (
-            "zoom_response_per_s",
-            "ORBIT_ZOOM_GLIDE",
-            data.zoom_response_per_s.0,
         ),
         (
             "free_fly_rad_per_pixel",
@@ -137,11 +129,11 @@ pub(crate) fn camera_constants(text: &str) -> Result<String, String> {
         }
         writeln!(out, "pub const {constant}: f32 = {};", literal(value)).unwrap();
     }
-    if data.orbit_near_m.0 > data.orbit_far_m.0 {
+    if data.orbit_bend_m.0 >= data.orbit_far_m.0 {
         return Err(refuse(
             CAMERA_FILE,
-            "orbit_near_m / orbit_far_m",
-            "author near <= far for the zoom interval",
+            "orbit_bend_m / orbit_far_m",
+            "author a bend that begins short of far",
         ));
     }
     let rungs = &data.terrain_lod_deviation_rungs_m.0;
@@ -399,9 +391,9 @@ mod tests {
             ("terrain_lod_deviation_rungs_m", "[0.1, 0.2]"),
             ("terrain_lod_deviation_rungs_m", "[0.0, NaN]"),
             ("terrain_lod_deviation_rungs_m", "[0.0, 0.1, 0.1]"),
-            ("orbit_near_m", "NaN"),
-            ("orbit_near_m", "0.0"),
-            ("orbit_near_m", "1e30"),
+            ("orbit_bend_m", "NaN"),
+            ("orbit_bend_m", "0.0"),
+            ("orbit_bend_m", "1e30"),
             ("commander_fov_before_bind_rad", "4.0"),
         ] {
             let bad = replace_value(camera, field, value);

@@ -6,11 +6,11 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-use crate::assets::PresentationLoads;
+use crate::battle_mode::{BattleMode, Lineup};
 use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::ShotExplanations;
-use crate::damage_cam::wire::{ShooterReplay, TankLife};
-use crate::kind::{Kinds, Looks};
+use crate::damage_cam::wire::{CodecError, ShooterReplay, TankLife};
+use crate::kind::Kinds;
 use crate::tank::{Controlled, Tank};
 use crate::{CombatantId, CombatantLife, ShotClock, ShotId};
 
@@ -28,7 +28,7 @@ impl TryFrom<PathBuf> for ReplayReport {
     fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
         let refusal = |error| {
             format!(
-                "corner.report {}: {error}; use a report from this build's tank and round vocabulary",
+                "corner.report {}: {error}; use a report from this build, of a tank that assets/modes/battle.ron fields",
                 path.display()
             )
         };
@@ -36,11 +36,15 @@ impl TryFrom<PathBuf> for ReplayReport {
         // A plan is read before there is an app to hold the kinds.
         let kinds = Kinds::load(&crate::assets::asset_root())
             .map_err(|findings| refusal(crate::bake::render(&findings)))?;
-        let vocabulary = kinds.shot_vocabulary();
-        let payload = ShooterReplay::build(&vocabulary, &report)
+        let payload = payload(&BattleMode::shipped().lineup(&kinds), &report)
             .map_err(|error| refusal(error.to_string()))?;
         Ok(Self { path, payload })
     }
+}
+
+/// `report` as the corner is sent it. Refused of a tank `lineup` does not field, of which the corner has no form to draw.
+fn payload(lineup: &Lineup, report: &PenetrationReport) -> Result<ShooterReplay, CodecError> {
+    ShooterReplay::build(&crate::kind::shot_vocabulary(lineup.kinds()), report)
 }
 
 #[derive(Resource)]
@@ -54,7 +58,6 @@ pub(crate) fn offline_corner_plugin(app: &mut App) {
         return;
     };
     install(app, cue);
-    app.add_systems(PreStartup, ask_for_the_struck_kind);
 }
 
 pub(super) fn install(app: &mut App, cue: &super::plan::CornerReplay) {
@@ -73,20 +76,6 @@ pub(super) fn install(app: &mut App, cue: &super::plan::CornerReplay) {
             .in_set(super::clock::Cues)
             .before(crate::damage_cam::pen_cam::game::PenCamSet),
     );
-}
-
-/// The report may strike any shipped kind, the lineup's or not: its look is asked for with theirs.
-fn ask_for_the_struck_kind(
-    cue: Res<Replay>,
-    kinds: Res<Kinds>,
-    server: Res<AssetServer>,
-    mut looks: ResMut<Looks>,
-    mut loads: ResMut<PresentationLoads>,
-) {
-    let report = (cue.report.as_ref()).expect("no cue fires before startup");
-    let kind = (kinds.named(report.payload.vehicle()))
-        .expect("the report decoded against this build's own kinds");
-    looks.ask(kind, &server, &mut loads);
 }
 
 fn replay(
@@ -130,6 +119,20 @@ mod tests {
     use crate::damage_cam::delivery::ImpactPresence;
     use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK};
     use crate::damage_cam::wire::Audience;
+
+    /// A report of a tank the lineup does not field is refused as the plan is read: the corner has no form of it, and
+    /// the capture would end in a panic at its cue. Mutant: a vocabulary of every shipped kind.
+    #[test]
+    fn a_replay_strikes_a_tank_of_the_lineup() {
+        let report = crate::damage_cam::delivery::tests::report("s8b_mg_stopped");
+        let struck = report.vehicle.as_deref().unwrap();
+        let struck = crate::kind::shipped().named(struck).unwrap();
+        let other = crate::kind::shipped_kinds()
+            .find(|kind| kind.id().tank != struck.id().tank)
+            .expect("two tanks ship");
+        assert!(payload(&Lineup::of(struck), &report).is_ok());
+        assert!(payload(&Lineup::of(other), &report).is_err());
+    }
 
     /// The game's damage-model capture must reach the real shooter's store once at its cue,
     /// already presented, so the corner's ordinary admission can show it without a world impact.

@@ -408,6 +408,7 @@ fn spawn_ground_read(
                     lifted,
                 },
                 &mut kit.rng,
+                &mut kit.commands,
             );
             spawn_scar(position, normal, style, powder, kit);
         }

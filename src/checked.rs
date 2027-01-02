@@ -2,7 +2,7 @@
 //! label, `Sourced<Positive>`, a number out of its domain is refused by the file's name, the line and
 //! the column ([`crate::provenance::from_shipped_str`]).
 
-use bevy::math::{Dir3, Vec2, Vec3};
+use bevy::math::{Dir3, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
 /// The unit beside each number keeps its making to this file, so one in play has been checked.
@@ -49,6 +49,22 @@ pub(crate) struct Positives(pub(crate) Vec2, ());
 impl From<(Positive, Positive)> for Positives {
     fn from((one, other): (Positive, Positive)) -> Self {
         Self(Vec2::new(one.0, other.0), ())
+    }
+}
+
+/// One to four numbers that a shader reads together, the rest of the four 0.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(try_from = "Vec<f32>")]
+pub(crate) struct Lane(pub(crate) Vec4, ());
+
+impl TryFrom<Vec<f32>> for Lane {
+    type Error = &'static str;
+
+    fn try_from(numbers: Vec<f32>) -> Result<Self, Self::Error> {
+        let fits = (1..=4).contains(&numbers.len()) && numbers.iter().all(|one| one.is_finite());
+        let at = |place: usize| numbers.get(place).copied().unwrap_or(0.0);
+        fits.then(|| Self(Vec4::from_array(std::array::from_fn(at)), ()))
+            .ok_or("a lane is one to four finite numbers")
     }
 }
 

@@ -27,7 +27,7 @@ pub(crate) use path::{FlightOutcome, PathClock};
 /// Pure resolution over collected hits: union charging, ε-welded micro-gaps and a caliber-wide
 /// disc (§13). [`resolve::decide`] adapts the live world; §13.6 invariants are bit-testable here.
 mod walk;
-pub(crate) use walk::VolumeMaterial;
+pub(crate) use walk::{DiscFrame, VolumeMaterial, WalkLaws};
 
 /// The game's damage model: shared environment and cavity-law stand-ins.
 use crate::physical_laws;
@@ -51,11 +51,12 @@ mod authored_constants {
     include!(concat!(env!("OUT_DIR"), "/ballistics_authored.rs"));
 }
 
-/// The game's damage model: the shared authored crew HP pool and geometry-based pen cam bands.
+/// The game's damage model: the shared authored crew HP pool and a stowed shell's.
 pub(crate) mod box_classes;
 
 /// Live §13 adapter: corridor collection, staged `begin`/`finish`, and plan-to-effect mapping.
 mod resolve;
+pub(crate) use resolve::{disc_radius, layout};
 
 /// The witness pass (ADR-0040): the round's line and the field's directions intersected with the
 /// witness volumes the hard world never sees.
@@ -4740,9 +4741,9 @@ mod tests {
     }
 
     /// The least shown dose is the display's own edge: a full pool dosed that share of one HP point
-    /// shows a lost point, and a dose unit less shows full. The pen cam's floor band
-    /// (`pen_cam::potency::Potency::floor`) is that dose over the crew face and relies on it; a
-    /// floor read as the sim's quantum, as half a point, or as a whole point the conversion's half
+    /// shows a lost point, and a dose unit less shows full. How far the pen cam draws debris
+    /// (`pen_cam::potency::shown_to`) is that dose over the crew face and relies on it; an
+    /// edge read as the sim's quantum, as half a point, or as a whole point the conversion's half
     /// unit undercuts, fails here. Fixture pool: 30 HP points.
     #[test]
     fn the_least_shown_hp_is_the_displays_edge() {

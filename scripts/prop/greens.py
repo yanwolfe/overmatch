@@ -33,6 +33,8 @@ HEAP_FOOT_M = -0.2
 # A hedge's length, m. A stem stands at each of its ends, since a map gives a thing the room its solids take.
 LONG_M = 6.0
 STEMS_WHY = "a bush is a few thin stems: whatever drives into one lays it over whole"
+# How far off its line a hedge's outermost twigs begin, m.
+SKIN_M = 0.35
 # One kite after another turned by the golden angle stands round a bush evenly.
 GOLDEN = 2.399963
 
@@ -40,16 +42,16 @@ GOLDEN = 2.399963
 def look(pack, tint, why):
     return Look(
         f"{pack}/bark",
-        ((0.68, 0.66, 0.62), "Taste", "a hedge's bark at the ground, wet and old"),
-        ((0.71, 0.69, 0.65), "Taste", "a hedge's bark at the top of the wood"),
+        ((0.92, 0.86, 0.76), "Taste", "a hedge's bark at the ground, old and a little wet"),
+        ((1.0, 0.95, 0.86), "Taste", "a hedge's bark at the top of the wood, hardly darker than its twigs"),
         (f"{pack}/twigs", (tint, "Taste", why)),
     )
 
 
 # The living wood of the solids, by what the bush is.
 SOFT, HARD = "GreenSoftBroadleaf", "GreenHardBroadleaf"
-WITHY = look("trees/willow", (0.42, 0.36, 0.3), "bare withies in March")
-THORN = look("trees/fruit", (0.3, 0.27, 0.235), "bare thorn and lilac in March")
+WITHY = look("trees/willow", (0.50, 0.43, 0.30), "bare withies in March, where the light falls on them")
+THORN = look("trees/fruit", (0.46, 0.40, 0.335), "bare thorn and lilac in March, where the light falls on them")
 
 # The sprays of each twig picture, in shares of it: the corners its kite is cut along, and where it grows from.
 RODS = [
@@ -65,14 +67,23 @@ SPRAYS = [
 ]
 
 
-def spray(rng, sprays, limb, held, at, way, across, picture_m):
-    """One of `sprays`, either way round, that grows from `at` along `way`, its picture so many metres wide."""
+# What of their light the twigs give back: where they spring from the old wood, beside their tips, and the darkest spray
+# of a bush beside the lightest. All are lit alike, so that only this parts one from the next behind it.
+AT_FOOT, DARKEST = 0.5, 0.42
+
+
+def spray(rng, sprays, limb, held, at, way, across, picture_m, inside=0.5):
+    """One of `sprays`, either way round, that grows from `at` along `way`, its picture so many metres wide. It is the
+    darker the deeper `inside` its bush it stands, from 0 on its skin to 1, and the more so by lot."""
     uv, (u0, v0) = rng.choice(sprays)
     size_m, hand = rng.uniform(*picture_m), rng.choice((1, -1))
     way = unit(way)
     across = unit(add(across, way, -dot(across, way)))
     corners = [add(add(at, across, hand * size_m * (u - u0)), way, size_m * (v0 - v)) for u, v in uv]
-    return Kite(limb, held, corners, list(uv))
+    lit = DARKEST + (1 - DARKEST) * (1 - 0.6 * min(1.0, inside) - 0.4 * rng.random())
+    far = max(v0 - v for _, v in uv)
+    shades = tuple(lit * (AT_FOOT + (1 - AT_FOOT) * max(0.0, v0 - v) / far) for _, v in uv)
+    return Kite(limb, held, corners, list(uv), shades)
 
 
 class Bush:
@@ -88,17 +99,18 @@ class Bush:
         spine = min(self.spines, key=lambda one: steady.hypot(one[0][0] - at[0], one[0][2] - at[2]))
         return f"stem {self.spines.index(spine) + 1}", between(*spine, 0.4)
 
-    def rod(self, x, z, lean, high_m):
-        """A thin stem that leans so far along x and z for each metre up, and first grows straighter."""
+    def rod(self, x, z, lean, high_m, crook=(0.0, 0.0)):
+        """A thin stem that leans so far along x and z for each metre up, and first grows straighter, its knee so far out
+        of that."""
         foot, knee = (x, SUNK_M, z), 0.55 * high_m
-        bend = x + 0.35 * lean[0] * high_m, knee, z + 0.35 * lean[1] * high_m
+        bend = x + 0.35 * lean[0] * high_m + crook[0], knee, z + 0.35 * lean[1] * high_m + crook[1]
         tip = x + lean[0] * high_m, high_m, z + lean[1] * high_m
         name = f"rod {len(self.rods) + 1}"
         self.rods.append(tube(name, self.nearest(foot)[1], [foot, bend, tip], [0.017, 0.013, 0.006], 3))
 
-    def twigs(self, rng, sprays, at, way, turned, picture_m):
+    def twigs(self, rng, sprays, at, way, turned, picture_m, inside):
         side = steady.sin(turned), 0.0, steady.cos(turned)
-        self.kites.append(spray(rng, sprays, *self.nearest(at), at, way, side, picture_m))
+        self.kites.append(spray(rng, sprays, *self.nearest(at), at, way, side, picture_m, inside))
 
     def prop(self, id_, wood, look):
         thick, head, foot = self.thick_m, 0.7 * self.thick_m, (UP, self.foot_m)
@@ -107,9 +119,10 @@ class Bush:
             for k, spine in enumerate(self.spines, 1)
         ]
 
+        # A stem thins out into twigs, which its solid, one even log, does not.
         def skins(sides):
             return [
-                tube(solid.name, solid.name, spine, [thick / 2, head / 2], sides)
+                tube(solid.name, solid.name, spine, [thick / 2, thick / 7], sides)
                 for solid, spine in zip(solids, self.spines)
             ]
 
@@ -119,17 +132,19 @@ class Bush:
 
 
 def hedge(rng, stems, high_m, thick_m, rods, sprays, kites, grows, picture_m):
-    """So many `rods`, each so high, and so many `kites` of `sprays` along a hedge. `grows(rng)` gives how far off its
-    line one begins and how high, and how far it leans along x and z for each metre up."""
+    """So many `rods`, each so high, leaning and crooked so far, and so many `kites` of `sprays` along a hedge.
+    `grows(rng)` gives how far off its line one begins and how high, and how far it leans along x and z for each metre
+    up."""
     bush, half = Bush(stems, high_m, thick_m), LONG_M / 2
-    count, tall_m, leans = rods
+    count, tall_m, leans, crook_m = rods
     for _ in range(count):
-        lean = rng.uniform(-leans, leans), rng.uniform(-leans, leans)
-        bush.rod(steady.gauss(rng, 0.13), rng.uniform(-half + 0.05, half - 0.05), lean, rng.uniform(*tall_m))
+        lean, crook = ((rng.uniform(-most, most), rng.uniform(-most, most)) for most in (leans, crook_m))
+        bush.rod(steady.gauss(rng, 0.13), rng.uniform(-half + 0.05, half - 0.05), lean, rng.uniform(*tall_m), crook)
     for k in range(kites):
         aside, high, lean = grows(rng)
         z = -half + LONG_M * (k + rng.random()) / kites
-        bush.twigs(rng, sprays, (aside, high, z), (lean[0], 1.0, lean[1]), rng.uniform(-1, 1), picture_m)
+        way, inside = (lean[0], 1.0, lean[1]), 1 - abs(aside) / SKIN_M
+        bush.twigs(rng, sprays, (aside, high, z), way, rng.uniform(-1, 1), picture_m, max(0.0, inside))
     return bush
 
 
@@ -138,18 +153,18 @@ def withies():
         return steady.gauss(rng, 0.14), rng.uniform(SUNK_M, 0.25), (rng.uniform(-0.24, 0.24), rng.uniform(-0.2, 0.2))
 
     stems = [(0.04, -2.95, 0.05), (-0.04, 0.1, -0.06), (0.03, 2.95, 0.04)]
-    rods = 24, (1.2, 2.1), 0.14
-    return hedge(random.Random(5), stems, 1.5, 0.06, rods, RODS, 60, grows, (2.1, 3.3)).prop("hedge_1", SOFT, WITHY)
+    rods = 7, (1.1, 1.8), 0.2, 0.07
+    return hedge(random.Random(5), stems, 1.5, 0.06, rods, RODS, 64, grows, (2.1, 3.3)).prop("hedge_1", SOFT, WITHY)
 
 
 def thorn():
     def grows(rng):
-        high = SUNK_M + 1.4 * steady.pow(rng.random(), 0.8)
-        return steady.gauss(rng, 0.18), high, (rng.uniform(-0.7, 0.7), rng.uniform(-0.5, 0.5))
+        high, aside = SUNK_M + 1.1 * rng.random(), steady.gauss(rng, 0.2)
+        return aside, high, (1.6 * aside + rng.uniform(-0.3, 0.3), rng.uniform(-0.6, 0.6))
 
     stems = [(0.03, -2.95, 0.08), (-0.03, -0.1, -0.05), (0.04, 2.95, 0.06)]
-    rods = 20, (0.8, 1.7), 0.3
-    return hedge(random.Random(9), stems, 1.3, 0.08, rods, SPRAYS, 76, grows, (2.2, 3.6)).prop("hedge_2", HARD, THORN)
+    rods = 5, (0.8, 1.4), 0.5, 0.2
+    return hedge(random.Random(9), stems, 1.3, 0.08, rods, SPRAYS, 66, grows, (2.0, 3.4)).prop("hedge_2", HARD, THORN)
 
 
 def lilac():
@@ -165,7 +180,7 @@ def lilac():
         x, z = off * steady.cos(GOLDEN * k), off * steady.sin(GOLDEN * k)
         at = x, 0.1 + 1.6 * rng.random() * (1.1 - 0.35 * off), z
         way = 0.55 * x + rng.uniform(-0.2, 0.2), 1.0, 0.55 * z + rng.uniform(-0.2, 0.2)
-        bush.twigs(rng, SPRAYS, at, way, rng.uniform(0, math.pi), (2.6, 3.9))
+        bush.twigs(rng, SPRAYS, at, way, rng.uniform(0, math.pi), (2.6, 3.9), 1 - off / 1.05)
     return bush.prop("bush_1", HARD, THORN)
 
 

@@ -38,7 +38,7 @@
 
 use avian3d::parry::partitioning::BvhNode;
 use avian3d::parry::shape::TypedShape;
-use avian3d::prelude::{Collider, ColliderAabb, Position, Rotation};
+use avian3d::prelude::{Collider, ColliderAabb, Position, Rotation, SimpleCollider};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 
@@ -89,6 +89,11 @@ const CLIP_SLACK: f64 = 4.0 * f64::EPSILON;
 /// ray is sitting on. The march's own boundary nudge, so the two agree about what "just behind"
 /// means.
 const BOUNDARY_PROBE: f32 = 1.0e-3;
+
+/// Resolution: how far past its collider's bounds a convex solid's faces are read, m. It exceeds the
+/// bounds' own world-f32 rounding (`resolve::BOUNDS_SPACINGS`), so a true face is never moved, and lies
+/// short of [`super::resolve::PROBE_MARGIN`], where the lines through a solid start and end.
+const BOUNDS_REACH_M: f32 = 0.5 * super::resolve::PROBE_MARGIN;
 
 /// What the collector needs from the world. Borrowed rather than owned so the march can hand it the
 /// queries it already holds.
@@ -253,10 +258,10 @@ pub(super) fn collect_collider(
         // A convex solid is one closed surface, so its shell id is `0`.
         _ => {
             collect_convex(
-                shape,
+                collider,
                 local_origin,
                 local_axis,
-                rotation,
+                (position, rotation),
                 corridor,
                 node,
                 primitive,
@@ -551,11 +556,11 @@ fn collect_trimesh(
     reason = "private kernel of `collect`; the alternative is a struct used exactly once"
 )]
 fn collect_convex(
-    shape: TypedShape<'_>,
+    collider: &Collider,
     // Collider-local corridor origin and unit axis, as `collect` formed them.
     origin: Vec3,
     axis: Vec3,
-    rotation: Rotation,
+    (position, rotation): (Position, Rotation),
     corridor: &Corridor<'_>,
     node: Entity,
     primitive: Entity,
@@ -573,7 +578,12 @@ fn collect_convex(
         volume: node,
         reason,
     };
-    let Some(crossing) = clip_convex(shape, origin, axis).map_err(failed)? else {
+    let clipped =
+        clip_convex(collider.shape_scaled().as_typed_shape(), origin, axis).map_err(failed)?;
+    let Some(crossing) = clipped.and_then(|crossing| {
+        let bounds = collider.aabb(position.0, rotation.0, 0.0);
+        crossing.within(corridor, bounds)
+    }) else {
         return Ok(());
     };
     let (entry, exit) = (crossing.entry, crossing.exit);
@@ -668,6 +678,44 @@ struct ConvexFace {
 struct ConvexCrossing {
     entry: ConvexFace,
     exit: ConvexFace,
+}
+
+/// Where the line `t·axis` lies inside the box `[min, max]` (both relative to the line's origin):
+/// the parameter interval, `None` where it misses.
+pub(super) fn line_in_box(axis: Vec3, min: Vec3, max: Vec3) -> Option<(f32, f32)> {
+    let (mut enter, mut leave) = (f32::NEG_INFINITY, f32::INFINITY);
+    for i in 0..3 {
+        if axis[i] == 0.0 {
+            if min[i] > 0.0 || max[i] < 0.0 {
+                return None;
+            }
+        } else {
+            let (a, b) = (min[i] / axis[i], max[i] / axis[i]);
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+        }
+    }
+    (enter <= leave).then_some((enter, leave))
+}
+
+impl ConvexCrossing {
+    /// What of it lies within [`BOUNDS_REACH_M`] of `bounds`, its collider's in the world, on
+    /// `corridor`'s line; `None` where nothing does.
+    ///
+    /// INVARIANT: no crossing of a convex solid lies farther outside its collider's bounds, so a line
+    /// that starts and ends past them by [`super::resolve::PROBE_MARGIN`] holds both its crossings. The
+    /// faces alone do not promise it: a stored face bends by up to its merge tolerance, and the plane
+    /// of its first triangle runs on past the corners the bounds are made of.
+    fn within(mut self, corridor: &Corridor<'_>, bounds: ColliderAabb) -> Option<Self> {
+        let (min, max) = (
+            bounds.min - corridor.anchor - corridor.origin - BOUNDS_REACH_M,
+            bounds.max - corridor.anchor - corridor.origin + BOUNDS_REACH_M,
+        );
+        let (enter, leave) = line_in_box(corridor.axis, min, max)?;
+        self.entry.t = self.entry.t.max(f64::from(enter));
+        self.exit.t = self.exit.t.min(f64::from(leave));
+        (self.entry.t < self.exit.t).then_some(self)
+    }
 }
 
 /// The ray clipped against a convex solid's faces, one half-space at a time.

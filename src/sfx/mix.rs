@@ -9,6 +9,7 @@ use serde::Deserialize;
 use super::breaking::law::BreakingMix;
 use super::graph::placed;
 use super::output::RATE;
+use super::shell_burst::ShellBurstMix;
 use super::synth::FASTEST;
 use super::tracks::synth::STILL;
 use crate::checked::{Amount, Finite, Part, Positive, Share};
@@ -31,6 +32,7 @@ pub(super) struct Mix {
     pub gun: GunMix,
     pub burst: BurstMix,
     pub breaking: BreakingMix,
+    pub shell_burst: ShellBurstMix,
     pub edge_rounds_at: Sourced<Positive>,
     pub body_rounds_at: Sourced<Positive>,
     pub small_speakers: Sourced<SmallSpeakers>,

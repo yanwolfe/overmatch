@@ -8,11 +8,17 @@
     crown: Joinery((
         visual: "painted_planks",
         plank_m: (0.162, Derived("scripts/visuals/painted_planks.py lays them so wide")),
-        windows_srgb: ((0.83, 0.81, 0.75), Taste("house joinery: white lead, some winters old")),
-        doors_srgb: (
-            [(0.21, 0.36, 0.29), (0.42, 0.29, 0.20), (0.27, 0.36, 0.43), (0.50, 0.45, 0.37)],
-            Taste("house joinery: green, brown, grey-blue and all but bare, a house's doors of one"),
+        sets: (
+            [
+                (windows: (0.83, 0.81, 0.75), doors: (0.22, 0.38, 0.30), shutters: Some((0.22, 0.38, 0.30)), boarded: 0.0),
+                (windows: (0.80, 0.78, 0.72), doors: (0.43, 0.29, 0.20), shutters: None, boarded: 0.0),
+                (windows: (0.82, 0.82, 0.79), doors: (0.27, 0.37, 0.46), shutters: Some((0.33, 0.47, 0.60)), boarded: 0.0),
+                (windows: (0.58, 0.55, 0.49), doors: (0.50, 0.45, 0.37), shutters: None, boarded: 0.35),
+                (windows: (0.40, 0.29, 0.21), doors: (0.40, 0.29, 0.21), shutters: Some((0.45, 0.30, 0.20)), boarded: 0.0),
+            ],
+            Taste("house joinery: white lead about the panes of most, with green, brown or blue at the doors and the shutters; one house in five is left, its paint all but gone and boards over some windows"),
         ),
+        boards_srgb: ((0.44, 0.40, 0.34), Taste("house joinery: rough boards off a fence")),
         fittings: [
             // The street side.
             (is: Window, foot: (4.5, 0.9, -4.65), faces: (1.0, 0.0, 0.0), size_m: (1.05, 1.575)),

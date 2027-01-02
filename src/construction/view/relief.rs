@@ -23,7 +23,7 @@
 //!   cut every pitch from its lexically first end, so each face drawing it draws the same points;
 //!   one along a torn relief's grain, whose points the tear slides along it, draws its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
-//!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
+//!   which the bake proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
 //! - **Limbs.** Wood drawn in its own bark ([`super::wood`]) is no hull, so nothing of it moves: the
 //!   cut between two of its lengths tears instead, by the same field ([`Field::facets`]), in splinters
@@ -921,7 +921,7 @@ impl Outline {
     /// Its triangles over `drawn` ([`ears`]).
     fn triangles(&self) -> Vec<[usize; 3]> {
         ears(&self.flat(&self.drawn), self.wander_m).expect(
-            "a drawn outline is simple and counter-clockwise: the load gate's refuse_folds \
+            "a drawn outline is simple and counter-clockwise: the bake's refuse_folds \
              keeps each point of a relieved face clear of the edges it does not end at every reach",
         )
     }
@@ -1575,7 +1575,7 @@ mod tests {
     /// carries it through the opposite side folds at some reach; no shift, and a corner shifted a
     /// third of the way in, never do. A slab 0.3 deep whose corners all shift 2 across it moves
     /// whole under one reach, and folds where the reach may differ by one per metre: its far side
-    /// overtakes its near one. The load gate is this predicate ([`Field::face_may_fold`]): one
+    /// overtakes its near one. The bake's gate is this predicate ([`Field::face_may_fold`]): one
     /// that passes every outline, or reads the reach at an edge's ends as the reach at the point
     /// facing it, lets the draw's never-fold panic fire in play, and one that holds every outline
     /// refuses every relieved construction.
@@ -1639,7 +1639,7 @@ mod tests {
     /// corners alone, blind to the chords the draw joins its edge points by, or one blind to a
     /// break its form draws, fails here.
     #[test]
-    fn no_break_brings_a_face_the_load_gate_passes_near_folding() {
+    fn no_break_brings_a_face_the_bake_passes_near_folding() {
         let kind = finest();
         let (relieved, cell) = rough_cell(&kind);
         let steep = |field: Field| Field {
@@ -1719,18 +1719,21 @@ mod tests {
         (moved, near)
     }
 
-    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the finest shipped construction
+    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED BY THE BAKE: the finest shipped construction
     /// ([`finest`]) scaled until its mean rough cell is its relief's amplitude across (fixture), a
-    /// few centimetres, is refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and
-    /// the relief's amplitude. The draw's never-fold panic relies on the loader sweeping every
-    /// relieved chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
+    /// few centimetres, is refused ([`crate::construction::admit`]) naming a chunk and the relief's
+    /// amplitude. The draw's never-fold panic relies on the bake sweeping every relieved chunk
+    /// ([`refuse_folds`]); a bake that skips the sweep fails here.
     #[test]
-    fn a_relief_that_could_fold_a_face_is_refused_at_load() {
+    fn a_relief_that_could_fold_a_face_is_refused() {
         let kind = finest();
         let (relieved, cell) = rough_cell(&kind);
         let field = field_of(&kind, relieved[0]).expect("a relieved chunk");
-        let err = crate::construction::tests::scaled(kind.asset.clone(), field.amplitude_m / cell)
-            .map(drop)
+        let small =
+            crate::construction::tests::scaled(kind.asset.clone(), field.amplitude_m / cell)
+                .expect("only the bake asks whether a break folds a face");
+        let text = ron::to_string(&small.asset).expect("the schema serializes");
+        let err = crate::construction::admit(&small.asset.id, &text)
             .expect_err("the scaled construction's faces could fold under the shipped relief");
         assert!(
             err.contains("chunk")

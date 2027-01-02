@@ -8,22 +8,39 @@ import constants::MATERIAL_BIND_GROUP;
 // The most layers and sheets there may be: `LAYERS_MAX` in `src/construction_surface.rs`.
 const LAYERS_MAX: u32 = 16u;
 
-// The colours of a layer: `WASHES` in `src/construction_surface.rs`.
-const WASHES: u32 = 8u;
+// The most washes of all of them: `WASHES_MAX` in `src/construction_surface.rs`.
+const WASHES_MAX: u32 = 64u;
+
+// How a layer wears where it is not laid alike all over: `Wear::code` in `src/construction_surface.rs`.
+const MENDED: u32 = 1u;
+const LIMED: u32 = 2u;
 
 // A surface the constructions wear.
 struct LayerParams {
     // Its picture's repeats per metre.
     per_m: f32,
-    // 1 where it comes off the matter it is laid on (`construction_coat.wesl`).
-    comes_off: u32,
+    // `MENDED` (`construction_mends.wesl`), `LIMED` (`construction_coat.wesl`) or neither.
+    wear: u32,
     // A sheet's, which brings no picture of it.
     roughness: f32,
-    // What its picture's linear albedo is multiplied by, one for a construction by its number.
-    washes: array<vec4<f32>, WASHES>,
+    // Where its washes begin among all, and how many they are: a construction wears one by its number.
+    washes_from: u32,
+    washes: u32,
     // How a break in its matter is drawn: (mortar linear rgb, joint width m, zero without units), (courses
     // per m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 3>,
+}
+
+// What one construction wears of a layer.
+struct Wash {
+    // What its picture's linear albedo is multiplied by.
+    colour: vec3<f32>,
+    // How long ago it was limed, from this spring's at 0 to the oldest at 1.
+    age: f32,
+    // The same as `colour`, on a limed wall's plinth, or where a roof is mended.
+    other: vec3<f32>,
+    // The height of a course of what it is mended with, m.
+    course_m: f32,
 }
 
 struct SurfaceParams {
@@ -73,6 +90,7 @@ struct SurfaceParams {
     coat_damp_apart: f32,
     coat_damp_roughness: f32,
     coat_age: f32,
+    coat_bared: f32,
     coat_plinth_m: f32,
     coat_plinth_apart: f32,
     coat_plinth_waver_m: f32,
@@ -82,12 +100,18 @@ struct SurfaceParams {
     coat_clumps: f32,
     coat_soil: vec3<f32>,
     coat_damp: vec3<f32>,
-    coat_plinth: vec3<f32>,
     coat_splash: vec3<f32>,
+    // Where roofs are mended, as `construction_mends` there has it.
+    mend_every_m: vec2<f32>,
+    mend_share: f32,
+    mend_least: f32,
+    mend_ragged_m: f32,
     // Where the sheets begin in `layers`.
     sheets_from: u32,
     // The arrays' layers in their order, then the sheets; empty past the last.
     layers: array<LayerParams, LAYERS_MAX>,
+    // Those of each, one after the other; empty past the last.
+    washes: array<Wash, WASHES_MAX>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: SurfaceParams;
@@ -111,6 +135,11 @@ struct Shown {
     is_break: bool,
     is_bark: bool,
     is_twig: bool,
+}
+
+// What the construction `number` wears of `layer`.
+fn wash_of(layer: u32, number: u32) -> Wash {
+    return surface.washes[surface.layers[layer].washes_from + number % surface.layers[layer].washes];
 }
 
 fn shown_of(code: f32) -> Shown {

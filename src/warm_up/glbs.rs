@@ -117,15 +117,6 @@ impl Glbs<'_> {
         one_of_each(drawn, |mesh| layout_of(meshes, mesh))
     }
 
-    /// The tanks' scenes, one mesh of each layout and material.
-    pub(crate) fn tank(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
-        let tanks = self.looks.made();
-        let drawn = tanks.flat_map(|(kind, look)| self.tank_scene(kind, look));
-        one_of_each(drawn.map(|(.., authored)| authored), |authored| {
-            key(meshes, authored)
-        })
-    }
-
     /// The tanks' scenes without their shoes, which the belts draw, at every level of detail: a
     /// level wears its source's material (`geometry_lod`). One mesh of each layout and material, with
     /// the surface it is drawn in instead of the glb's material, where it wears one.

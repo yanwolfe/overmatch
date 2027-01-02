@@ -11,7 +11,7 @@ exclude = ["vendor", ".claude"]
 
 [package]
 name = "overmatch"
-version = "26.12.2"
+version = "27.1.1"
 edition = "2024"
 default-run = "overmatch"
 publish = false
