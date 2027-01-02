@@ -226,7 +226,7 @@ impl Heard {
         .map(f32::from);
         if shares != [0.0; 2] {
             for ((ear, from), to) in ears.iter_mut().zip(leans(was)).zip(leans(self.toward)) {
-                let levels = along(sound, [from * shares[0], to * shares[1]]);
+                let levels = along(sound.iter().copied(), [from * shares[0], to * shares[1]]);
                 (ear.iter_mut().zip(levels))
                     .for_each(|(out, (sample, level))| *out += sample * level);
             }
@@ -241,7 +241,10 @@ impl Heard {
         let whole = &mut bench.sound[..TAPS + frames];
         whole[..TAPS].copy_from_slice(&self.sound);
         let shares = shares.map(|speakers| (1.0 - speakers) * FRAC_1_SQRT_2);
-        for (whole, (sample, share)) in whole[TAPS..].iter_mut().zip(along(sound, shares)) {
+        for (whole, (sample, share)) in whole[TAPS..]
+            .iter_mut()
+            .zip(along(sound.iter().copied(), shares))
+        {
             *whole = sample * share;
         }
         self.sound.copy_from_slice(&whole[frames..]);

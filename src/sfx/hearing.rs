@@ -14,7 +14,7 @@ use bevy_seedling::prelude::{Connect, EffectOf, SpatialListener3D};
 use firewheel::channel_config::{ChannelConfig, ChannelCount};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
-use firewheel::dsp::filter::svf::{SvfCoeff, SvfState};
+use firewheel::dsp::filter::svf::{SvfCoeff, SvfCoeffSimd, SvfStateSimd};
 use firewheel::dsp::volume::db_to_amp;
 use firewheel::event::ProcEvents;
 use firewheel::node::{
@@ -102,9 +102,12 @@ impl Glides {
 }
 
 /// Each of `samples` with what a level that goes from one of `levels` to the other is there.
-pub(super) fn along(samples: &[f32], [from, to]: [f32; 2]) -> impl Iterator<Item = (f32, f32)> {
+pub(super) fn along(
+    samples: impl ExactSizeIterator<Item = f32>,
+    [from, to]: [f32; 2],
+) -> impl Iterator<Item = (f32, f32)> {
     let grows = (to - from) / samples.len() as f32;
-    (samples.iter().enumerate()).map(move |(n, sample)| (*sample, from + grows * n as f32))
+    (samples.enumerate()).map(move |(n, sample)| (sample, from + grows * n as f32))
 }
 
 /// The way a sound comes `from`. One at the very ears is taken for ahead.
@@ -305,7 +308,8 @@ impl AudioNodeProcessor for Placed {
             }
         } else {
             let alone = &mut self.alone[..frames];
-            for (out, (sample, level)) in alone.iter_mut().zip(along(buffers.inputs[0], levels)) {
+            let sound = along(buffers.inputs[0].iter().copied(), levels);
+            for (out, (sample, level)) in alone.iter_mut().zip(sound) {
                 *out = sample * level;
             }
             lows_of(alone, &mut voice.lows[0], highest_hz);
@@ -504,30 +508,37 @@ const JOINS: f32 = 0.999_847_7;
 const PARTS_AGAIN: f32 = 0.999_390_8;
 
 /// A part that sounds, from block to block.
+#[derive(Default)]
 struct Sounding {
     level: Glides,
     highest: Glides,
-    /// The seat's filter, and the note it was made for, Hz.
-    seat: SvfState,
-    seat_lets: (f32, SvfCoeff),
-    air: f32,
+    /// The note that its seat's filter was made for, Hz.
+    lets_hz: f32,
     /// Where it is from the ears. None of one that comes from nowhere.
     toward: Option<Vec3>,
     /// The part whose way through the head it takes, its own or another's. None before its first.
     way: Option<usize>,
 }
 
-impl Default for Sounding {
-    fn default() -> Self {
-        Self {
-            level: Glides::default(),
-            highest: Glides::default(),
-            seat: SvfState::default(),
-            seat_lets: (0.0, lets(OPEN_HZ)),
-            air: 0.0,
-            toward: None,
-            way: None,
-        }
+/// Resolution: how many parts are filtered side by side. One by one, each waiting for its own last
+/// sample, those of a battle cost twice what all its ways through the head do (MEASURED on a hosted
+/// machine).
+const LANES: usize = 8;
+
+/// The filters of so many parts, which a silent one leaves at rest.
+struct Bank {
+    seat: SvfStateSimd<LANES>,
+    lets: SvfCoeffSimd<LANES>,
+    air: [f32; LANES],
+    /// Each part's sound as it comes to the ears.
+    come: Vec<[f32; LANES]>,
+}
+
+impl Bank {
+    fn rests(&self, lane: usize) -> bool {
+        [self.seat.ic1eq, self.seat.ic2eq, self.air]
+            .iter()
+            .all(|held| held[lane].abs() < SILENT)
     }
 }
 
@@ -541,8 +552,8 @@ struct Tank {
     parts: [Option<Sounding>; PARTS],
     /// The ways through the head, by the part that leads each. None where nothing is left to hear.
     ways: [Option<head::Heard>; PARTS],
-    /// Each part's sound as it comes to the ears, one behind the other.
-    come: Vec<f32>,
+    banks: [Bank; PARTS.div_ceil(LANES)],
+    silence: Vec<f32>,
     sum: Vec<f32>,
     bench: Bench,
 }
@@ -553,7 +564,13 @@ impl Tank {
             node,
             parts: [(); PARTS].map(|()| None),
             ways: [(); PARTS].map(|()| None),
-            come: vec![0.0; PARTS * most_frames],
+            banks: std::array::from_fn(|_| Bank {
+                seat: SvfStateSimd::default(),
+                lets: SvfCoeffSimd::default(),
+                air: [0.0; LANES],
+                come: vec![[0.0; LANES]; most_frames],
+            }),
+            silence: vec![0.0; most_frames],
             sum: vec![0.0; most_frames],
             bench: Bench::new(most_frames),
         }
@@ -562,9 +579,7 @@ impl Tank {
     /// Adds every part to what the `ears` have and to what the hull answers. Whether any sounded.
     fn hear(&mut self, inputs: &[&[f32]], ears: &mut [&mut [f32]; EARS], room: &mut [f32]) -> bool {
         let frames = room.len();
-        for (n, sound) in inputs.iter().enumerate() {
-            self.come(n, sound, room);
-        }
+        self.come(inputs, room);
         // Of each part its way until now and its way from now on.
         let mut ways = [(None, None); PARTS];
         for (n, way) in ways.iter_mut().enumerate() {
@@ -575,16 +590,15 @@ impl Tank {
             *way = (part.way, now);
             self.parts[n].as_mut().expect("it sounds").way = now;
         }
+        let come =
+            |n: usize| (self.banks[n / LANES].come[..frames].iter()).map(move |of| of[n % LANES]);
         let mut any = false;
-        for (n, come) in self.come.chunks(frames).take(PARTS).enumerate() {
+        for (n, part) in self.parts.iter().enumerate() {
             // Whole in both ears.
-            if self.parts[n]
-                .as_ref()
-                .is_some_and(|part| part.toward.is_none())
-            {
+            if part.as_ref().is_some_and(|part| part.toward.is_none()) {
                 any = true;
                 for ear in ears.iter_mut() {
-                    (ear.iter_mut().zip(come)).for_each(|(out, sample)| *out += sample);
+                    (ear.iter_mut().zip(come(n))).for_each(|(out, sample)| *out += sample);
                 }
             }
         }
@@ -592,7 +606,7 @@ impl Tank {
             let sum = &mut self.sum[..frames];
             sum.fill(0.0);
             let mut takes = false;
-            for ((was, now), come) in ways.iter().zip(self.come.chunks(frames)) {
+            for (n, (was, now)) in ways.iter().enumerate() {
                 let share = |way: &Option<usize>| f32::from(*way == Some(lead));
                 // It goes over from one way to the other within the block.
                 let shares = [share(&was.or(*now)), share(now)];
@@ -600,7 +614,7 @@ impl Tank {
                     continue;
                 }
                 takes = true;
-                for (sum, (sample, share)) in sum.iter_mut().zip(along(come, shares)) {
+                for (sum, (sample, share)) in sum.iter_mut().zip(along(come(n), shares)) {
                     *sum += sample * share;
                 }
             }
@@ -635,40 +649,69 @@ impl Tank {
             .unwrap_or(n)
     }
 
-    /// Puts the `n`th part's `sound`, as it comes to the ears, in its place in `come`, and adds to
-    /// what the hull answers.
-    fn come(&mut self, n: usize, sound: &[f32], room: &mut [f32]) {
+    /// Takes each part's sound as far as the ears, and adds to what the hull answers.
+    fn come(&mut self, inputs: &[&[f32]], room: &mut [f32]) {
         let (law, air_dulls) = (&mix().engine, mix().air_dulls_hz_m.0.0);
-        let frames = sound.len();
-        let come = &mut self.come[n * frames..][..frames];
-        let sounds = sound.iter().any(|sample| *sample != 0.0);
-        if !sounds && self.parts[n].is_none() {
-            return;
-        }
-        let heard = self.node.parts[n];
-        let from = self.node.place(heard.from);
-        let part = self.parts[n].get_or_insert_default();
-        part.toward = from.map(toward);
-        let (db, hz) = heard.let_through(self.node.own, self.node.inside);
-        let from_m = from.map_or(0.0, Vec3::length);
-        let level = db_to_amp(db) * fallen(from_m, law.near_m.0.0, law.far_falls.0.0);
-        let levels = part.level.to(level, frames);
-        let [_, highest] = part.highest.to(hz.ln(), frames);
-        // Settled, it is as good as where it goes.
-        if (highest - part.seat_lets.0.ln()).abs() > 1e-3 {
-            part.seat_lets = (highest.exp(), lets(highest.exp()));
-        }
-        let mut loudest: f32 = 0.0;
-        for (n, (sample, level)) in along(sound, levels).enumerate() {
-            if heard.in_the_room {
-                room[n] += sample * level * FRAC_1_SQRT_2;
+        let frames = room.len();
+        let parts = self
+            .parts
+            .chunks_mut(LANES)
+            .zip(self.node.parts.chunks(LANES));
+        for ((bank, (parts, heard)), inputs) in
+            self.banks.iter_mut().zip(parts).zip(inputs.chunks(LANES))
+        {
+            let inputs: [&[f32]; LANES] = std::array::from_fn(|lane| {
+                &inputs.get(lane).copied().unwrap_or(&self.silence)[..frames]
+            });
+            let sounds = inputs.map(|sound| sound.iter().any(|sample| *sample != 0.0));
+            // Of a silent part nothing comes.
+            let [mut levels, mut grows, mut answered, mut air_lets] = [[0.0; LANES]; 4];
+            for (lane, (part, heard)) in parts.iter_mut().zip(heard).enumerate() {
+                if !sounds[lane] && part.is_none() {
+                    continue;
+                }
+                let from = self.node.place(heard.from);
+                let part = part.get_or_insert_default();
+                part.toward = from.map(toward);
+                let (db, hz) = heard.let_through(self.node.own, self.node.inside);
+                let from_m = from.map_or(0.0, Vec3::length);
+                let level = db_to_amp(db) * fallen(from_m, law.near_m.0.0, law.far_falls.0.0);
+                let [was, now] = part.level.to(level, frames);
+                (levels[lane], grows[lane]) = (was, (now - was) / frames as f32);
+                let [_, highest] = part.highest.to(hz.ln(), frames);
+                // Settled, it is as good as where it goes.
+                if (highest - part.lets_hz.ln()).abs() > 1e-3 {
+                    part.lets_hz = highest.exp();
+                    bank.lets.set_lane(lane, lets(part.lets_hz));
+                }
+                answered[lane] = f32::from(heard.in_the_room) * FRAC_1_SQRT_2;
+                air_lets[lane] = passes(air_dulls / from_m.max(1.0));
             }
-            come[n] = part.seat.process(sample * level, &part.seat_lets.1);
-            loudest = loudest.max(come[n].abs());
-        }
-        lows_of(come, &mut part.air, air_dulls / from_m.max(1.0));
-        if !sounds && loudest.max(part.air.abs()) < SILENT {
-            self.parts[n] = None;
+            if parts.iter().all(Option::is_none) {
+                continue;
+            }
+            for (n, (come, room)) in bank.come.iter_mut().zip(&mut *room).enumerate() {
+                let told = std::array::from_fn(|lane| {
+                    inputs[lane][n] * (levels[lane] + grows[lane] * n as f32)
+                });
+                *room += told
+                    .iter()
+                    .zip(&answered)
+                    .map(|(told, share)| told * share)
+                    .sum::<f32>();
+                let seated = bank.seat.process(told, &bank.lets);
+                for ((air, seated), lets) in bank.air.iter_mut().zip(seated).zip(air_lets) {
+                    *air += lets * (seated - *air);
+                }
+                *come = bank.air;
+            }
+            for (lane, part) in parts.iter_mut().enumerate() {
+                if !sounds[lane] && bank.rests(lane) {
+                    bank.seat.reset_lane(lane);
+                    bank.air[lane] = 0.0;
+                    *part = None;
+                }
+            }
         }
     }
 }

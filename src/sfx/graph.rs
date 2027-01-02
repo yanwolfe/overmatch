@@ -1,8 +1,8 @@
 //! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], where the seat
 //! takes its share; of what a tank makes as long as it lives its own node takes it
-//! ([`super::hearing`]). The guns go on by the gun's bus, the rest of the world by the world's. The ear ([`Ear`])
-//! turns both down after a loud shot, the limiter keeps the sum under full scale, and the player's
-//! volume comes last. A click and the ringing pass the ear by.
+//! ([`super::hearing`]). The guns go on by the gun's bus, the rest of the world by the world's. The
+//! ear ([`Ear`]) turns both down after a loud shot, the limiter keeps the sum under full scale, and
+//! the player's volume comes last. A click and the ringing pass the ear by.
 //!
 //! The pools stand from `Startup` on. One made by its own first sound would lose that sound's
 //! effects.

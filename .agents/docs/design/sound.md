@@ -151,7 +151,7 @@ Chosen on a page with three ways to hear the same battle. The owner: "the direct
 
 The owner: "yes, into the game - and making sure that composed sounds all originate from their correct locations?" So every part of a tank's sound is heard from the part of the tank that makes it, for the player's own and everybody else's. The places come from the tank's sheet and its model (`src/sfx/places.rs`), never from code: a sheet that lacks one is refused, naming the field. What the crew hear is heard from the head of whoever `gunner.requires` names, which turns with the camera.
 
-| What | Heard until now from | Is made at | Which entry says so |
+| What | Was heard from | Is made at | Which entry says so |
 |---|---|---|---|
 | Engine: each bank's bangs | the middle of the pipes | its own pipe, the left bank's the left one | `engine.exhaust.nodes` |
 | Engine: itself, as its crew hear it | all around | the engine's middle | the volume whose function is `Engine` |
@@ -182,6 +182,7 @@ The owner: "yes, into the game - and making sure that composed sounds all origin
 - A gun's `bore_length` does not lead back to its breech: on either tank it ends 0.7 m from it (MEASURED on the models), so the breech is its own volume, and a sheet with a gun fed by shells and no such part is refused.
 - A turret that was launched takes what is on it along, in the game's damage model; a tank out of action is heard from where its parts are then.
 - Two tracks heard apart are two sounds of half the power each, so nothing is louder for it but what leans to one side.
+- **At the gunner's ear** nothing got thinner, so no layer was kept as it was: with equal noise for every recording, each has its level from before within 1 dB up to 1 kHz, both ears together. What is behind them is duller, as it is behind any head: the engine by 3.4 dB in the left ear and 0.8 in the right from 1 to 3 kHz, and by 5.8 and 2.5 from 3 to 9; the fans by 2.2 and 0.5, and by 4.8 and 2.8. The tracks are within 1.5 dB wherever they can be heard, but for a bump, which now is on its own side (MEASURED).
 
 ## Inside the turret: loading
 
@@ -248,9 +249,10 @@ Game state only. Built (`src/sfx/shell_burst.rs`) from a page with three directi
 ## How to build it
 
 - **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
-- **Nodes of our own**, straight from the page: the engine, the tracks, the turret and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
+- **Nodes of our own**: the engine, the tracks, the turret, what the two ears have of a sound from its place (`src/sfx/hearing.rs`) and the soft rounding of loud shots. The ear, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
-- MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
+- MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac.
+- What our own head costs, MEASURED on a hosted Linux machine, optimized, without the synths and the echoes, as the view turns all the time, of a block of 10.67 ms: the own tank with every part sounding 0.17 ms on average and 0.29 at worst; thirty tanks within 600 m, eight of them on the move, 1.6 and 1.9; the same and 32 shots at once 2.2 and 4.3. A third of the thirty tanks' is their filters, the rest 60 ways through the head.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
 - Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node).
 
