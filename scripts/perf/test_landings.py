@@ -93,6 +93,14 @@ class TheLine(unittest.TestCase):
         self.assertTrue(always["changed"])
         self.assertAlmostEqual(steps(record("b", [0, 5, 0], [3, 5, 4], "Awake pieces"))[0]["apart"], 7 / 3)
 
+    def test_a_count_that_a_landing_reads_otherwise_the_next_time_is_less_sure(self):
+        """A battle may go one way in all rounds of a run and another way in the next: a mutant that reads each record
+        alone keeps the mark after the same landing was read at its base's count."""
+        calm = [record(chr(200 + 2 * i), [100] * 3, [99, 100, 101], "Awake pieces") for i in range(4)]
+        told = record("b", [100] * 3, [300] * 3, "Awake pieces")
+        self.assertTrue(steps(told, *calm)[0]["changed"])
+        self.assertFalse(steps(told, record("c", [100] * 3, [100] * 3, "Awake pieces"), *calm)[0]["changed"])
+
 
 class WhatIsMeasured(unittest.TestCase):
     def test_a_scene_that_failed_at_a_landing_is_measured_from_where_it_last_ran(self):
