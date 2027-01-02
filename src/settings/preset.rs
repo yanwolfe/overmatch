@@ -156,6 +156,18 @@ impl Preset {
         tier.apply(settings);
     }
 
+    /// The cheapest of the tiers nearest `look` but for its rubble: what a player chose whose file is older
+    /// than that row.
+    pub(super) fn fitting(look: Look) -> Preset {
+        let apart = |tier: &Preset| {
+            let tier = tier.look();
+            let rubble = tier.rubble;
+            tier.distance(Look { rubble, ..look })
+        };
+        let nearest = Self::ORDER.into_iter().min_by_key(apart);
+        nearest.expect("there are tiers")
+    }
+
     /// The tier nearest `look`, a tie broken toward `delta`'s direction.
     pub(crate) fn nearest(look: Look, delta: i32) -> Preset {
         let toward = |index: usize| {
