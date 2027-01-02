@@ -2330,7 +2330,8 @@ mod tests {
             );
             (bricks.len(), stacked, highest)
         };
-        // Fixture: the breach of a house's wall, a metre and a half up; then half of its bricks sink.
+        // Fixture: the breach of a house's wall, a metre and a half up, its bricks slow enough to come down in a heap;
+        // then half of them sink.
         let mut view = View::new(&kind, 0.0);
         view.show(&[]);
         let root = view.world.query_filtered::<Entity, With<Breakage>>();
@@ -2340,8 +2341,8 @@ mod tests {
             at: Vec3::new(40.0, -48.5, 0.0),
             reach: 0.4,
             m3: 0.27,
-            velocity: Vec3::X * 3.0,
-            spreads: 1.0,
+            velocity: Vec3::X,
+            spreads: 0.3,
         });
         let (bricks, stacked, hangs) = lies(&mut view, "thrown");
         assert!(
