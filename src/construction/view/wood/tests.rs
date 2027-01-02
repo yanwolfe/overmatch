@@ -685,7 +685,8 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
         let table = table.expect("a chunk with holes");
         let [first, count, sides] = [table[0].x, table[0].y, table[0].z].map(|n| n as usize);
         assert_eq!(count, ends.len());
-        let (records, planes) = table[first..][..3 * count + sides].split_at(3 * count);
+        let cut = &table[first + super::super::laid(&kind, 0, origin).len()..];
+        let (records, planes) = cut[..3 * count + sides].split_at(3 * count);
         for (records, [start, end]) in records.chunks(3).zip(ends) {
             let at = records[0].truncate() + origin;
             let to = at + records[1].truncate() * records[1].w;

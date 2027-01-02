@@ -110,6 +110,19 @@ impl Hole {
             && (self.back == 0 || self.back >= self.front)
     }
 
+    /// Whether `self` and `other`, held by chunks of baked centroids `centroid` and `others`, are one opening.
+    pub(crate) fn same(&self, centroid: Vec3, other: &Self, others: Vec3) -> bool {
+        /// Resolution: two places kept to the millimetre about two centroids lie no farther apart, m.
+        const ROUNDED_M: f32 = 2e-3;
+        let at =
+            |hole: &Self, centroid: Vec3| centroid + Vec3::from(hole.from.map(f32::from)) / 1e3;
+        let alike = Self {
+            from: self.from,
+            ..*other
+        } == *self;
+        alike && at(self, centroid).distance(at(other, others)) < ROUNDED_M
+    }
+
     /// From the face the push came to, to its back or its end, m.
     pub(crate) fn long(&self) -> f32 {
         f32::from(self.long) / 1000.0
@@ -169,8 +182,18 @@ pub(crate) struct Solid {
     pub(crate) back: f64,
     /// How much its radius grows a metre past `flares`, as far as `back`.
     pub(crate) slope: f64,
-    /// Whether the wall closes it at its end.
-    blind: bool,
+    pub(crate) made: Made,
+}
+
+/// How a hole was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Made {
+    /// A round crushed the bore and threw out what widens from it.
+    Bored,
+    /// The same without a back: the wall closes it at its end.
+    Blind,
+    /// A burst threw out all of it.
+    Thrown,
 }
 
 /// A line's stretch in a convex body, by its parameter, narrowed a boundary at a time: the body's
@@ -215,7 +238,12 @@ const PARALLEL: f64 = 1e-12;
 impl Solid {
     fn new(from: DVec3, axis: DVec3, long: f64, (front, back): (f64, f64), burst: bool) -> Self {
         let past = |radius: f64| if burst { PAST_M } else { radius.max(PAST_M) };
-        let blind = back == 0.0;
+        let made = match (back == 0.0, burst) {
+            (true, _) => Made::Blind,
+            (false, false) => Made::Bored,
+            (false, true) => Made::Thrown,
+        };
+        let blind = made == Made::Blind;
         let widens = if blind {
             0.0
         } else {
@@ -234,7 +262,7 @@ impl Solid {
             } else {
                 0.0
             },
-            blind,
+            made,
         }
     }
 
@@ -248,7 +276,11 @@ impl Solid {
             });
         Self {
             opens: near,
-            ends: if self.blind { self.ends } else { far },
+            ends: if self.made == Made::Blind {
+                self.ends
+            } else {
+                far
+            },
             ..self
         }
     }
@@ -266,6 +298,15 @@ impl Solid {
     /// Its radius `along` the axis from its front, between its ends.
     fn radius(&self, along: f64) -> f64 {
         (self.front + self.slope * (along - self.flares).max(0.0)).min(self.back)
+    }
+
+    /// Whether it comes within `beyond` of the hull of `planes`, outward normals with their offsets. It may say
+    /// so of one that passes an edge of the hull a little farther off.
+    pub(crate) fn near(&self, planes: &[(Vec3, f32)], beyond: f32) -> bool {
+        let [start, end] =
+            [self.opens, self.ends].map(|along| (self.from + self.axis * along).as_vec3());
+        let wide = self.back as f32 + beyond;
+        (planes.iter()).all(|&(n, o)| n.dot(start).min(n.dot(end)) - o <= wide)
     }
 
     /// Whether `p` lies in it.

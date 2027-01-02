@@ -1,8 +1,8 @@
 import super::construction_bindings::surface;
 import super::noise::noise_at;
 
-// The wood under a kind's own bark, where a break or a hole bares it: split along its fibres, one colour a
-// kind (`own` in `src/construction_surface.rs`), lighter and darker from fibre to fibre, and rough with them.
+// Wood where a break or a hole bares it, under a kind's own bark or in a wall: split along its fibres, one colour a
+// kind (`own` in `src/construction_surface.rs`) or a substance, lighter and darker from fibre to fibre, and rough with them.
 // No picture: the timber's shows sawn boards, dry and dark.
 
 // How a point lies among fibres `size` long and thick, m: x how light, in [-0.5, 0.5], y how fast that grows
@@ -18,9 +18,9 @@ struct Split {
     slope: f32,
 }
 
-// The wood `at` a point, m along the grain and across it, where a pixel spans `footprint` m. Fibres, finer ones
+// The wood of `colour` `at` a point, m along the grain and across it, where a pixel spans `footprint` m. Fibres, finer ones
 // over them, and staves of several, so a break still shows its grain from where no fibre is told apart.
-fn split_wood(at: vec2<f32>, footprint: f32) -> Split {
+fn split_wood(colour: vec3<f32>, at: vec2<f32>, footprint: f32) -> Split {
     let size = vec2(surface.fibre_run_m, surface.fibre_m);
     // Moved off the fibres' own lines, so that no two sizes end on one.
     let finer = fibres(at + 0.37, vec2(surface.finer_run, surface.finer_wide) * size, footprint);
@@ -32,5 +32,5 @@ fn split_wood(at: vec2<f32>, footprint: f32) -> Split {
     // Each size stands off by a share of its own thickness.
     let rise = surface.finer_wide * surface.finer_counts * finer.y + fibre.y
         + surface.stave_size * surface.stave_relief * stave.y;
-    return Split(surface.wood * light, surface.fibre_relief * size.y * rise);
+    return Split(colour * light, surface.fibre_relief * size.y * rise);
 }

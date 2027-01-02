@@ -1,7 +1,8 @@
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): on every face the
 // one layer of the arrays that its vertices name, or, on a construction of a kind drawn in limbs, that kind's
 // bark through bevy's standard PBR path. Such a kind's wood, bared by a break or on a hole's inner wall, is
-// freshly split and wears no picture (`construction_wood.wesl`).
+// freshly split and wears no picture (`construction_wood.wesl`). So is the inner wall of a hole in any matter of no
+// units; in a wall of units it shows their ends, beds and broken core (`construction_torn.wesl`).
 //
 // THE VERTEX STAGE PUTS EVERY FACE IN METRES. A mesh (`construction::view::mesh`) carries its UV in units of
 // its own frame: `uv = (p·t, −p·b)` for a corner `p`, tangent `t` and image-up `b = w · n × t`. Under the
@@ -64,6 +65,7 @@ import super::construction_bindings::{
 };
 import super::contact::under_sky;
 import super::construction_coat::coat_at;
+import super::construction_torn::{Laid, of_units, stripped, Torn, torn_at};
 import super::construction_wood::split_wood;
 import super::construction_pressed::trodden_down;
 @if(MAY_DISCARD)
@@ -177,6 +179,13 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     var wall_at = vec3(0.0);
     var wall_normal = vec3(0.0);
     var wall_open = 1.0;
+    // What it is laid of, and its point and normal along the axes of that.
+    var laid: Laid;
+    var wall_place = vec3(0.0);
+    var wall_way = vec3(0.0);
+    var crushed = false;
+    // How far beside a hole's edge this lies, 1 where a coat holds again.
+    var struck = 1e3;
     // The share of the wood that a track has covered with mud, bark and break alike.
     var mud = 0.0;
 @if(MAY_DISCARD) {
@@ -195,13 +204,26 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     wall_at = hole.at;
     wall_normal = hole.normal;
     wall_open = hole.open;
+    laid = hole.laid;
+    wall_place = hole.place;
+    wall_way = hole.way;
+    crushed = hole.crushed;
+    struck = hole.struck;
 }
 
+    // The wood of the wall, along its grain and across it; on the end of a splinter, over that end.
+    let wall_grain = select(
+        vec2(wall_place.x, wall_way.z * wall_place.y - wall_way.y * wall_place.z),
+        wall_place.yz,
+        abs(wall_way.x) > 0.7);
+
+    let bared = !walled && !shown.is_break && stripped(laid, wall_place, struck);
+
     if surface.barked == 1u {
-        if walled || !shown.is_bark {
+        if walled || bared || !shown.is_bark {
             // A bare face's grain runs along its u, a limb along the v of its bark.
-            let at = select(in.uv, in.uv.yx, shown.is_bark);
-            let split = split_wood(at, footprint);
+            let at = select(select(in.uv, in.uv.yx, shown.is_bark), wall_grain, walled);
+            let split = split_wood(surface.wood, at, footprint);
             pbr_input.material.base_color = vec4(split.colour, pbr_input.material.base_color.a);
             pbr_input.N = pbr_input.world_normal;
             if !shown.is_bark {
@@ -224,7 +246,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         if !walled && !shown.is_break {
             light = in.color.rgb;
             if shown.coat != shown.bare && surface.layers[layer].comes_off == 1u {
-                let coat = coat_at(in.uv, in.color.a, number, footprint);
+                let coat = coat_at(in.uv, in.color.a, number, footprint, struck);
                 layer = select(layer, shown.bare, coat.gone);
                 light = select(light, vec3(1.0), coat.gone) * coat.light;
                 damp = coat.damp;
@@ -232,7 +254,13 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         }
 }
         let per_m = surface.layers[layer].per_m;
-        let uv = in.uv * per_m;
+        let mortar = surface.layers[layer].breaks[0];
+        var uv = in.uv * per_m;
+        var torn: Torn;
+        if walled && of_units(laid) {
+            torn = torn_at(laid, wall_place, wall_way, crushed, mortar.w, footprint);
+            uv = vec2(torn.picture.x, -torn.picture.y) * per_m;
+        }
         var albedo: vec3<f32>;
         var tangent_normal: vec3<f32>;
         var arm: vec3<f32>;
@@ -267,8 +295,19 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         if !walled && !shown.is_break && layer >= surface.sheets_from {
             under_sky(&pbr_input, saturate(in.color.a));
         }
-        if shown.is_break {
-            let mortar = surface.layers[layer].breaks[0];
+        if walled || bared {
+            pbr_input.diffuse_occlusion = vec3(1.0);
+            if of_units(laid) {
+                let fired = mix(pbr_input.material.base_color.rgb, laid.core, torn.core) * torn.light;
+                pbr_input.material.base_color = vec4(mix(fired, mortar.rgb, torn.mortar), 1.0);
+            } else {
+                let grain = select(wall_place.xy + wall_place.xz * vec2(0.0, 1.0), wall_grain, walled);
+                let split = split_wood(laid.core, grain, footprint);
+                pbr_input.material.base_color = vec4(split.colour, 1.0);
+                pbr_input.material.perceptual_roughness = surface.wood_roughness;
+                pbr_input.material.metallic = 0.0;
+            }
+        } else if shown.is_break {
             var joint = 0.0;
             if mortar.w > 0.0 {
                 let units = surface.layers[layer].breaks[1];

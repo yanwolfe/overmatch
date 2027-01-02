@@ -323,6 +323,7 @@ look_table! { pub(crate) ConstructionCoat {
     drop_m: f32 => positive,
     drops: f32 => nonnegative,
     clumps: f32 => nonnegative,
+    struck: f32 => positive,
     soil_linear: Vec3 => fraction_vec3,
     damp_linear: Vec3 => fraction_vec3,
     plinth_linear: Vec3 => fraction_vec3,
@@ -330,6 +331,26 @@ look_table! { pub(crate) ConstructionCoat {
 }}
 pub(crate) fn construction_coat() -> &'static ConstructionCoat {
     &load().construction_coat
+}
+
+look_table! { pub(crate) ConstructionHoles {
+    broken_share: f32 => fraction,
+    broken_m: f32 => positive,
+    chipped_m: f32 => nonnegative,
+    bedded_share: f32 => fraction,
+    unit_apart: f32 => fraction,
+    chips: f32 => fraction,
+    chip_m: f32 => positive,
+    splinter_wide_m: f32 => positive,
+    splinter_deep_m: f32 => positive,
+    splinter_long: f32 => positive,
+    splinter_longer_m: f32 => nonnegative,
+    stripped: f32 => fraction,
+    splinter_strays: f32 => fraction,
+    splinter_strays_m: f32 => nonnegative,
+}}
+pub(crate) fn construction_holes() -> &'static ConstructionHoles {
+    &load().construction_holes
 }
 
 look_table! { pub(crate) ConstructionJoinery {
@@ -391,6 +412,7 @@ pub(super) struct VfxLook {
     construction_wood: ConstructionWood,
     construction_pressed: ConstructionPressed,
     construction_coat: ConstructionCoat,
+    construction_holes: ConstructionHoles,
     construction_joinery: ConstructionJoinery,
     wires: WiresLook,
     rubble_dust: RubbleDustLook,
