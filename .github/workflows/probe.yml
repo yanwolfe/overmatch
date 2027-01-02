@@ -1,0 +1,109 @@
+name: Probe (never merged)
+on:
+  push:
+    branches: [try/probe-binaural-m]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [tests]
+    name: check (${{ matrix.task }})
+    steps:
+      # LFS on R2 via committed `.lfsconfig` (RO). checkout `lfs: true` ignores
+      # `.lfsconfig` and still hits GitHub — so pull after checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers
+
+      # One entry, read by every job that compiles on this OS: `shared-key` replaces the job id
+      # rust-cache otherwise puts in the key. The clippy lane alone saves it, because it alone holds
+      # both halves: what clippy checks (.rmeta) and what the asset tools' tests link (codegen). An
+      # entry with one half leaves the other to be compiled in every run. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ matrix.task == 'clippy' && github.ref == 'refs/heads/main' }}
+
+      # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
+      # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
+      # against the committed Cargo.lock, so CI is reproducible and fails loudly if
+      # the lockfile drifts from Cargo.toml.
+      # One feature variant: lightyear compiles unconditionally (the PVP client is the product), and
+      # `--all-targets` covers every bin whose required features are on. `dev_ui` (both sandbox
+      # bins, bevy_egui) is named here because cargo SKIPS a bin whose `required-features` are off —
+      # without it those bins were never linted. An additive feature: the game library plus the
+      # developer tools and their optional dependencies.
+      # The retired `--no-default-features` pair proved the sim didn't depend on netcode; that guard
+      # now lives in `src/net/tests/net_boundary.rs` (a source scan) + `src/headless_test.rs`
+      # (boots the sim with no netcode mounted) — no second full build required.
+      # `--workspace`: the game and the asset tools (`tools/`), one feature set, so the game library
+      # compiles once for both.
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
+
+      # The bakes' determinism and invariants. They link the game library, which the game's own tests
+      # do not: in this lane its compile (8 min, MEASURED, run 52796386944) runs beside theirs.
+      - name: The asset tools' tests
+        if: matrix.task == 'clippy'
+        run: cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+
+      # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
+      # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
+      # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
+      - name: Far-shape measure
+        if: matrix.task == 'tests'
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check numpy
+          python3 scripts/lod/test_refusals.py
+
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone: every script
+      # that ends in `drawn.main`.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: for script in $(grep -l 'drawn\.main(' scripts/prop/*.py); do python3 "$script" --check || exit 1; done
+
+      # Clippy's feature set, so the dependencies are compiled once for both lanes.
+      - name: Tests
+        if: matrix.task == 'tests'
+        run: |
+          cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings || cargo check --locked -p overmatch --tests --features dev_ui
+          cargo test --locked -p overmatch --features dev_ui -- sfx:: settings tests::doc_citations tests::flow_boundary net::tests::net_boundary tests::ui_ascii
+          cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+          cargo check --locked -p overmatch --no-default-features --bin overmatch-server
+
