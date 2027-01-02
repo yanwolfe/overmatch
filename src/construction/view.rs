@@ -296,6 +296,14 @@ const ON_PLANE_MIN_COS: f32 = 0.99;
 type Paired<'a, T> = Vec<(&'a str, &'a Patch, T)>;
 
 impl Dressing {
+    /// What the construction `number` is limed in ([`Layer::lime_of`]), nothing where it wears no lime.
+    #[cfg(test)]
+    pub(crate) fn limes(&self, number: u16) -> std::collections::BTreeSet<(Layer, usize)> {
+        (self.coats.iter().flatten())
+            .filter_map(|(_, cover)| Some((cover.visual, cover.visual.lime_of(number)?)))
+            .collect()
+    }
+
     /// A construction drawn bare: no coat and no crown, and no half-size piece in its rubble.
     #[cfg(test)]
     pub(crate) fn bare(layout: &Layout) -> Self {
@@ -3423,7 +3431,7 @@ pub(crate) mod tests {
         let surface = ConstructionMaterial {
             base: StandardMaterial::default(),
             extension: crate::construction_surface::Surface {
-                params: default(),
+                params: crate::construction_surface::SurfaceParams::shared(),
                 albedo: default(),
                 normal: default(),
                 arm: default(),

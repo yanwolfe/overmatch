@@ -446,6 +446,36 @@ mod tests {
         assert_eq!(drawn, 2, "the house and its windows' wood");
     }
 
+    /// NO TWO HOUSES SIDE BY SIDE ARE LIMED ALIKE, which a village built of one house relies on to be one of many: each
+    /// wears a lime by its number, and on the shipped map no two near each other are as many numbers apart as there
+    /// are limes. Mutant: eight limes, with which seven pairs of houses are twins.
+    #[test]
+    fn houses_side_by_side_are_not_limed_alike() {
+        // A decision: farther apart than this, two houses of a street are not compared at a glance.
+        const SIDE_BY_SIDE_M: f32 = 75.0;
+        let manifest = crate::map::tests::shipped_manifest();
+        (manifest.constructions).dress(&crate::map::tests::shipped_assets());
+        let limed: Vec<_> = (manifest.instances.iter())
+            .map(|instance| {
+                let limes = manifest.kind(instance).dressing().limes(instance.ordinal);
+                (instance, limes)
+            })
+            .filter(|(_, limes)| !limes.is_empty())
+            .collect();
+        assert!(!limed.is_empty(), "the shipped map has limed houses");
+        for (k, (one, limes)) in limed.iter().enumerate() {
+            for (other, others) in &limed[k + 1..] {
+                let apart_m = one.pose.xz().distance(other.pose.xz());
+                assert!(
+                    apart_m > SIDE_BY_SIDE_M || limes.is_disjoint(others),
+                    "{} and {} are {apart_m} m apart and limed alike",
+                    one.id,
+                    other.id
+                );
+            }
+        }
+    }
+
     /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): a
     /// kind that brings nothing in the shared surface, two that bring the same in one material, so they
     /// batch, and two that differ in two. The player relies on it: in the shared surface every kite of a

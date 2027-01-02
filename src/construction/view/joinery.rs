@@ -1,9 +1,10 @@
 //! A house's windows and doors, drawn alone: nothing of the game's meets them. Stand-ins, the panes for glass
 //! that a round meets (#609), the doors for leaves of the construction's own timber.
 //!
-//! Each is drawn while every law chunk it is fixed to stands, and nowhere after: no piece takes one along. The
-//! doors that stand ajar, the panes that are gone and a door's colour go by the construction's number on the map
-//! ([`set_of`]), so houses side by side differ and every start shows the same.
+//! Each is drawn while every law chunk it is fixed to stands, and nowhere after: no piece takes one along. A
+//! construction's number on the map says which of the dressing's sets it has: the colours, whether there are
+//! shutters, and which doors stand ajar, which shutters are shut, which panes are gone and which windows boarded up.
+//! So houses side by side differ and every start shows the same. A set more is two meshes more to draw.
 
 use std::hash::BuildHasher;
 
@@ -13,7 +14,7 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 
 use super::*;
-use crate::checked::Positive;
+use crate::checked::{Positive, Share};
 use crate::terrain_shadow::{SHADOWED_STANDARD_SHADER, TerrainShadow, TerrainShadowUniform};
 use crate::vfx::construction_joinery;
 
@@ -25,10 +26,24 @@ pub(super) struct JoineryFile {
     visual: Layer,
     /// The width of one of them, m.
     plank_m: Sourced<Positive>,
-    windows_srgb: Sourced<Vec3>,
-    /// A house's doors are all of one of them, and its joinery stands in as many ways as there are.
-    doors_srgb: Sourced<Vec<Vec3>>,
+    /// Each house has one of them, by its number.
+    sets: Sourced<Vec<SetFile>>,
+    boards_srgb: Sourced<Vec3>,
     fittings: Vec<FittingFile>,
+}
+
+/// How a house's joinery is painted and kept. The colours are sRGB, under what the years have left of them
+/// (the visual's washes).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetFile {
+    windows: Vec3,
+    doors: Vec3,
+    /// A pair to each window, or `None` on a house without.
+    #[serde(deserialize_with = "Option::deserialize")]
+    shutters: Option<Vec3>,
+    /// The share of its windows that have boards nailed over them in place of panes.
+    boarded: Share,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,10 +79,19 @@ enum Hand {
 pub(super) struct Joinery {
     visual: Layer,
     plank_m: f32,
-    /// Vertex colours, the doors' one a set.
-    windows: [f32; 4],
-    doors: Vec<[f32; 4]>,
+    sets: Vec<Set>,
+    /// Their vertex colour.
+    boards: [f32; 4],
     fittings: Vec<Fitting>,
+}
+
+/// A [`SetFile`], its colours the vertices'.
+#[derive(Debug, Clone, PartialEq)]
+struct Set {
+    windows: [f32; 4],
+    doors: [f32; 4],
+    shutters: Option<[f32; 4]>,
+    boarded: f32,
 }
 
 /// A window or a door in its opening.
@@ -85,15 +109,8 @@ struct Fitting {
 /// width, so that the narrowest pier answers.
 const HOLD_M: f32 = 0.1;
 
-/// Which of `sets` the construction `number` wears. It goes on by one more after every round of them, since a
-/// visual's wash goes round with the number as well ([`crate::construction_surface`]).
-fn set_of(number: u16, sets: usize) -> usize {
-    let number = usize::from(number);
-    (number + number / sets) % sets
-}
-
 /// A number in [0, 1) that `of` alone says.
-pub(super) fn told(of: (usize, usize, usize)) -> f32 {
+pub(super) fn told(of: impl std::hash::Hash) -> f32 {
     (FixedHasher.hash_one(of) >> 40) as f32 / (1 << 24) as f32
 }
 
@@ -105,20 +122,30 @@ enum Matter {
 }
 
 impl Joinery {
-    /// Refuses joinery without a door's colour, a wall that does not face level, an opening too small for its frame,
-    /// one whose wall is not beside it ([`holder`]), and what [`tint`] refuses.
+    /// Refuses joinery without a set, a wall that does not face level, an opening too small for its frame, one whose
+    /// wall is not beside it ([`holder`]), and what [`tint`] refuses.
     pub(super) fn resolve(file: &JoineryFile, layout: &Layout) -> Result<Self, String> {
-        let doors = (file.doors_srgb.0.iter())
-            .map(|&srgb| tint("crown.doors_srgb", srgb))
+        let sets = (file.sets.0.iter().enumerate())
+            .map(|(k, set)| {
+                let paint = |name: &str, srgb| tint(&format!("crown.sets[{k}].{name}"), srgb);
+                Ok(Set {
+                    windows: paint("windows", set.windows)?,
+                    doors: paint("doors", set.doors)?,
+                    shutters: (set.shutters)
+                        .map(|srgb| paint("shutters", srgb))
+                        .transpose()?,
+                    boarded: set.boarded.0,
+                })
+            })
             .collect::<Result<Vec<_>, String>>()?;
-        if doors.is_empty() {
-            return Err("crown.doors_srgb: name one colour at least".into());
+        if sets.is_empty() {
+            return Err("crown.sets: state one at least".into());
         }
         Ok(Self {
             visual: file.visual,
             plank_m: file.plank_m.0.0,
-            windows: tint("crown.windows_srgb", file.windows_srgb.0)?,
-            doors,
+            sets,
+            boards: tint("crown.boards_srgb", file.boards_srgb.0)?,
             fittings: (file.fittings.iter().enumerate())
                 .map(|(k, fitting)| {
                     Fitting::resolve(fitting, layout)
@@ -152,7 +179,9 @@ impl Joinery {
             Matter::Glass => {
                 let mut panes = Panes::default();
                 for (k, fitting) in standing {
-                    fitting.glass(&mut panes, (set, k));
+                    if !fitting.boarded(self, (set, k)) {
+                        fitting.glass(&mut panes, (set, k));
+                    }
                 }
                 (!panes.indices.is_empty()).then(|| panes.mesh())
             }
@@ -198,64 +227,130 @@ impl Fitting {
         })
     }
 
-    /// Its frame, bars and leaf, the `own.1`-th fitting of the set `own.0`.
+    /// Whether it is a window with boards over it, the `own.1`-th fitting of the set `own.0`.
+    fn boarded(&self, joinery: &Joinery, own: (usize, usize)) -> bool {
+        self.is == Is::Window && told((own, "boarded")) < joinery.sets[own.0].boarded
+    }
+
+    /// Its frame, bars, shutters, boards and leaf, the `own.1`-th fitting of the set `own.0`.
     fn wood(&self, faces: &mut Faces, joinery: &Joinery, own: (usize, usize)) {
         let look = construction_joinery();
+        let set = &joinery.sets[own.0];
         let (half, high) = (self.size.x / 2.0, self.size.y);
         let mut nth = 0;
-        let mut stick = |stands: Isometry3d, low: Vec3, end: Vec3, grain: Vec3, tint| {
-            // Every stick shows another place of the picture.
-            let of = |axis| told((own.1, nth, axis));
-            // Along the grain any; across it a plank's middle, so that no seam runs down a bar.
-            let shift = Vec2::new(((of(0) * 8.0).floor() + 0.5) * joinery.plank_m, of(1));
-            faces.planks(joinery.visual, stands, (low, end), (grain, shift), tint);
-            nth += 1;
-        };
+        let mut stick =
+            |stands: Isometry3d, low: Vec3, end: Vec3, grain: Vec3, tint, hidden: &[Vec3]| {
+                // Every stick shows another place of the picture.
+                let of = |axis: usize| told((own.1, nth, axis));
+                // Along the grain any; across it a plank's middle, so that no seam runs down a bar.
+                let shift = Vec2::new(((of(0) * 8.0).floor() + 0.5) * joinery.plank_m, of(1));
+                faces.planks(
+                    joinery.visual,
+                    stands,
+                    (low, end),
+                    (grain, shift),
+                    tint,
+                    hidden,
+                );
+                nth += 1;
+            };
         match self.is {
             Is::Window => {
-                let mut stick = |low: Vec3, end: Vec3, grain| {
-                    stick(self.hangs, low, end, grain, joinery.windows);
-                };
                 let (over, front) = (look.frame_wide_m / 2.0, look.frame_proud_m);
                 let back = front - look.frame_deep_m;
+                let mut fixed = |low: Vec3, end: Vec3, grain, hidden: &[Vec3]| {
+                    stick(self.hangs, low, end, grain, set.windows, hidden);
+                };
+                // Each ends on the next: the jambs on the sill, which lies in the wall, the rails, the post and the
+                // bars between them.
                 for hand in [-half, half] {
-                    stick(
+                    fixed(
                         Vec3::new(hand - over, 0.0, back),
                         Vec3::new(hand + over, high + over, front),
                         Vec3::Y,
+                        &[Vec3::NEG_Y],
                     );
                 }
+                const ACROSS: [Vec3; 2] = [Vec3::NEG_X, Vec3::X];
                 for (low, end) in [(0.0, over), (high - over, high + over)] {
-                    stick(
+                    fixed(
                         Vec3::new(over - half, low, back),
                         Vec3::new(half - over, end, front),
                         Vec3::X,
+                        &ACROSS,
                     );
                 }
-                stick(
+                fixed(
                     Vec3::new(-half - look.sill_past_m, -look.sill_high_m, back),
                     Vec3::new(half + look.sill_past_m, 0.0, front + look.sill_out_m),
                     Vec3::X,
+                    &[Vec3::NEG_Z],
                 );
+                if self.boarded(joinery, own) {
+                    let (wide, thick) = (look.board_wide_m / 2.0, look.board_m);
+                    for k in 0..look.boards as usize {
+                        let askew = look.board_askew_deg * (2.0 * told((own, "askew", k)) - 1.0);
+                        let middle =
+                            Vec3::new(0.0, high * (k as f32 + 0.5) / look.boards as f32, front);
+                        let turned = Quat::from_rotation_z(askew.to_radians());
+                        stick(
+                            self.hangs * Isometry3d::new(middle, turned),
+                            Vec3::new(-half - look.board_past_m, -wide, 0.0),
+                            Vec3::new(half + look.board_past_m, wide, thick),
+                            Vec3::X,
+                            joinery.boards,
+                            &[],
+                        );
+                    }
+                    return; // Nobody opens it.
+                }
                 // The casements stand back in their frame, a bar's own depth about the glass.
                 let glass = self.glass_m();
                 let (post, bar) = (look.post_m / 2.0, look.bar_m / 2.0);
-                stick(
+                fixed(
                     Vec3::new(-post, over, glass - post),
                     Vec3::new(post, high - over, glass + post),
                     Vec3::Y,
+                    &[Vec3::NEG_Y, Vec3::Y],
                 );
                 for row in 1..look.rows {
                     let at = high * row as f32 / look.rows as f32;
-                    stick(
+                    fixed(
                         Vec3::new(over - half, at - bar, glass - bar),
                         Vec3::new(half - over, at + bar, glass + bar),
                         Vec3::X,
+                        &ACROSS,
+                    );
+                }
+                let Some(tint) = set.shutters else {
+                    return; // A house without.
+                };
+                // Two leaves that meet in the middle, each turned out about its hinges on the frame's face.
+                let thick = look.shutter_m;
+                let (least, most) = look.open_deg;
+                let shut = told((own, "shut")) < look.shut;
+                for hinges in [Hand::Left, Hand::Right] {
+                    let hand = hinges.sign();
+                    let open = if shut {
+                        0.0
+                    } else {
+                        least + (most - least) * told((own, "open", hinges == Hand::Left))
+                    };
+                    let pin = Vec3::new(hand * half, 0.0, front + thick);
+                    let turned = Quat::from_rotation_y(hand * open.to_radians());
+                    let wide = -hand * half;
+                    stick(
+                        self.hangs * Isometry3d::new(pin, turned),
+                        Vec3::new(wide.min(0.0), 0.0, -thick),
+                        Vec3::new(wide.max(0.0), high, 0.0),
+                        Vec3::Y,
+                        tint,
+                        &[],
                     );
                 }
             }
             Is::Door { hinges } => {
-                let tint = joinery.doors[own.0];
+                let tint = set.doors;
                 let (deep, jamb) = (look.jamb_deep_m / 2.0, look.jamb_wide_m);
                 for low in [-half, half - jamb] {
                     stick(
@@ -264,13 +359,13 @@ impl Fitting {
                         Vec3::new(low + jamb, high, deep),
                         Vec3::Y,
                         tint,
+                        &[],
                     );
                 }
                 // Turned about its hinges, on the side it opens to.
-                let of = |what| told((own.0, own.1, what));
                 let (least, most) = look.ajar_deg;
-                let ajar = if of(0) < look.ajar {
-                    least + (most - least) * of(1)
+                let ajar = if told((own, "ajar")) < look.ajar {
+                    least + (most - least) * told((own, "how far"))
                 } else {
                     0.0
                 };
@@ -284,6 +379,7 @@ impl Fitting {
                     Vec3::new(wide.max(0.0), high, 2.0 * thick),
                     Vec3::Y,
                     tint,
+                    &[],
                 );
             }
         }
@@ -303,7 +399,7 @@ impl Fitting {
         let look = construction_joinery();
         let (half, tall) = (self.size.x / 2.0, self.size.y / look.rows as f32);
         for nth in 0..2 * look.rows as usize {
-            let of = |what| told((set, k, 3 * nth + what));
+            let of = |what: usize| told((set, k, 3 * nth + what));
             if of(0) < look.panes_gone {
                 continue;
             }
@@ -337,7 +433,8 @@ impl Hand {
 
 impl Faces {
     /// The box from `low` to `end` in the frame that `stands` gives, of the planks of `visual` along `grain`, one
-    /// of that frame's axes. Their picture lies about its middle, moved by `shift`, m.
+    /// of that frame's axes, without its sides that face along one of `hidden`, which nobody sees. Their picture lies
+    /// about its middle, moved by `shift`, m.
     fn planks(
         &mut self,
         visual: Layer,
@@ -345,6 +442,7 @@ impl Faces {
         (low, end): (Vec3, Vec3),
         (grain, shift): (Vec3, Vec2),
         tint: [f32; 4],
+        hidden: &[Vec3],
     ) {
         let shown = Shown::Laid {
             coat: visual,
@@ -354,6 +452,7 @@ impl Faces {
         for n in [Vec3::X, Vec3::Y, Vec3::Z]
             .into_iter()
             .flat_map(|n| [n, -n])
+            .filter(|n| !hidden.contains(n))
         {
             // The picture's planks stand upright, so its up runs along the grain; of an end, any way.
             let along = if n.dot(grain) == 0.0 {
@@ -473,7 +572,7 @@ impl Sets {
         let joinery = kind.dressing().joinery()?;
         let whole = vec![true; joinery.fittings.len()];
         Some(Self {
-            drawn: (0..joinery.doors.len())
+            drawn: (0..joinery.sets.len())
                 .map(|set| {
                     [Matter::Wood, Matter::Glass]
                         .map(|matter| Some(meshes.add(joinery.mesh(matter, set, &whole)?)))
@@ -485,7 +584,7 @@ impl Sets {
 
     /// Hang the set of the construction `number`, whole, on its `root`.
     pub(crate) fn hang(&self, commands: &mut Commands, root: Entity, number: u16, look: &Look) {
-        let set = set_of(number, self.drawn.len());
+        let set = usize::from(number) % self.drawn.len();
         let [wood, glass] = self.drawn[set].clone();
         let hung = |matter| Hung {
             matter,
@@ -594,6 +693,25 @@ mod tests {
                     }
                 }
                 assert!(wall(0.0, high + HAND_M), "{} {k}", kind.asset.id);
+            }
+        }
+    }
+
+    /// A SHUTTER OPENS ONTO ITS WALL: the leaves of a window reach half its width to either side, past no corner and over
+    /// no other window or door, which a dressing that moves one alone would have them do. Mutant: two windows nearer.
+    #[test]
+    fn a_shutter_opens_onto_its_wall() {
+        for (kind, joinery) in joined() {
+            for (k, fitting) in joinery.fittings.iter().enumerate() {
+                let Is::Window = fitting.is else {
+                    continue; // A door has none.
+                };
+                for (hand, up) in [(-1.0, 0.1), (-1.0, 0.9), (1.0, 0.1), (1.0, 0.9)] {
+                    let end = Vec3::new(hand * fitting.size.x, up * fitting.size.y, -HOLD_M);
+                    let at = fitting.hangs * end;
+                    let wall = (kind.layout.blocks.iter()).any(|block| outside(block, at) < 0.0);
+                    assert!(wall, "{} {k}: {end}", kind.asset.id);
+                }
             }
         }
     }
