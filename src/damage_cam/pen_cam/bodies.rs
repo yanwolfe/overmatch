@@ -121,7 +121,7 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
     }
     let root = shapes::hull_from_root(geometry);
     for track in body.belts().strips() {
-        add(&track.name, None, Part::Gear, true, true, &track.mesh, root);
+        add(track.name, None, Part::Gear, true, true, &track.mesh, root);
     }
     let stowed = body.stowed();
     for shell in stowed.shells() {
