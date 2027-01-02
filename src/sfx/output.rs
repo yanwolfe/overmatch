@@ -61,6 +61,12 @@ pub(super) fn plugin(app: &mut App) {
     mount(app, open_device);
 }
 
+/// The device that plays has one channel, and both ears hear it. What a head does to a sound is
+/// wrong there: one ear has it up to 0.7 ms after the other, and the sum of the two is a comb whose
+/// teeth go by as the camera turns.
+#[derive(Resource, Default, PartialEq)]
+pub(super) struct OneChannel(pub bool);
+
 /// `open` opens a device on the engine it is given; the device plays until its handle, `S`, is
 /// dropped. An unattended run never calls it.
 fn mount<S: 'static>(
@@ -76,6 +82,7 @@ fn mount<S: 'static>(
         initialize_stream(SampleRate::new(RATE), commands);
     };
     app.init_resource::<SoundDeviceMissing>()
+        .init_resource::<OneChannel>()
         .add_systems(
             PostStartup,
             start.in_set(SeedlingStartupSystems::StreamInitialization),
@@ -84,7 +91,11 @@ fn mount<S: 'static>(
 }
 
 /// Neither thread ends before the game does.
-fn watch(output: Res<Output>, mut missing: ResMut<SoundDeviceMissing>) {
+fn watch(
+    output: Res<Output>,
+    mut missing: ResMut<SoundDeviceMissing>,
+    mut one_channel: ResMut<OneChannel>,
+) {
     assert!(
         !std::iter::once(&output.clock)
             .chain(&output.keeper)
@@ -94,6 +105,7 @@ fn watch(output: Res<Output>, mut missing: ResMut<SoundDeviceMissing>) {
     missing.set_if_neq(SoundDeviceMissing(
         output.keeper.is_some() && output.unheard.load(Ordering::Relaxed),
     ));
+    one_channel.set_if_neq(OneChannel(output.one_channel.load(Ordering::Relaxed)));
 }
 
 /// The engine, computed by whoever pulls it.
@@ -178,6 +190,8 @@ struct Output {
     keeper: Option<JoinHandle<()>>,
     /// The clock stands in.
     unheard: Arc<AtomicBool>,
+    /// Of the last device that opened.
+    one_channel: Arc<AtomicBool>,
 }
 
 impl Output {
@@ -186,10 +200,10 @@ impl Output {
         open: Option<impl FnMut(Shared, Lost) -> Opened<S> + Send + 'static>,
     ) -> Self {
         let engine = Shared(Arc::new(Mutex::new(Some(engine))));
-        let unheard = Arc::new(AtomicBool::new(false));
+        let [unheard, one_channel] = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
         let keeper = open.map(|open| {
-            let engine = engine.clone();
-            std::thread::spawn(move || keep_a_device(&engine, open))
+            let (engine, one_channel) = (engine.clone(), one_channel.clone());
+            std::thread::spawn(move || keep_a_device(&engine, &one_channel, open))
         });
         let clock = std::thread::spawn({
             let (engine, unheard) = (engine.clone(), unheard.clone());
@@ -200,6 +214,7 @@ impl Output {
             clock,
             keeper,
             unheard,
+            one_channel,
         }
     }
 }
@@ -244,8 +259,20 @@ fn stand_in(engine: &Shared, unheard: &AtomicBool) {
     }
 }
 
-/// A device that plays until it is dropped, and what the log says of it.
-type Opened<S> = Result<(S, String), NoDevice>;
+/// A device that plays until it is dropped, and how.
+type Opened<S> = Result<(S, Plays), NoDevice>;
+
+struct Plays {
+    rate: u32,
+    channels: u16,
+}
+
+impl fmt::Display for Plays {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { rate, channels } = self;
+        write!(out, "plays at {rate} Hz on {channels} channels")
+    }
+}
 
 /// Why no device plays.
 #[derive(Debug)]
@@ -328,7 +355,11 @@ impl Lost {
 }
 
 /// Keep one device open.
-fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Opened<S>) {
+fn keep_a_device<S>(
+    engine: &Shared,
+    one_channel: &AtomicBool,
+    mut open: impl FnMut(Shared, Lost) -> Opened<S>,
+) {
     // Said since a device last played: one that fails each time it opens does not fill the log.
     let mut said = Vec::new();
     fn news(said: &mut Vec<String>, line: &str) -> bool {
@@ -346,6 +377,8 @@ fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Opene
         };
         match open(engine.clone(), lost.clone()) {
             Ok((device, plays)) => {
+                one_channel.store(plays.channels == 1, Ordering::Relaxed);
+                let plays = plays.to_string();
                 if news(&mut said, &plays) {
                     info!("sound: {plays}");
                 }
@@ -414,7 +447,7 @@ fn open_device(engine: Shared, lost: Lost) -> Opened<cpal::Stream> {
         played => played,
     }?;
     let (rate, channels) = (set.sample_rate(), set.channels());
-    Ok((stream, format!("plays at {rate} Hz on {channels} channels")))
+    Ok((stream, Plays { rate, channels }))
 }
 
 fn play<T: SizedSample + FromSample<f32>>(
@@ -584,9 +617,10 @@ mod tests {
     ) {
         let (opened, devices) = channel();
         let open = move |engine, lost| {
-            let feed = Feed::new(engine, device(48_000, 2)).unwrap();
+            let (rate, channels) = (48_000, 2);
+            let feed = Feed::new(engine, device(rate, channels)).unwrap();
             (opened.send((feed, lost))).map_err(|_| NoDevice::NotThere)?;
-            Ok(((), String::new()))
+            Ok(((), Plays { rate, channels }))
         };
         (open, devices)
     }
@@ -715,7 +749,8 @@ mod tests {
                 return Err(NoDevice::NotThere);
             }
             lost.tell(gone());
-            Ok(((), String::new()))
+            let (rate, channels) = (48_000, 2);
+            Ok(((), Plays { rate, channels }))
         };
         let _app = on(open, false);
         let tries: Vec<Instant> = (0..3)
@@ -723,6 +758,28 @@ mod tests {
             .collect();
         for pair in tries.windows(2) {
             assert!(pair[1] - pair[0] >= SEARCH.mul_f32(0.9));
+        }
+    }
+
+    /// The game is told of a device with one channel, where a head does harm ([`OneChannel`]), and
+    /// when the next has two. Mutants: a device that is not told of, or only the first.
+    #[test]
+    fn a_device_of_one_channel_is_told_of() {
+        let (opened, devices) = channel();
+        let mut channels = [1, 2].into_iter();
+        let open = move |_, lost: Lost| {
+            let channels = channels.next().ok_or(NoDevice::NotThere)?;
+            opened.send(lost).unwrap();
+            let rate = 48_000;
+            Ok(((), Plays { rate, channels }))
+        };
+        let mut app = on(open, false);
+        for one in [true, false] {
+            let lost = devices.recv_timeout(ANSWER).expect("it is opened");
+            until(&mut app, "the game is told", |world| {
+                world.resource::<OneChannel>().0 == one
+            });
+            lost.tell(gone());
         }
     }
 

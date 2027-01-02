@@ -145,7 +145,7 @@ Chosen on a page with three ways to hear the same battle. The owner: "the direct
 - **Not the library's own** (`hrtf`): its filters hold the delay between the ears within them, and a blend of two such filters is a comb, heard whenever anything turns; and it can hear no two sounds as one.
 - A filter and its delay change over one block of sound (10.7 ms), and a sound goes round to where it is told within about 12 ms: a flick of the mouse makes no step.
 - **What lies within a degree to the ear is one sound.** The parts of a tank that the sharpest ears cannot tell apart (Mills, 1958) are summed before the head, and part again past two degrees: a tank far off costs one way through the head, a near one as many as it has places.
-- **Speakers:** both ears hear both of them, past the player's own head, so another head in front of it is wrong. The setting "Audio output" has headphones from the start; for speakers the same places are told by level alone, between the two.
+- **Speakers:** both ears hear both of them, past the player's own head, so another head in front of it is wrong. The setting "Audio output" has headphones from the start; for speakers the same places are told by level alone, between the two. So they are on a device with one channel, whatever the setting says: the sum of two ears that have a sound up to 0.7 ms apart is a comb, and it would move with each turn of the camera.
 
 ## Where a sound is made
 
@@ -169,7 +169,7 @@ The owner: "yes, into the game - and making sure that composed sounds all origin
 | Elevation | there is no such sound (#658) | the gun's elevating gear | |
 | A shot, a brake's slap, a machine gun's round | the muzzle | the same, one point | the shot |
 | The land's answer | around the player | the same: both channels as recorded | |
-| The hull's answer to the own shot | around the player | the same: the whole hull rings | |
+| The hull's answer to the own shot | from outside the tank's origin, in the sight around the player | the same: the whole hull rings, over there or about them | |
 | Running out, the breech opening and shut | all around | the breech, which goes with its gun | the volume whose function is `Breech` |
 | The empty case | all around | the floor at the loader's feet | the seat of whom the gun's `load` names |
 | A machine gun's bolt, feed and cases; its belt or drum changed | all around | where its bore begins | its muzzle and `bore_length` |

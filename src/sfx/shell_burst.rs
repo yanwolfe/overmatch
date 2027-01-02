@@ -554,7 +554,9 @@ mod tests {
     /// shell on a friend 200 m off sounds as one on the own tank. Mutant: every plate heard as the own.
     #[test]
     fn a_plate_rings_bright_in_the_tank_it_is_of_alone() {
-        let heard = |root: Vec3| {
+        // So much of its tank's reach off: a plate just within it and one just beyond are the same
+        // way and as good as equally far, so all that differs is whose they are.
+        let heard = |reach: f32| {
             let mut studio = Studio::new(100);
             // Fixture: a note between what steel lets through and what is heard inside it.
             let (note, silence) = (studio.note(2_000.0, 0.3), studio.note(0.0, 0.3));
@@ -564,14 +566,16 @@ mod tests {
             }));
             studio.app.insert_resource(SightMode::Gunner);
             let (tank, _) = tank(&mut studio, true, CANNON);
+            // The player's ears are in it from its first picture on.
+            studio.roll(0.05);
             let world = studio.app.world_mut();
-            (world.entity_mut(tank)).insert(Transform::from_translation(root));
+            let at = Vec3::X * reach * world.get::<Kind>(tank).unwrap().body().contact_radius();
             // Fixture: so small that nothing rounds its sound off.
-            world.trigger(burst(Vec3::X * 2.0, 1e-3 * BLAST_J, steel(Vec3::X)));
+            world.trigger(burst(at, 1e-3 * BLAST_J, steel(Vec3::X)));
             peak(&studio.roll(0.2))
         };
-        let (own, other) = (heard(Vec3::ZERO), heard(Vec3::X * 50.0));
-        assert!(own > 3.0 * other && other > 0.0, "{own}, {other}");
+        let (own, other) = (heard(0.95), heard(1.05));
+        assert!(own > 5.0 * other && other > 0.0, "{own}, {other}");
     }
 
     /// A BURST IS HEARD FROM WHERE ITS FLASH STANDS, over the bumps of the ground it is on, and a hill

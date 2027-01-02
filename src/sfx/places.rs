@@ -9,7 +9,7 @@ use crate::bake::NodeGeometry;
 use crate::damage::{CrewStation, FunctionRole};
 use crate::kind::Kind;
 use crate::sight::SightMode;
-use crate::spec::SideNodes;
+use crate::spec::{SideNodes, first_station};
 
 /// Where one of a tank's sounds comes from.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,7 +30,7 @@ pub(super) struct Heard {
     pub seat: Through,
     /// Through the steel around the player another's loses what this one of its sounds does.
     pub beside: Through,
-    /// The hull answers it.
+    /// The hull answers it, if it is the player's own.
     pub in_the_room: bool,
 }
 
@@ -124,7 +124,8 @@ pub(super) struct Loader<'a> {
 impl<'a> Loader<'a> {
     /// `None` of a gun that loads itself.
     pub(super) fn of(kind: &'a Kind, weapon: &str) -> Option<Self> {
-        let part = seat(kind, kind.sheet().weapons[weapon].loader()?);
+        let station = first_station(&kind.sheet().weapons[weapon].load)?;
+        let part = seat(kind, station);
         let (low, high) = bounds(upright(node(kind, part)));
         let middle = low.midpoint(high);
         let [middle, feet] = [middle, middle.with_y(low.y)].map(|at| its_own(kind, part, at));
@@ -133,8 +134,9 @@ impl<'a> Loader<'a> {
 }
 
 /// The sheet is refused if it names somebody it has no seat for.
-fn seat(kind: &Kind, station: CrewStation) -> &str {
-    (kind.sheet().seat(station)).expect("whom a sheet's requirement names has a seat in it")
+pub(super) fn seat(kind: &Kind, station: CrewStation) -> &str {
+    let mut seats = (kind.sheet()).components(move |component| component.crew == Some(station));
+    (seats.next()).expect("whom a sheet's requirement names has a seat in it")
 }
 
 /// The corners of a part about its origin, as it stands in a tank at rest.

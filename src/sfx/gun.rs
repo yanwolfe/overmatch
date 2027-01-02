@@ -242,7 +242,7 @@ impl Hands<'_, '_> {
         self.start(voice, ChildOf(spot.on), (at, sample_effects![placed]));
     }
 
-    /// What goes through the whole of the player's own `tank`, and ends with it.
+    /// What rings all about the player in their own `tank`, and ends with it.
     fn play_through(&mut self, voice: Voice, tank: Entity) {
         self.start(voice, ChildOf(tank), sample_effects![around()]);
     }
@@ -592,7 +592,17 @@ fn on_shot(
             }
             // The land about the player answers from all sides, and a far gun's from over there.
             Layer::OwnLand => hands.play(voice, sample_effects![around()]),
-            Layer::Hull => hands.play_through(voice, source.tank),
+            Layer::Hull => match *player.view {
+                SightMode::ThirdPerson => {
+                    let hull = Spot {
+                        on: source.tank,
+                        at: Vec3::ZERO,
+                    };
+                    hands.play_at(voice, hull, law.placed());
+                }
+                // Whoever sits in it has all of it about them.
+                SightMode::Gunner => hands.play_through(voice, source.tank),
+            },
             Layer::Case => {
                 let [_, floor] = armament.loader(source.tank, source.weapon);
                 hands.play_at(voice, floor, law.placed());
@@ -714,6 +724,7 @@ pub(super) mod tests {
     use crate::battle_mode::Lineup;
     use crate::damage::FunctionRole;
     use crate::guns::{MuzzleBlast, MuzzleShape};
+    use crate::spec::first_station;
     use crate::tank::Rig;
     use crate::track::sim::TankTransmission;
 
@@ -1006,17 +1017,18 @@ pub(super) mod tests {
         }
     }
 
-    /// WHAT IS DONE AT THE GUN IS HEARD FROM THERE: its breech runs out and opens where the breech then is,
-    /// its turret turned aside, and the case falls to the floor the loader stands on. Mutants: the
-    /// tank's middle, or the muzzle, for any of them; a breech that stays as its turret turns.
+    /// WHAT IS DONE AT THE GUN IS HEARD FROM THERE: its breech runs out and opens where the breech
+    /// then is, its turret turned aside, and the case falls to the floor the loader stands on. From
+    /// outside, the hull that rings is over there too. Mutants: the tank's middle, or the muzzle, for
+    /// any of the three; a breech that stays as its turret turns; a hull that rings about the camera.
     #[test]
     fn what_is_done_at_a_gun_is_heard_from_there() {
         for kind in Lineup::of_every_shipped_kind().kinds() {
             let Some(weapon) = gun(kind, CANNON) else {
                 continue;
             };
-            let loader = (kind.sheet().weapons[&weapon.name].loader()).expect("its crew load it");
-            let seat = kind.sheet().seat(loader).unwrap().to_owned();
+            let loader = first_station(&kind.sheet().weapons[&weapon.name].load);
+            let seat = places::seat(kind, loader.expect("its crew load it")).to_owned();
             let breech = (kind.sheet().of_function(FunctionRole::Breech)).next();
             let breech = breech.unwrap().to_owned();
             let mut studio = Studio::sounding(0);
@@ -1027,7 +1039,13 @@ pub(super) mod tests {
             let mut turret = world.get_mut::<Transform>(turret).unwrap();
             turret.rotate_y(1.0);
             (studio.app.world_mut()).trigger(shot(tank, &weapon, Vec3::NEG_Z * 5.0));
-            studio.roll(home_s + mix().gun.case_lands_after_s.0.0 + 0.1);
+            studio.roll(0.1);
+            let world = studio.app.world_mut();
+            let mut heard = world.query::<(&Layer, &GlobalTransform)>();
+            let hull = heard.iter(world).find(|(layer, _)| **layer == Layer::Hull);
+            let (_, hull) = hull.expect("the hull has a place");
+            assert_eq!(hull.translation(), Vec3::ZERO);
+            studio.roll(home_s + mix().gun.case_lands_after_s.0.0);
 
             let world = studio.app.world_mut();
             let middle = |world: &World, part: &str| {

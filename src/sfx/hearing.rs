@@ -26,7 +26,7 @@ use super::engine::{self, synth::EngineNode};
 use super::graph::{Desk, OPEN_HZ};
 use super::head::{self, Bench};
 use super::mix::mix;
-use super::output::EARS;
+use super::output::{EARS, OneChannel};
 use super::places::{self, Heard, Source};
 use super::synth::{goes, passes, rate};
 use super::tracks::{self, synth::TracksNode};
@@ -43,7 +43,8 @@ const GLIDES_S: f32 = 0.015;
 pub(super) const SILENT: f32 = 1e-6;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(Update, fit)
+    app.init_resource::<OneChannel>()
+        .add_systems(Update, fit)
         // Between the library's own two steps, as it places its own nodes: a sound has its place in
         // the picture it starts in.
         .add_systems(
@@ -84,6 +85,21 @@ impl Ears<'_, '_> {
 
     pub(super) fn at(&self) -> Vec3 {
         self.stand().0
+    }
+}
+
+/// What the player hears the game through.
+#[derive(SystemParam)]
+struct Outlet<'w> {
+    settings: Res<'w, Settings>,
+    device: Res<'w, OneChannel>,
+}
+
+impl Outlet<'_> {
+    /// Places are told by level alone, past the head: for two speakers that both ears hear, and for
+    /// a device with one channel.
+    fn speakers(&self) -> bool {
+        self.settings.audio_output == AudioOutput::Speakers || self.device.0
     }
 }
 
@@ -134,7 +150,7 @@ pub(super) struct PlacedNode {
     falls: f32,
     /// It has no place: both channels of its recording as they were made, one for each ear.
     around: bool,
-    /// See [`AudioOutput`].
+    /// See [`Outlet`].
     speakers: bool,
 }
 
@@ -183,7 +199,7 @@ impl Default for PlacedNode {
 
 fn place_sounds(
     ears: Ears,
-    settings: Res<Settings>,
+    outlet: Outlet,
     mut sounds: Query<(&mut PlacedNode, AnyOf<(&GlobalTransform, &EffectOf)>)>,
     places: Query<&GlobalTransform>,
 ) {
@@ -197,7 +213,7 @@ fn place_sounds(
             .expect("a sound that is placed stands somewhere")
             .translation();
         sound.from = faces.inverse() * (at - ears);
-        sound.speakers = settings.audio_output == AudioOutput::Speakers;
+        sound.speakers = outlet.speakers();
     }
 }
 
@@ -408,7 +424,7 @@ pub(super) fn stand<N: Makes>(node: N, (tank, aboard): (Entity, &Aboard), comman
 
 fn place_tanks(
     ears: Ears,
-    settings: Res<Settings>,
+    outlet: Outlet,
     view: Res<SightMode>,
     tanks: Query<(&GlobalTransform, &Aboard, &Rig, Has<Controlled>)>,
     parts: Query<&GlobalTransform>,
@@ -422,7 +438,7 @@ fn place_tanks(
         let turned = faces.inverse() * turned;
         (node.at, node.right, node.up) = (hears(at), turned * Vec3::X, turned * Vec3::Y);
         (node.own, node.inside) = (own, *view == SightMode::Gunner);
-        node.speakers = settings.audio_output == AudioOutput::Speakers;
+        node.speakers = outlet.speakers();
         // Wherever the turret is, on its tank or off it.
         let turret = (parts.get(rig.turret)).expect("a launched turret goes when its tank goes");
         node.traverse_gear = hears(turret.transform_point(aboard.traverse_gear));
@@ -445,7 +461,7 @@ pub(super) struct TankNode {
     own: bool,
     /// The player sits in a tank.
     inside: bool,
-    /// See [`AudioOutput`].
+    /// See [`Outlet`].
     speakers: bool,
 }
 
@@ -684,7 +700,9 @@ impl Tank {
                     part.lets_hz = highest.exp();
                     bank.lets.set_lane(lane, lets(part.lets_hz));
                 }
-                answered[lane] = f32::from(heard.in_the_room) * FRAC_1_SQRT_2;
+                // The hull that answers is the one the player sits in.
+                let answers = heard.in_the_room && self.node.own;
+                answered[lane] = f32::from(answers) * FRAC_1_SQRT_2;
                 air_lets[lane] = passes(air_dulls / from_m.max(1.0));
             }
             if parts.iter().all(Option::is_none) {
@@ -752,7 +770,7 @@ mod tests {
 
     use super::super::graph::Layer;
     use super::super::output::{BLOCK, RATE};
-    use super::super::studio::{Studio, built, peak, peaks};
+    use super::super::studio::{Studio, built, leads, peak, peaks};
     use super::*;
     use crate::damage::FunctionRole;
     use crate::kind::shipped_kinds;
@@ -996,6 +1014,64 @@ mod tests {
             roughest < 1.5 * bend,
             "{roughest}, and the tone bends by {bend}"
         );
+    }
+
+    /// ONLY THE HULL AROUND THE PLAYER ANSWERS what its tracks run over: another's far off would be
+    /// heard as a knock on their own. Mutant: a hull that answers for every tank.
+    #[test]
+    fn only_the_players_own_hull_answers() {
+        let kind = shipped_kinds().next().unwrap();
+        let answers = |own: bool, input: usize| {
+            let node = TankNode {
+                own,
+                ..TankNode::of(kind)
+            };
+            let (mut tank, silence) = (Tank::new(node, BLOCK), [0.0; BLOCK]);
+            let (mut inputs, mut room) = ([&silence[..]; PARTS], [0.0; BLOCK]);
+            let tone = tone();
+            inputs[input] = &tone[..BLOCK];
+            let [mut left, mut right] = [[0.0; BLOCK]; EARS];
+            assert!(tank.hear(&inputs, &mut [&mut left, &mut right], &mut room));
+            room.iter().any(|x| *x != 0.0)
+        };
+        for bump in tracks::synth::BUMPS.into_iter().flatten() {
+            assert!(answers(true, TRACKS + bump) && !answers(false, TRACKS + bump));
+        }
+    }
+
+    /// A DEVICE WITH ONE CHANNEL HAS NO HEAD BETWEEN ITS EARS: the sum of two that have a sound one
+    /// after the other is a comb, which moves as the camera turns. Mutant: the head kept there, for
+    /// what a tank makes as long as it lives or for any other sound.
+    #[test]
+    fn one_channel_is_heard_past_the_head() {
+        for one in [false, true] {
+            let mut studio = Studio::new(100);
+            studio.app.insert_resource(OneChannel(one));
+            let clip = studio.tone(1.0);
+            let kind = shipped_kinds().next().unwrap();
+            let world = studio.app.world_mut();
+            world.spawn((
+                Layer::Breech,
+                SamplePlayer::new(clip),
+                Transform::from_xyz(5.0, 0.0, 0.0),
+                sample_effects![placed(1.0, 0.0)],
+            ));
+            let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
+            let tank = (world.spawn((kind.share(), gearbox, Transform::IDENTITY))).id();
+            built(world, tank);
+            let right = leads(&studio.roll(0.3));
+            assert!(
+                if one {
+                    right.abs() < 1e-4
+                } else {
+                    right > 1e-2
+                },
+                "{right}"
+            );
+            let world = studio.app.world();
+            let node = world.get::<Aboard>(tank).unwrap().node;
+            assert_eq!(world.get::<TankNode>(node).unwrap().speakers, one);
+        }
     }
 
     /// A part that has fallen silent costs nothing, and the tank's node sleeps with the last of

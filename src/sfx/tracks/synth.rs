@@ -19,10 +19,11 @@ use super::super::synth::{
 use crate::checked::{Amount, Positive, Share};
 use crate::vfx::ViewRng;
 
-/// What the node gives, by port, each heard from a place of its own ([`super::super::hearing`]): of the
-/// left track and of the right its links where the belt comes down, at the foremost road wheel or in
-/// reverse at the last; its dry pins; the ground under it; and bumps, between the same two wheels. And
-/// the hull shaking, which is silent of a tank that is not the player's own.
+/// What the node gives, by port, each heard from a place of its own ([`super::super::hearing`]): of
+/// the left track and of the right its links where the belt comes down, at the foremost road wheel
+/// or in reverse at the last; its dry pins; the ground under it; and bumps, between the same two
+/// wheels. Of two ends the front is the first ([`Belt::lands`]). And the hull shaking, which is
+/// silent of a tank that is not the player's own.
 pub(in crate::sfx) const PORTS: usize = 13;
 pub(in crate::sfx) const LINKS: [[usize; 2]; 2] = [[0, 1], [2, 3]];
 pub(in crate::sfx) const SQUEAKS: [usize; 2] = [4, 5];
@@ -242,10 +243,20 @@ struct Belt {
     links: Vec<Link>,
 }
 
+impl Belt {
+    /// The end of its track that comes to a place on the ground first: the front, 0, or in reverse
+    /// the rear, 1.
+    fn lands(&self) -> usize {
+        usize::from(self.mps < 0.0)
+    }
+}
+
 /// A bump that the wheels of one side run over one after another.
 struct Bump {
     side: usize,
-    /// How far the tank had rolled when its foremost wheel met it.
+    /// The last wheel meets it first.
+    backwards: bool,
+    /// How far the tank had rolled when the first of its wheels met it.
     met_m: f64,
     size: f32,
     speed: f32,
@@ -402,7 +413,7 @@ impl Tracks {
         let (mps, strength) = (belt.mps.abs(), belt.links[link].strength);
         let (links, clunks, heavier) = (&law.links.0, &law.clunks.0, &law.heavier.0);
         let (pace, strays) = (law.pace.0.at(mps), law.strays.0.0);
-        let port = LINKS[side][usize::from(belt.mps < 0.0)];
+        let port = LINKS[side][belt.lands()];
         let kg = make.shoes_kg[link % make.shoes_kg.len()];
         let voice = (heavier.as_recorded_kg.0 / kg).powf(heavier.deepens.0);
 
@@ -477,7 +488,8 @@ impl Tracks {
             self.once(|recorded| &recorded.squeaks, port, stops.squeak);
         }
         if self.hull_moves.turned(self.rolls, self.law) && !self.hull_moves.0 {
-            let port = BUMPS[self.pieces.side()][0];
+            let side = self.pieces.side();
+            let port = BUMPS[side][self.belts[side].lands()];
             self.once(|recorded| &recorded.bumps, port, stops.settling);
             self.pieces.kicks[0] += self.law.kicks.0.settling.0;
         }
@@ -507,9 +519,10 @@ impl Tracks {
         };
 
         if self.bumps.len() < UNDER && pieces.chance(ground.bumps_a_metre * rolled) {
-            let take = pieces.which(pieces.recorded.bumps.len());
+            let (take, side) = (pieces.which(pieces.recorded.bumps.len()), pieces.side());
             self.bumps.push(Bump {
-                side: pieces.side(),
+                side,
+                backwards: self.belts[side].lands() == 1,
                 met_m: self.rolled_m,
                 size: ground.bump_size
                     * size(&mut pieces.rng, bumps.least, bumps.rarer)
@@ -520,14 +533,22 @@ impl Tracks {
             });
         }
         let wheels = &self.node.make.wheels_m;
-        let takes = pieces.recorded.bumps.len();
+        let (takes, length) = (pieces.recorded.bumps.len(), wheels[wheels.len() - 1]);
         for bump in &mut self.bumps {
-            while let Some(behind) = wheels.get(bump.past)
-                && self.rolled_m - bump.met_m >= f64::from(*behind)
-            {
+            while bump.past < wheels.len() {
+                // Of its next wheel: how far behind the foremost, and behind the first that met it.
+                let (behind, after) = if bump.backwards {
+                    let behind = wheels[wheels.len() - 1 - bump.past];
+                    (behind, length - behind)
+                } else {
+                    (wheels[bump.past], wheels[bump.past])
+                };
+                if self.rolled_m - bump.met_m < f64::from(after) {
+                    break;
+                }
                 let first = bump.past == 0;
                 // A wheel between the two ends is heard from both, by how near each is.
-                let back = behind / wheels[wheels.len() - 1] * FRAC_PI_2;
+                let back = behind / length * FRAC_PI_2;
                 for (port, share) in BUMPS[bump.side].into_iter().zip([back.cos(), back.sin()]) {
                     if share > HARDLY {
                         pieces.begin(Piece {
@@ -810,41 +831,49 @@ mod tests {
     }
 
     /// The wheels go over a bump one after another, as far apart as they stand: so a player hears how
-    /// long a tank is and how fast it goes. One side meets it, and it goes by from the foremost wheel to
-    /// the last. Mutants: all of them at once, spaced by the belts' speed, the last one left out, a bump
-    /// under both tracks, one that stays at the front.
+    /// long a tank is and how fast it goes. One side meets it, and it goes by from the foremost wheel
+    /// to the last, and in reverse from the last to the foremost. Mutants: all of them at once, spaced
+    /// by the belts' speed, the wheel that is through last left out, a bump under both tracks, one
+    /// that stays at the end that met it, one that goes by from the front in reverse too.
     #[test]
     fn a_bump_is_met_by_each_wheel_in_turn() {
-        let mps = 5.0;
-        let mut tracks = tracks([0.0; 2], mps, true, |recorded| recorded.bumps = click());
-        (tracks.weights, tracks.node.weights) = (BUMPY, BUMPY);
-        // The foremost wheel meets one in this step.
-        let first = tracks.step(STEP);
-        (tracks.weights, tracks.node.weights) = (SMOOTH, SMOOTH);
-        let sounds = |port: usize| loudest(&first[port]) > 0.0;
-        let side = BUMPS.iter().position(|[front, _]| sounds(*front));
-        let side = side.expect("the foremost wheel of one side");
-        assert!(!sounds(BUMPS[side][1]) && !BUMPS[1 - side].iter().any(|port| sounds(*port)));
-        let mut later = [(); PORTS].map(|()| Vec::new());
-        for _ in 0..rate() as usize / STEP {
-            for (port, step) in later.iter_mut().zip(tracks.step(STEP)) {
-                port.extend(step);
+        let (mps, length) = (5.0, WHEELS_M[WHEELS_M.len() - 1]);
+        let in_reverse = WHEELS_M.map(|wheel| length - wheel);
+        // Fixture: belts that slip, slower than the tank rolls. And how far the tank has rolled since
+        // its first wheel met the bump as each meets it.
+        for (belts, [meets, leaves], mut after) in [
+            ([2.0; 2], [0, 1], WHEELS_M),
+            ([-2.0; 2], [1, 0], in_reverse),
+        ] {
+            after.sort_by(f32::total_cmp);
+            let mut tracks = tracks(belts, mps, true, |recorded| recorded.bumps = click());
+            (tracks.weights, tracks.node.weights) = (BUMPY, BUMPY);
+            // Its first wheel meets one in this step.
+            let first = tracks.step(STEP);
+            (tracks.weights, tracks.node.weights) = (SMOOTH, SMOOTH);
+            let sounds = |port: usize| loudest(&first[port]) > 0.0;
+            let side = BUMPS.iter().position(|ends| sounds(ends[meets]));
+            let side = side.expect("the first wheel of one side");
+            assert!(!sounds(BUMPS[side][leaves]));
+            assert!(!BUMPS[1 - side].iter().any(|port| sounds(*port)));
+            let mut later = [(); PORTS].map(|()| Vec::new());
+            for _ in 0..rate() as usize / STEP {
+                for (port, step) in later.iter_mut().zip(tracks.step(STEP)) {
+                    port.extend(step);
+                }
             }
-        }
-        let [front, back] = BUMPS[side].map(|port| clicks(&later[port]));
-        assert!(
-            BUMPS[1 - side]
-                .iter()
-                .all(|port| clicks(&later[*port]).is_empty())
-        );
-        // The last wheel is heard from its own place alone.
-        assert_eq!(
-            (front.len(), back.len()),
-            (WHEELS_M.len() - 2, WHEELS_M.len() - 1)
-        );
-        let step_s = STEP as f32 / rate();
-        for (at, wheel) in back.iter().zip(&WHEELS_M[1..]) {
-            assert!((at - wheel / mps).abs() <= 2.0 * step_s, "{at}, {wheel}");
+            let at = |port: usize| clicks(&later[port]);
+            assert!(BUMPS[1 - side].iter().all(|port| at(*port).is_empty()));
+            let [meets, leaves] = [meets, leaves].map(|end| at(BUMPS[side][end]));
+            // The wheel that is through last is heard from its own place alone.
+            assert_eq!(
+                (meets.len(), leaves.len()),
+                (WHEELS_M.len() - 2, WHEELS_M.len() - 1)
+            );
+            let step_s = STEP as f32 / rate();
+            for (at, after) in leaves.iter().zip(&after[1..]) {
+                assert!((at - after / mps).abs() <= 2.0 * step_s, "{at}, {after}");
+            }
         }
     }
 

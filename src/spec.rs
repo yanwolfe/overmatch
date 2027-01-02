@@ -579,13 +579,6 @@ impl TryFrom<WeaponSpecFile> for WeaponSpec {
     }
 }
 
-impl WeaponSpec {
-    /// Who loads it: the first crew station its loading gate names, `None` for one that loads itself.
-    pub(crate) fn loader(&self) -> Option<CrewStation> {
-        first_station(&self.load)
-    }
-}
-
 /// Keep the logical mount name on a refusal raised while joining its authored mode and gun.
 fn deserialize_weapons<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -648,8 +641,9 @@ fn requirement_parts(requirement: &Requirement) -> Vec<Part> {
         .collect()
 }
 
-/// The first crew station a requirement names.
-fn first_station(requirement: &Requirement) -> Option<CrewStation> {
+/// The first crew station a requirement names: of a loading gate whoever loads, none of a gun that
+/// loads itself.
+pub(crate) fn first_station(requirement: &Requirement) -> Option<CrewStation> {
     (requirement_parts(requirement).into_iter()).find_map(Part::station)
 }
 
@@ -2048,12 +2042,6 @@ impl TankSpec {
         Some((name, volume))
     }
 
-    /// The volume that seats `station`: at most one does ([`Self::validate`]).
-    pub(crate) fn seat(&self, station: CrewStation) -> Option<&str> {
-        self.components(|component| component.crew == Some(station))
-            .next()
-    }
-
     /// The volumes whose function is `role`, in no order.
     pub(crate) fn of_function(&self, role: FunctionRole) -> impl Iterator<Item = &str> {
         self.components(move |component| {
@@ -2061,7 +2049,11 @@ impl TankSpec {
         })
     }
 
-    fn components(&self, which: impl Fn(&ComponentSpec) -> bool) -> impl Iterator<Item = &str> {
+    /// The volumes that are such a component, in no order.
+    pub(crate) fn components(
+        &self,
+        which: impl Fn(&ComponentSpec) -> bool,
+    ) -> impl Iterator<Item = &str> {
         (self.volumes.iter())
             .filter(move |(_, volume)| volume.component().is_some_and(&which))
             .map(|(node, _)| &**node)
