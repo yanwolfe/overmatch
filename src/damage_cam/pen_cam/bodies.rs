@@ -10,10 +10,7 @@ use crate::damage_cam::{Stance, shapes};
 use crate::kind::Kind;
 use crate::spec::VolumeSpec;
 use crate::tank::proxy_of;
-use crate::tank_viewer::Block;
-
-/// The material, by its name in `materials.ron`, that wears no paint.
-pub(super) const RUBBER: &str = "Rubber";
+use crate::tank_viewer::{Block, hit_look};
 
 /// What a body is in the tank.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,7 +104,7 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
         let is_outside = part.is_hull() || proxy_of(kind, &node.name).is_none();
         for mesh in &node.primitives {
             let matter = mesh.substance.as_ref().expect("a round meets matter");
-            let is_bare = matter.name == RUBBER;
+            let is_bare = matter.name == hit_look().tank.bare.0;
             add(
                 &*node.name,
                 component,

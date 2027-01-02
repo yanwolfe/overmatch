@@ -785,6 +785,7 @@ fn throws(
     });
     cones.chain(bursts).collect()
 }
+
 /// Exits drawn as one ([`folded`]).
 struct Group {
     /// The place of its first among all the exits.

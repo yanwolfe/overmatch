@@ -84,8 +84,8 @@
         crew_pale_from: (0.25, Taste("damage model: the first lost HP show at a glance")),
         crew_out: ("#70767A", Taste("damage model: a crew member out of action, no green left; light enough for the corner picture's dark ground, darker than the pale of few HP")),
     ),
-    // The picture of a hit, in the corner and in the kill cam (`src/damage_cam/pen_cam/`). Its px are 360ths of the
-    // corner's height and 720ths of the window's. Colours in brackets are light, 1 a white that does not glow.
+    // The picture of a hit, in the corner and in the kill cam (`src/damage_cam/pen_cam/`). Colours in brackets
+    // are light, 1 a white that does not glow.
     hit: (
         // The corner on the screen, in UI pixels.
         frame: (
@@ -97,6 +97,7 @@
             sign_px: (24.0, Taste("hit: the verdict's sign, told apart at a glance")),
             sign_in_px: ((13.0, 15.0), Taste("hit: clear of that edge")),
             opens_from: (0.96, Taste("hit: the corner grows a little as it opens")),
+            height_in_px: ((360.0, 720.0), Taste("hit: the corner's height and the window's, in the px of every line below, which is so as bold in a corner of any size, and bolder in it than over the battlefield")),
         ),
         clock: (
             after_s: (0.2, Taste("hit: the corner opens so long after the world shows the impact, which is seen first")),
@@ -180,7 +181,8 @@
             ),
         ),
         tank: (
-            bare: ("#3A3F43", Taste("hit: rubber and tracks, before paint")),
+            // What wears no paint, by its name in assets/materials/materials.ron; the tracks are drawn as it is.
+            bare: ("Rubber", ("#3A3F43", Taste("hit: rubber and tracks, before paint"))),
             dims: (0.42, Taste("hit: the paint steps back by this much once the eye is near, before the hit's own light")),
             // What stands behind a cut.
             quiet: (

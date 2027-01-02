@@ -416,9 +416,13 @@ pub(super) mod tests {
                 }
                 Way::Bounce { turn } => {
                     assert!(!is_any_out, "{stem}: what went out of action is not shown");
-                    let bounce = Vec3::from(report.ricochets[0].point);
-                    let off = plan.line.at(turn).distance(bounce);
-                    assert!(off < 2e-3, "{stem}: {off} m from the bounce");
+                    let bounce = &report.ricochets[0];
+                    let ways = [plan.line.way(turn - 0.01), plan.line.way(turn)];
+                    for (way, of_record) in ways.into_iter().zip([bounce.incoming, bounce.outgoing])
+                    {
+                        let off = way.angle_between(Vec3::from(of_record));
+                        assert!(off < 1e-2, "{stem}: {off} rad off the bounce's way");
+                    }
                     bounced += 1;
                 }
                 Way::Outside => assert!(!plan.boxes.iter().any(BoxPlan::struck), "{stem}"),

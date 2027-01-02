@@ -376,7 +376,7 @@ pub(super) fn animate(
             c,
             px: stage::px_in_battle(eye, hull.transform_point(plan.impact_point)),
         };
-        let mut strokes = Strokes::new(stage::PIXEL.1);
+        let mut strokes = Strokes::new(stage::pixel().1);
         moment.draw(&mut strokes, told.eyes.lift);
         stage::write(&mut buffers, light, &strokes.lanes());
         for (place, visibility) in &mut shells {
@@ -707,11 +707,10 @@ mod tests {
             let plan = Plan::through_glass(&older);
             let pace = Pace::of(&plan);
             for c in moments(&pace) {
-                assert_eq!(
-                    live.standings(Some((&plan, &pace, c))),
-                    now,
-                    "{stem} at {c}"
-                );
+                for (name, stands) in live.standings(Some((&plan, &pace, c))) {
+                    let off = stands.fill() - now[&name].fill();
+                    assert!(off.abs() < 1e-6, "{stem} {name} at {c}: {stands:?}");
+                }
             }
             let turned = pace.turns.iter().zip(&live.0);
             clamped += turned

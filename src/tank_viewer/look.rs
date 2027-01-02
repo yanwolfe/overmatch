@@ -101,6 +101,10 @@ impl ViewerLook {
         if let Some((name, _)) = self.damage.others.iter().find(|(name, _)| !worn(name)) {
             return Err(format!("damage.others: no volume is of {name:?}"));
         }
+        let (bare, _) = &self.hit.tank.bare;
+        if !worn(bare) {
+            return Err(format!("hit.tank.bare: no volume is of {bare:?}"));
+        }
         Ok(self)
     }
 }

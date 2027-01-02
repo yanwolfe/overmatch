@@ -16,7 +16,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::world_serialization::WorldAssetRoot;
 use serde::Deserialize;
 
-use super::bodies::{Part, RUBBER};
+use super::bodies::Part;
 use super::form::{self, Form, Forms};
 use super::framing::Eye;
 use super::light::{self, LightMaterial, Moment, Strokes};
@@ -344,8 +344,14 @@ pub(super) fn rebuild(
     }
 }
 
-/// A px of the corner's picture, and of one over the whole window, as shares of the height.
-pub(super) const PIXEL: (f32, f32) = (1.0 / 360.0, 1.0 / 720.0);
+/// A px of a look in the corner's picture, and in one over the whole window, as shares of the height.
+pub(super) fn pixel() -> (f32, f32) {
+    let Vec2 {
+        x: corner,
+        y: window,
+    } = hit_look().frame.height_in_px.0.0;
+    (1.0 / corner, 1.0 / window)
+}
 
 /// How long a px, `pixel` of the height, is `far` metres before an eye whose field is `field` radians high (m).
 fn px(far: f32, field: f32, pixel: f32) -> f32 {
@@ -357,7 +363,7 @@ pub(super) fn px_in_battle((eye, lens): (&GlobalTransform, &Projection), struck:
     let Projection::Perspective(lens) = lens else {
         panic!("the battlefield is seen in perspective");
     };
-    px(eye.translation().distance(struck), lens.fov, PIXEL.1)
+    px(eye.translation().distance(struck), lens.fov, pixel().1)
 }
 
 /// The cameras of the picture's surfaces.
@@ -417,12 +423,12 @@ pub(super) fn animate(
         Surface::Corner => {
             viewers.stand(&eye);
             let far = (eye.pose().translation - plan.impact_point).dot(eye.toward);
-            (PIXEL.0, px(far, eye.field, PIXEL.0))
+            (pixel().0, px(far, eye.field, pixel().0))
         }
         Surface::World(frame) => match super::pending_viewer(viewers.world.single()) {
             Some(eye) => {
                 let struck = frame.transform_point(plan.impact_point);
-                (PIXEL.1, px_in_battle(eye, struck))
+                (pixel().1, px_in_battle(eye, struck))
             }
             None => return, // It is not there yet.
         },
@@ -586,7 +592,7 @@ impl Scene<'_> {
         };
         match look {
             Look::Gone => Drawn::Gone,
-            Look::Paint { is_bare: true } => Drawn::Paint(light(tank.bare.0)),
+            Look::Paint { is_bare: true } => Drawn::Paint(light(tank.bare.1.0)),
             Look::Paint { is_bare: false } => {
                 Drawn::Paint(self.kind.livery().paints()[0].coat.truncate())
             }
@@ -636,7 +642,7 @@ impl Scene<'_> {
     /// The glass round it all; the plate the shot is about lights up at the contact.
     fn hull(&self, is_bare: bool, is_struck: bool) -> Glazing {
         let look = &hit_look().tank;
-        let colour = glass_light(is_bare.then_some(RUBBER));
+        let colour = glass_light(is_bare.then_some(&look.bare.0));
         if !is_struck {
             return Glazing {
                 colour,

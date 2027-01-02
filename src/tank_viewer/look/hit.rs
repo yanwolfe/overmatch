@@ -44,6 +44,8 @@ pub(crate) struct FrameLook {
     pub(crate) sign_px: Sourced<Positive>,
     pub(crate) sign_in_px: Sourced<Positives>,
     pub(crate) opens_from: Sourced<Share>,
+    /// The height of the corner and of a picture over the whole window, in the px of every other look of a hit.
+    pub(crate) height_in_px: Sourced<Positives>,
 }
 
 /// Something of each verdict.
@@ -183,7 +185,8 @@ pub(crate) struct GlassLook {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TankLook {
-    pub(crate) bare: Sourced<Srgb>,
+    /// What wears no paint, by its row in `materials.ron`.
+    pub(crate) bare: (String, Sourced<Srgb>),
     pub(crate) dims: Sourced<Share>,
     pub(crate) quiet: OfPart<Sourced<Srgb>>,
     pub(crate) faces: FacesLook,
