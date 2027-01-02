@@ -3,15 +3,19 @@
 //!
 //! THE MOUND IS AS HIGH FOR EVERY PLAYER, whatever the setting Rubble and however much lies elsewhere,
 //! for a tank hides behind it: under a bed of bricks the fine rubble stands the look's `bed_m` lower than the
-//! surface tracks run on, and where there is no room for that bed it comes up to that surface itself.
+//! surface tracks run on, and where there is no room for that bed it comes up to that surface itself, over
+//! the bricks where some lie.
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use super::beds::{MELTS_S, REVIEW_S};
+use super::beds::REVIEW_S;
 use super::matter;
 use crate::fill::{ShownGround, Surface};
 use crate::terrain_grid::HeightGrid;
+
+/// Resolution: how long the fine rubble takes to come up over a bed that goes, s: too slow to be seen to move.
+const COVERS_S: f32 = 1.5;
 
 /// What loose things come down on: the fine rubble, or the terrain where that is higher.
 #[derive(Clone, Copy)]
@@ -50,7 +54,8 @@ impl Floor<'_> {
 #[derive(Default)]
 pub(super) struct Fine {
     surface: Surface,
-    /// The nodes no bed lies over, and how far of the way up to that surface it has come there, 0 to 1.
+    /// The nodes no bed lies over, or not for long, and how far of the way up to that surface it has come there,
+    /// 0 to 1.
     bare: HashMap<IVec2, f32>,
     /// Of those, the ones it comes up at with the next frame.
     fills: Vec<IVec2>,
@@ -102,7 +107,7 @@ impl Fine {
         self.surface.follow(over, self.rose.iter().copied(), deep);
     }
 
-    /// No bed lies over `node` from now on: it comes up there as bricks melt, too slowly to be seen to.
+    /// It comes up at `node` from now on, where no bed lies, or over the one that does.
     pub(super) fn bare(&mut self, node: IVec2) {
         self.bare.entry(node).or_insert(0.0);
     }
@@ -112,11 +117,20 @@ impl Fine {
         self.bare.remove(&node);
     }
 
-    /// At each review: lets it come up by another step.
-    pub(super) fn fill(&mut self) {
+    pub(super) fn is_bare(&self, node: IVec2) -> bool {
+        self.bare.contains_key(&node)
+    }
+
+    /// At each review: lets it come up by another step. The nodes at which that was the last.
+    pub(super) fn fill(&mut self) -> Vec<IVec2> {
+        let mut full = Vec::new();
         for (&node, filled) in self.bare.iter_mut().filter(|(_, filled)| **filled < 1.0) {
-            *filled = (*filled + REVIEW_S / MELTS_S).min(1.0);
+            *filled = (*filled + REVIEW_S / COVERS_S).min(1.0);
             self.fills.push(node);
+            if *filled == 1.0 {
+                full.push(node);
+            }
         }
+        full
     }
 }
