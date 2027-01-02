@@ -4,9 +4,11 @@
 //!
 //! - A round crushed the matter of its channel to dust, and throws out what stood about it; a burst
 //!   throws out all it took. What the entry rounds to no speed at all is not thrown.
+//! - As many units fly as their matter makes, to half a unit a chunk: those that stood in the opening
+//!   the most.
 //! - ASSUMED, of the mean speed the entry tells: a unit leaves the faster the nearer the middle it
 //!   stood, as the push that reached it, and barely at the rim, where the last one came out of its beds;
-//!   and the more aside the nearer the rim, as the opening widens.
+//!   and the more aside the nearer the rim, where it goes as the opening widens.
 //! - ACCEPTED: each player's machine throws its own. They push nothing, add no ground and agree on no
 //!   place, and a player who joins late finds none. Matter laid of no units shows none of what left.
 
@@ -23,6 +25,9 @@ use crate::vfx::{RubbleDust, ViewRng};
 /// Resolution: the rings an opening's mean pace is read in.
 const RINGS: usize = 32;
 
+/// Resolution: the points a lying unit's cell is read at along, up and through it, some 4 cm apart.
+const POINTS: [usize; 3] = [6, 2, 3];
+
 /// What left a chunk.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Left {
@@ -36,6 +41,8 @@ pub(super) enum Left {
 struct Unit {
     at: Vec3,
     velocity: Vec3,
+    /// It left as one half.
+    half: bool,
 }
 
 /// The lattice a chunk is laid in: along its run, up and through it, a unit and its joint a cell.
@@ -55,14 +62,16 @@ impl Laid {
         }
     }
 
-    /// The middles of the cells of chunk `c` that none of `before` took, a cell's corner on `origin`.
-    fn cells(
+    /// The units that the matter of chunk `c` in `goes` makes, but for what `before` took: the middle of
+    /// each one's share of it, and whether it is a half. A cell's corner lies on `origin`.
+    fn units(
         &self,
         kind: &ConstructionKind,
         c: usize,
         origin: Vec3,
         before: &[Solid],
-    ) -> Vec<Vec3> {
+        goes: impl Fn(Vec3) -> bool,
+    ) -> Vec<(Vec3, bool)> {
         let block = &kind.layout.blocks[c];
         let (low, high) = (block.points.iter())
             .map(|&p| self.axes.transpose() * (p - origin) / self.cell)
@@ -70,15 +79,31 @@ impl Laid {
                 (low.min(p), high.max(p))
             });
         let (low, high) = (low.floor().as_ivec3(), high.ceil().as_ivec3());
-        (low.x..high.x)
-            .flat_map(|x| {
-                (low.y..high.y).flat_map(move |y| (low.z..high.z).map(move |z| [x, y, z]))
+        let [along, up, through] = POINTS;
+        let grid = |[x, y, z]: [std::ops::Range<i32>; 3]| {
+            x.flat_map(move |x| {
+                let z = z.clone();
+                (y.clone()).flat_map(move |y| z.clone().map(move |z| IVec3::new(x, y, z).as_vec3()))
             })
-            .map(|cell| {
-                let middle = Vec3::from(cell.map(|k| k as f32 + 0.5)) * self.cell;
-                origin + self.axes * middle
+        };
+        let points: Vec<Vec3> = grid([along, up, through].map(|n| 0..n as i32))
+            .map(|k| (k + 0.5) / Vec3::from(POINTS.map(|n| n as f32)))
+            .collect();
+        let mut cells: Vec<(usize, Vec3)> = grid([low.x..high.x, low.y..high.y, low.z..high.z])
+            .filter_map(|cell| {
+                let (held, sum) = (points.iter())
+                    .map(|&point| origin + self.axes * ((cell + point) * self.cell))
+                    .filter(|&at| block.outside(at) == 0.0 && goes(at))
+                    .filter(|&at| !before.iter().any(|hole| hole.holds(at)))
+                    .fold((0, Vec3::ZERO), |(held, sum), at| (held + 1, sum + at));
+                (held > 0).then(|| (held, sum / held as f32))
             })
-            .filter(|&at| block.outside(at) == 0.0 && !before.iter().any(|hole| hole.holds(at)))
+            .collect();
+        cells.sort_by_key(|&(held, _)| std::cmp::Reverse(held));
+        let held: usize = cells.iter().map(|&(held, _)| held).sum();
+        let halves = (2 * held + points.len() / 2) / points.len();
+        (cells.into_iter().take(halves.div_ceil(2)).enumerate())
+            .map(|(k, (_, at))| (at, 2 * k + 1 == halves))
             .collect()
     }
 }
@@ -121,9 +146,12 @@ impl Rubble {
             (u64::from(breakage.construction) << 32) | ((before.len() as u64) << 24) | c as u64,
         );
         let mut middle = Vec3::ZERO;
+        let mut count = 0.0;
         for unit in &units {
+            let share = if unit.half { 0.5 } else { 1.0 };
             let at = frame * unit.at;
-            middle += at / units.len() as f32;
+            middle += at * share;
+            count += share;
             let with = if drawn.gone(c) {
                 drawn.left(c, at, step).0
             } else {
@@ -131,14 +159,14 @@ impl Rubble {
             };
             let velocity = with + frame.rotation * unit.velocity;
             // One that broke goes as its two halves.
-            let broken = rng.next_f32() < matter.shed.broken_share;
+            let broken = !unit.half && rng.next_f32() < matter.shed.broken_share;
             let ends: &[f32] = if broken { &[-0.5, 0.5] } else { &[0.0] };
             for &end in ends {
                 self.crumbs.shed(Crumb {
                     of: (root, c),
                     matter,
-                    stands_for_kg: each_kg / ends.len() as f32,
-                    half: matter.unit(broken),
+                    stands_for_kg: each_kg * share / ends.len() as f32,
+                    half: matter.unit(broken || unit.half),
                     colour: matter.skin(rng.next_f32()),
                     at: at + turn * Vec3::X * end * long,
                     turn,
@@ -147,11 +175,8 @@ impl Rubble {
             }
         }
         Some(RubbleDust {
-            at: middle,
-            volume_m3: each_m3
-                * units.len() as f32
-                * matter.mortar_share()
-                * matter.shed.dust_share,
+            at: middle / count,
+            volume_m3: each_m3 * count * matter.mortar_share() * matter.shed.dust_share,
             feedback: matter.feedback,
         })
     }
@@ -176,21 +201,18 @@ fn units(
             // Past the lot of it that stood deepest, and apart as it stood.
             let out = long - first + clear;
             let pace = f32::from(hole.speed) / mean_pace(&solid, long, hole.burst);
-            (laid.cells(kind, c, from, before).into_iter())
-                .filter(|&at| solid.holds(at))
-                .filter_map(|at| {
-                    let aside = (at - from).reject_from_normalized(axis);
-                    let off = aside.length();
-                    if !hole.burst && off < front {
-                        return None; // The round crushed it.
-                    }
-                    let widens = ((off - front) / (back - front)).max(0.0);
-                    let way =
-                        axis + aside.normalize_or_zero() * widens * solid.slope.min(1.0) as f32;
-                    Some(Unit {
+            let aside = |at: Vec3| (at - from).reject_from_normalized(axis);
+            // What lay in a round's own way it crushed.
+            let goes = |at| solid.holds(at) && (hole.burst || aside(at).length() >= front);
+            (laid.units(kind, c, from, before, goes).into_iter())
+                .map(|(at, half)| {
+                    let aside = aside(at);
+                    let way = axis + aside / back * solid.slope.min(1.0) as f32;
+                    Unit {
                         at: at + way * out,
-                        velocity: way.normalize() * pace * nearer(off, back),
-                    })
+                        velocity: way.normalize() * pace * nearer(aside.length(), back),
+                        half,
+                    }
                 })
                 .collect()
         }
@@ -204,12 +226,15 @@ fn units(
                 .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), s| {
                     (low.min(s), high.max(s))
                 });
-            (laid.cells(kind, c, block.points[0], before).into_iter())
-                .map(|at| Unit {
-                    at: at + way * (high - low + clear),
-                    velocity,
-                })
-                .collect()
+            (laid
+                .units(kind, c, block.points[0], before, |_| true)
+                .into_iter())
+            .map(|(at, half)| Unit {
+                at: at + way * (high - low + clear),
+                velocity,
+                half,
+            })
+            .collect()
         }
         Left::By(_) => Vec::new(),
     }
@@ -244,62 +269,94 @@ mod tests {
     use super::*;
     use crate::construction::hole::Cut;
 
-    /// WHAT FLIES IS WHAT THE WALL LOST: the units two overlapping openings throw out of a wall of many
-    /// chunks are the matter they take of it, each once, but for what a round crushed; they leave at the
-    /// mean speed the entry tells, clear of the wall. Mutants: a unit thrown by each chunk its opening
-    /// crosses, or again by the next one; a round's dust thrown as bricks; the middle's speed for all.
-    /// Fixture: a burst's breach and a round's hole beside it in the shipped brick wall.
-    #[test]
-    fn the_bricks_thrown_are_the_matter_the_holes_took() {
-        let kind = crate::construction::tests::shipped_library()
-            .get("wall_brick")
-            .expect("the shipped brick wall");
-        let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
-        let face = Vec3::new(0.5, 1.5, -0.125);
-        let cut = |x: f32, (front, back): (f32, f32), speed, burst| Cut {
-            from: face + Vec3::X * x,
-            to: face + Vec3::new(x, 0.0, 0.25),
+    /// An opening through the shipped brick wall, `x` along it: its radii, m, and mean speed, m/s.
+    fn cut(x: f32, (front, back): (f32, f32), speed: f32, burst: bool) -> Cut {
+        let face = Vec3::new(0.5 + x, 1.5, -0.125);
+        Cut {
+            from: face,
+            to: face + Vec3::Z * 0.25,
             front,
             back,
             speed,
             burst,
-        };
+        }
+    }
+
+    /// What `cut` takes of the shipped brick wall that none of `before` took and no round crushed, in
+    /// units; the chunks it takes it of; and what it throws.
+    fn flies(cut: &Cut, before: &[Cut]) -> (f32, usize, Vec<Unit>) {
+        let kind = crate::construction::tests::shipped_library()
+            .get("wall_brick")
+            .expect("the shipped brick wall");
+        let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
+        let (mut took, mut of, mut thrown) = (0.0, 0, Vec::new());
+        for c in 0..kind.layout.blocks.len() {
+            let centroid = kind.baked_centroid(c);
+            let hole = |cut: &Cut| cut.hole(centroid).expect("it opens");
+            let before: Vec<Solid> = (before.iter())
+                .map(|cut| hole(cut).solid(centroid))
+                .collect();
+            let (block, this) = (&kind.layout.blocks[c], hole(cut));
+            let mut lost = this.solid(centroid).takes(block, &before);
+            if let Some((_, crushed)) = this.crushed(centroid, block) {
+                lost -= crushed;
+            }
+            let laid = Laid::of(kind, c, matter);
+            took += lost / laid.cell.element_product();
+            of += usize::from(lost > 0.0);
+            thrown.extend(units(kind, c, &laid, Left::By(this), &before));
+        }
+        (took, of, thrown)
+    }
+
+    fn share(unit: &Unit) -> f32 {
+        if unit.half { 0.5 } else { 1.0 }
+    }
+
+    /// WHAT FLIES IS WHAT THE WALL LOST: the units two overlapping openings throw out of a wall of many
+    /// chunks are the matter they take of it, each once, but for what a round crushed; they leave at the
+    /// mean speed the entry tells, clear of the wall. Mutants: a unit thrown by each chunk its opening
+    /// crosses, or again by the next one; a round's dust thrown as bricks; the middle's speed for all.
+    /// Fixture: a burst's breach and a round's hole beside it.
+    #[test]
+    fn the_bricks_thrown_are_the_matter_the_holes_took() {
         let cuts = [
             cut(0.0, (0.26, 0.7), 12.0, true),
             cut(0.8, (0.05, 0.5), 13.0, false),
         ];
         for (k, cut) in cuts.iter().enumerate() {
-            let (mut took, mut thrown) = (0.0, Vec::new());
-            for c in 0..kind.layout.blocks.len() {
-                let centroid = kind.baked_centroid(c);
-                let hole = |cut: &Cut| cut.hole(centroid).expect("it opens");
-                let before: Vec<Solid> = (cuts[..k].iter())
-                    .map(|cut| hole(cut).solid(centroid))
-                    .collect();
-                let (block, this) = (&kind.layout.blocks[c], hole(cut));
-                took += this.solid(centroid).takes(block, &before);
-                if let Some((_, crushed)) = this.crushed(centroid, block) {
-                    took -= crushed;
-                }
-                let laid = Laid::of(kind, c, matter);
-                let each = laid.cell.element_product();
-                let units = units(kind, c, &laid, Left::By(this), &before);
-                thrown.extend(units.into_iter().map(|unit| (unit, each)));
-            }
-            let flies: f32 = thrown.iter().map(|(_, each)| each).sum();
-            // DERIVED: two layers of whole bricks stand for a cone to a tenth here, the worse the smaller it is.
+            let (took, _, thrown) = flies(cut, &cuts[..k]);
+            let count: f32 = thrown.iter().map(share).sum();
+            // DERIVED: two layers of bricks are a joint thicker than the wall, and a cone is read in cells.
             assert!(
-                (flies / took - 1.0).abs() < 0.15,
-                "hole {k}: {flies} of {took} m³"
+                (count / took - 1.0).abs() < 0.15,
+                "hole {k}: {count} of {took} bricks"
             );
             let out = |unit: &Unit| unit.velocity.z > 0.0 && unit.at.z > 0.125;
-            assert!(thrown.iter().all(|(unit, _)| out(unit)), "hole {k}");
-            let speeds = thrown.iter().map(|(unit, _)| unit.velocity.length());
-            let mean = speeds.sum::<f32>() / thrown.len() as f32;
+            assert!(thrown.iter().all(out), "hole {k}");
+            let speeds = (thrown.iter()).map(|unit| share(unit) * unit.velocity.length());
+            let mean = speeds.sum::<f32>() / count;
             assert!(
                 (mean / cut.speed - 1.0).abs() < 0.15,
                 "hole {k}: {mean} m/s of {}",
                 cut.speed
+            );
+        }
+    }
+
+    /// A SMALL HOLE THROWS WHAT IT TOOK, wherever it falls in the wall: a player who sees one open sees its
+    /// bricks. Mutant: only the units whose middles lie in it, of which most such holes hold none.
+    /// Fixture: what a round of a tank's gun opens in one brick, at ten places along the wall.
+    #[test]
+    fn a_small_hole_throws_the_bricks_it_took() {
+        for k in 0..10 {
+            let (took, of, thrown) = flies(&cut(0.07 * k as f32, (0.05, 0.16), 13.0, false), &[]);
+            let count: f32 = thrown.iter().map(share).sum();
+            // DERIVED: each chunk's share rounds to half a brick, and a cone this small is read in few points.
+            let rounds = 0.25 * of as f32 + 0.25 * took;
+            assert!(
+                (count - took).abs() <= rounds,
+                "place {k}: {count} of {took} bricks, {of} chunks"
             );
         }
     }
