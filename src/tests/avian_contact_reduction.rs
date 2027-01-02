@@ -1679,6 +1679,36 @@ fn the_gap_tolerance_is_avians_compliance_at_each_pairs_stiffness() {
     );
 }
 
+/// WHAT LIES ON ANOTHER BODY AND IS STRUCK LANDS ON ALL THE POINTS THE TWO MEET AT, not on the few
+/// its rest was reduced to: the law of a landing shares a blow out by its points
+/// (`debris::crumble`). Fixture: the stack at rest, its body then set moving down at 1 m/s, or
+/// turning so that it lands along one side alone. Mutants: a landing not looked for among kept
+/// points; only the collider pairs that land forgotten.
+#[test]
+fn a_blow_on_kept_contacts_lands_on_every_point() {
+    let points = |app: &App, body| contact_counts(&body_pairs(app, body)).2;
+    for (down, turn) in [(1.0, 0.0), (0.0, 0.2)] {
+        // At rest, and the most in the steps after the blow: the first may only wake it.
+        let [(rest, struck), (_, whole)] = [true, false].map(|reducible| {
+            let mut app = app();
+            floor_of(&mut app, 14);
+            let (_, body) = stack(&mut app, reducible, Vec3::ZERO, false);
+            steps(&mut app, 20);
+            let rest = points(&app, body);
+            let mut moves = app.world_mut().entity_mut(body);
+            moves.insert(LinearVelocity(Vec3::NEG_Y * down));
+            moves.insert(AngularVelocity(Vec3::NEG_Z * turn));
+            let struck = (0..3).map(|_| {
+                app.update();
+                points(&app, body)
+            });
+            (rest, struck.max().unwrap())
+        });
+        assert!(rest < whole, "fixture: {rest} of {whole} points at rest");
+        assert_eq!(struck, whole, "{down} m/s down, {turn} rad/s: points met");
+    }
+}
+
 /// A PAIR NEVER KEEPS THE NOTHING IT WAS LEFT: on it the body would sink while it moves less than the
 /// recycle distance. Fixture: the stack, its body lifted by that distance and dropped back onto the
 /// base. Mutant: the pass leaves an emptied pair its recycling cache.

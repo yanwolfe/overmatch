@@ -294,22 +294,38 @@ of the distance; 29 of 30 by the rule below, ten starts.
 
 The recycle test reads the two bodies' relative pose and nothing else of what the query reads, and a
 recycled point keeps the place and normal speed it was found with. So the seam,
-`avian_ext::narrow_phase`, in `NarrowPhaseSystems::First` and `Last`:
+`avian_ext::narrow_phase`, in `NarrowPhaseSystems::First`:
 
 - keeps the cache only of a hook-free pair whose bodies are each static or marked
   `ReducibleContacts`. A tank's turret turns on a hull at rest (its pairs would stay recycled), and
   the belts' `WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`) must run every
-  step;
-- clears the cache of every pair of a collider whose `Collider` changed: the rubble's bed is raised
-  in place;
+  step. No other body has a hook, so what lies on a standing construction keeps its contacts;
+- clears the cache, asleep or awake, of every pair of a collider whose `Collider` changed (the
+  rubble's bed is raised in place) and of every collider of a body whose `ComputedCenterOfMass`
+  changed: the kept anchors are arms from the old centre, and a standing construction that loses a
+  chunk has another;
+- clears the caches of two bodies that land on each other at a kept point, so a landing is read from
+  every point rather than from those the reduction left;
 - recomputes each kept point's place, midway between its marks on the two bodies as they have turned
   since, and its normal speed, which the landing and press laws read (`src/debris/crumble.rs`,
   `src/debris/press.rs`).
 
-The solver takes a recycled point's anchors as they were found, by upstream's design, so the contact
-reading's effective mass at such a point is off by its slip since (`src/contact_transfer.rs`).
+An earlier trial kept every pair without a hook and read each point's place and speed anew, and did
+not land (MEASURED 2026-11-28). What it failed on, and what became of it:
 
-0 fork lines. Guards: `src/tests/avian_narrow_phase.rs`, the three tests on a still pair. What a
+- a collider grown until it touched a sleeping piece made no contact: it is forgotten now, as above;
+- a body resting on a standing building was charged work where it does none, 0.0057 J
+  (`a_body_pushed_out_held_or_resting_does_no_work`). On kept contacts a box of 1 t is now charged
+  0.0049 J in 6 s at rest and 0.0005 J found anew (MEASURED 2027-01-02), under the 0.0057 J that the
+  rounding of its speed allows and far under the 9 kJ of a law that is wrong. The test holds both;
+- the solver takes a recycled point's anchors as they were found, by upstream's design, so the
+  contact reading's effective mass at such a point is off by its slip since, 5 cm at most
+  (`src/contact_transfer.rs`). `the_reading_is_the_momentum_the_solver_moved` and its finite-surface
+  twin failed on it, and pass now only because their bodies are not marked: for loose pieces at rest
+  the reading stays off by that.
+
+0 fork lines. Guards: the tests on a still pair in `src/tests/avian_narrow_phase.rs`, and
+`a_blow_on_kept_contacts_lands_on_every_point` in `src/tests/avian_contact_reduction.rs`. What a
 recycled pair keeps of its reduction: Body-pair contact reduction.
 
 ## Minimum speculative margin: dropped

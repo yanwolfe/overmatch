@@ -982,8 +982,12 @@
                             carried it, and matter that has carried a pressure carries it again without
                             packing further. Low for a wide plate, whose bearing capacity at the gravel
                             row's 35 degrees is about 300 kPa a metre wide (DERIVED, half the unit weight
-                            times the width times N_gamma 48). A plate load test on broken brick a track
-                            has passed over would settle it")),
+                            times the width times N_gamma 48). It also holds what lies on a cracked piece
+                            no track has touched (src/debris/press.rs), whose rubble would lie loose: there
+                            the same form gives some 60 kPa for a piece half a metre wide loose, at 30
+                            degrees and N_gamma 20, and 150 packed (DERIVED), so the one value stands
+                            between. A plate load test on broken brick, a track having passed over it and
+                            not, would settle both")),
                     ),
                 )),
             )),

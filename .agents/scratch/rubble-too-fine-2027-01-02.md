@@ -176,13 +176,22 @@ An awake piece costs 36 µs where main's costs 112 (the form before, same machin
 
 The bar of section 3 holds: the fall leaves 6 % rubble where a third was the limit, the tank gets out on the side line, nothing is seen sinking into anything. Section 1 had one start for the fall and section 3 "at most 66 chunks" for the law; these stand in their place.
 
+**A flat piece on the ground does not stand rigid either.** A slab 2 m wide and 0.2 m thick, flat on the ground under a plate of 1.1 to 3 times what its rubble bears, is crushed within 6 to 10 steps (MEASURED, a test rig): the solver puts the plate's weight on two or three of its corners, another two each step, and that bends the slab past what its sections hold. So one rule has no test: that the sections are asked in every step past the bearing. A law that asks them only after a step in which the bound fell short passes them all.
+
+### How deep a track goes in
+
+The price is paid by going in: 0.4 of the piece's volume over its outline, some 22 cm for the mean piece (DERIVED), where main's track went in 1 cm. MEASURED on a piece of half a ton in the left track's way at 3 m/s, main 171f82c3d merged in: lying flat (0.38 m high) it is crushed 0.2 s after the track meets it, on edge (0.68 m) it is first pushed over and some 0.5 m along, and crushed after 0.4 s. At the last step the belt's rest face stands 25 and 17 cm in the piece. That counts the give of the belt's own springs, which takes no work from the piece: the track goes in 4 to 5 cm a step while the count stands still.
+
+**Seen from the side it does not stand in the block**: the drawn belt bends up over the piece and lies on its top edge, then the loose bricks take its place (`pictures/m-flat.jpg`, `m-edge.jpg`, `m-close.jpg`, every 0.05 s).
+
 ### Why pieces on rubble never fell asleep
 
 **Each step stood them on other points.** Avian keeps the contact points of two bodies while they hardly move on each other, and takes only their depth anew (`vendor/avian3d-0.8.0-overmatch/src/collision/narrow_phase/system_param.rs`, `'recycle`, its own words: "This has a huge impact on the performance and stability of stacks and resting bodies"). The game had switched that off (`avian_ext/narrow_phase.rs`, `recycle_distance: 0.0`), for the belts' sake. So every step found new points under a still piece, and the heap crept: real slow motion, median 4 to 23 mm in 20 s, a tenth of the pieces 8 to 13 cm (MEASURED). With the law alone 500 to 770 of some 800 pieces were awake at the end, 47 to 68 ms a tick, three starts of three.
 
 **The mend** is Avian's own setting back, and the rule of which pairs may use it, for Avian looks only at the two bodies' motion:
-- pieces among each other, on rubble and on ground may; a tank may not (its turret turns on a hull at rest), nor a pair whose hook reads this step's state (belts, standing walls);
-- a bed of rubble that rises forgets what lay on it;
+- pieces among each other, on rubble and on ground may; a tank may not (its turret turns on a hull at rest), nor a pair whose hook reads this step's state (the belts');
+- a bed of rubble that rises forgets what lay on it, and so does a building that loses a chunk: its centre of mass moves, and the kept points are measured from there;
+- two bodies that land on each other are met anew, whole, for the law of landing reads every point;
 - a kept point's place and closing speed are read anew, for the laws of landing and pressing.
 
 No damping, no count of time, no threshold, no rule by kind of body, no line in the engine.
@@ -191,7 +200,9 @@ No damping, no count of time, no threshold, no rule by kind of body, no line in 
 - a kept point's place left as Avian found it: 66 of 66 houses at rest, then 26 of 30, the same as with the place read anew;
 - kept pairs left out of the reduction of contacts, so that their points do not wear away: first thought the cure, then 26 of 30 against 30 of 30 without it. So its rule was written down before one more run on ten unused starts: it goes unless it rests more houses. 28 of 30 with it, 29 of 30 without, the tick no dearer without. It went.
 
-**Looked at and not it** (MEASURED, each its own arm): how the last step's push is handed from old points to new (handing over what vanished points held made it 4 to 10 times worse), how many points a piece has on rubble (fewer make it cheaper, not calmer), and how a cracked piece shares its bound.
+**After two readers** (MEASURED, ten starts an arm): with landing pairs met anew 29 of 30 houses come to rest, without 27, the tick the same or cheaper, so that stays. The moved centre of mass was a real fault (pieces on a part that stays were pushed by up to 1.1 m, DERIVED by the reader) and is mended, but it is not what keeps a house awake: three starts with the mend and without it gave every crack and every crushing bit for bit alike.
+
+**Looked at and not it** (MEASURED, each its own arm): asking a cracked piece's sections in every step, and not only past its rubble's bearing, which would spare one step of yielding where they hold more than the rubble (some 250 more pieces awake 20 to 30 s on, 41 ms a tick where the form as built had taken 18 on a faster machine); how the last step's push is handed from old points to new (handing over what vanished points held made it 4 to 10 times worse), how many points a piece has on rubble (fewer make it cheaper, not calmer), and how a cracked piece shares its bound.
 
 Rubble beds now take part in the reduction of contacts too: an awake piece costs 15 to 20 % less for it (36 µs for 42, 44 for 56, two machines).
 
@@ -199,7 +210,7 @@ The reduction's hull tolerance, whose 10 mm had no recorded reason, was swept at
 
 ### Still weak
 
-- **One house in some thirty still stays awake** on one or two rattling pieces, 16 ms a tick instead of 4. Why is not known.
+- **One house in some thirty still stays awake** on one or two rattling pieces, 15 ms a tick instead of 4. Why is not known; the moved centre of mass and the landing rule are not it.
 - **The seconds of the fall itself** stay over the budget of 31 ms: the worst hundredth of ticks takes 38 to 53 ms, main's 54 to 72.
 - **A lone piece has no law for a blow**, its own landing included.
 - **The fallen heap looks clean**: big blocks and the roof nearly whole, hardly a loose brick between them. Main's has too many, this has too few.

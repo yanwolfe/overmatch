@@ -10,11 +10,13 @@ use crate::construction::breakage::tests::{composed_kind, seamed};
 use crate::construction::breakage::{
     Entry, Event, LOOSE_GAP_M, Lay, Record, RetirePiece, Site, launch, piece_layers, spawn_piece,
 };
+use crate::construction::fracture::Seam;
 use crate::construction::schema::{Bond, SurfaceFrame};
 use crate::construction::tests::{Column, STRONG_MORTAR};
 use crate::track::oracle::{BlockField, TerrainBlock};
 use crate::track::terrain::{FieldSurface, TrackField};
 use avian3d::prelude::*;
+use bevy::ecs::system::RunSystemOnce;
 
 const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 const GRAVITY: f32 = 9.81;
@@ -53,6 +55,11 @@ pub(crate) fn ground() -> TrackField {
 
 /// The brick column the slab is a length of, as strong as [`STRONG_MORTAR`]: the slab spans its rests.
 fn column() -> Arc<ConstructionKind> {
+    column_of(STRONG_MORTAR)
+}
+
+/// [`column`], laid in `mortar`.
+fn column_of(mortar: Seam) -> Arc<ConstructionKind> {
     let column = Column {
         base: 0.0,
         attachment: "mortared",
@@ -63,7 +70,7 @@ fn column() -> Arc<ConstructionKind> {
         length: THICK,
         taper: 0.0,
     };
-    seamed(&column.kind(), STRONG_MORTAR)
+    seamed(&column.kind(), mortar)
 }
 
 /// Lays the slab of the column `placed`, of kind `kind`, at `at` across two rests that are bodies of
@@ -119,15 +126,19 @@ struct Rig {
 impl Rig {
     /// The slab across two rests that are bodies of type `rests` on fixed ground.
     fn new(rests: RigidBody) -> Self {
-        let kind = column();
-        let (mut app, placed) = composed_kind(false, &kind);
+        Self::of(&column(), rests)
+    }
+
+    /// [`Self::new`], its slab a length of the column `kind`.
+    fn of(kind: &Arc<ConstructionKind>, rests: RigidBody) -> Self {
+        let (mut app, placed) = composed_kind(false, kind);
         sim_plugin(&mut app);
         app.insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))
             .insert_resource(ground());
         app.update(); // Bevy's first update has zero delta: no step.
         let ground = block(&mut app, RigidBody::Static, UNDER, GROUND, 1.0);
         app.world_mut().entity_mut(ground).insert(FieldSurface);
-        let slab = lay_slab(&mut app, &kind, placed, AT, rests);
+        let slab = lay_slab(&mut app, kind, placed, AT, rests);
         Self { app, slab }
     }
 
@@ -211,6 +222,22 @@ impl Rig {
     fn most(&self) -> f32 {
         let yielding = self.yielding().expect("the slab yields");
         (yielding.most).expect("a block that stands on it asks it for more than it holds")
+    }
+
+    /// Whether the slab's own weight asks a section for all it holds, its presses apart.
+    fn overloads_itself(&mut self) -> bool {
+        let slab = self.slab;
+        let reads =
+            move |transfers: Res<ContactTransfers>, others: Others, pieces: Query<&Breakage>| {
+                let breakage = pieces.get(slab).expect("the slab stands");
+                let (block, sections) = breakage.sections(usize::from(SLAB)).unwrap();
+                let material = &breakage.live.structure.chunks[usize::from(SLAB)].material;
+                let groups = transfers.touching(slab);
+                let met = Met::of(groups, breakage.origin, transfers.dt(), &others);
+                let (with, without) = (met.contacts(true), met.contacts(false));
+                (sections.share(block, material, Vec3::ZERO.as_dvec3(), &with, &without)).is_none()
+            };
+        (self.app.world_mut().run_system_once(reads)).expect("its parameters are there")
     }
 
     fn crushed(&self) -> Vec<Lay> {
@@ -399,6 +426,65 @@ fn a_cracked_chunk_bears_what_its_rubble_would() {
     assert!(rig.fall(press).abs() < 0.02, "the slab holds the press");
     let sunk = stood - rig.height(press);
     assert!(sunk < 0.005, "the press sank {sunk} m into the slab");
+}
+
+/// A CHUNK THAT CANNOT EVEN CARRY ITSELF GIVES AND BEARS LIKE ANY OTHER: no share of a press leaves
+/// its sections what they hold, which is no reason to stand rigid under one; a third to over half
+/// of the chunks a fall or a tank crushes are such (MEASURED, a town house). Fixture: a mortar of
+/// 0.1 MPa, where the slab's own weight asks 0.2 of its middle (DERIVED, `w L² / 8` over `b h² /
+/// 6`, 1.8 m between its rests). Mutant: such a chunk unbounded.
+#[test]
+fn a_chunk_too_weak_for_its_own_weight_bears_its_rubble_too() {
+    const WEAK: Seam = Seam {
+        tensile: 0.1e6,
+        bending: 0.1e6,
+        ..STRONG_MORTAR
+    };
+    let mut rig = Rig::of(&column_of(WEAK), RigidBody::Static);
+    rig.press(0.0, HELD, 0.0);
+    rig.turn();
+    rig.app.update();
+    assert!(rig.overloads_itself(), "fixture: it cannot carry itself");
+    let bears = rubble(&rig.app, rig.slab) * DT;
+    let most = rig.most();
+    assert!((most / bears - 1.0).abs() < 0.01, "{most} N·s of {bears}");
+    let mass = crushing(&rig.app, rig.slab);
+    rig.press(0.4, mass, 0.0);
+    for _ in 0..crate::sim_tick::seconds(1) {
+        rig.app.update();
+    }
+    assert!(
+        !rig.stands(),
+        "a press past its rubble's bearing crushes it"
+    );
+}
+
+/// A CHUNK ASLEEP IS BOUNDED IN THE STEP THAT WAKES IT: a heap sleeps until a track comes onto it,
+/// and must not stand rigid under its first step. Fixture: the slab asleep under [`HELD`], and most
+/// of what its rubble bears set down beside that at 0.5 m/s, which a rigid slab stops at once with
+/// about twice its bound. Mutant: a chunk the step wakes named from the next.
+#[test]
+fn a_press_that_wakes_a_cracked_chunk_meets_its_bound() {
+    let mut rig = Rig::new(RigidBody::Static);
+    rig.crack();
+    rig.press(-0.4, HELD, 0.0);
+    for _ in 0..crate::sim_tick::seconds(3) {
+        rig.app.update();
+    }
+    let slab = rig.slab;
+    let sleeps = |rig: &Rig| rig.app.world().entity(slab).contains::<Sleeping>();
+    assert!(sleeps(&rig), "fixture: the slab sleeps");
+    let mass = 0.8 * rubble(&rig.app, slab) / GRAVITY;
+    let heavy = rig.press(0.4, mass, 0.5);
+    let (returned, most) = (0..4)
+        .find_map(|_| {
+            let most = rig.most();
+            let returned = rig.step(heavy, mass);
+            (!sleeps(&rig)).then_some((returned, most))
+        })
+        .expect("fixture: the press wakes it");
+    assert!(returned > 0.1 * most, "fixture: the press lands");
+    assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
 
 /// IT DOES NOT MATTER WHO PRESSES: a vehicle and a piece of the same weight on the same bed crush a

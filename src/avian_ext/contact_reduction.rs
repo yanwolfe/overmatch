@@ -39,7 +39,8 @@
 //! its neighbours are judged against the higher surface: more points kept, never fewer.
 //!
 //! A group is left whole for the step when any point lands (closes faster than the slower body's
-//! rest speed), or when it spans more than [`MAX_NORMALS`].
+//! rest speed), or when it spans more than [`MAX_NORMALS`]. Where a contact Avian kept lands, all
+//! of its group is found anew first (`super::narrow_phase::keep`), so whole means every point.
 //!
 //! The pass takes every touching, constraint-generating, hook-free pair between two
 //! [`ReducibleContacts`] bodies after Avian's narrow phase has regenerated, matched and queued
@@ -999,6 +1000,21 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(reduce_contacts.in_set(NarrowPhaseSystems::Last));
 }
 
+/// How fast `body`, of sleep threshold `rest`, closes on another where it lands rather than rests,
+/// m/s: a static body lands on nothing, so a pair lands at the other's speed.
+pub(super) fn landing_speed(
+    body: &RigidBody,
+    rest: Option<&SleepThreshold>,
+    unit: &PhysicsLengthUnit,
+) -> f32 {
+    if body.is_static() {
+        return f32::INFINITY;
+    }
+    let rest =
+        rest.expect("a marked body carries a `SleepThreshold`: `ReducibleContacts` requires it");
+    rest.linear * unit.0
+}
+
 /// One collider pair's manifolds, taken out of the contact graph for its body pair's reduction.
 pub(crate) struct Taken {
     /// The two bodies, lesser entity first: the group key.
@@ -1057,16 +1073,11 @@ pub(crate) fn reduce_contacts(
     mut taken: Local<Vec<Taken>>,
 ) {
     *counts = ReductionCounts::default();
-    // A marked body's landing speed and whether it is dynamic; `None` for any other body. A static
-    // body lands on nothing, so its pair lands at the other's speed.
+    // A marked body's landing speed and whether it is dynamic; `None` for any other body.
     let marked = |body: Entity| {
-        (bodies.get(body).ok()).map(|(rigid_body, threshold)| {
-            let landing = if rigid_body.is_static() {
-                f32::INFINITY
-            } else {
-                threshold.linear * unit.0
-            };
-            (landing, rigid_body.is_dynamic())
+        (bodies.get(body).ok()).map(|(rigid_body, rest)| {
+            let lands = landing_speed(rigid_body, Some(rest), &unit);
+            (lands, rigid_body.is_dynamic())
         })
     };
     for (pair_index, pair) in graph.active_pairs_mut().iter_mut().enumerate() {

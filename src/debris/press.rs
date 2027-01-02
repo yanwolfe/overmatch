@@ -27,9 +27,21 @@
 //! * [`read`], after it: counts the work that step did, then reads the step's contacts for what
 //!   the chunk returns in the next.
 //!
+//! A chunk asleep is asked nothing and named nowhere: what wakes it does so before [`name`].
+//!
+//! HOW DEEP A PRESS GOES IN. The work is what the chunk returns times how far its presses go in, so
+//! at its rubble's bearing they go in by the room that rubble takes over the chunk's outline,
+//! however hard they press: 0.4 of its volume over the outline, some 22 cm for a town house's mean
+//! piece and more for one on edge (DERIVED). A belt's springs give way over the piece meanwhile, so
+//! a track is seen to lie on it and not in it. A press that lets go sooner is pushed back out, and
+//! its work stays done.
+//!
 //! The bound follows the load by a step: a chunk returns next step what the last step it was asked
 //! in would leave its presses at its strength (`fracture::sections::Sections::share`), or what its
-//! rubble bears.
+//! rubble bears. Its sections are asked only once it is pressed past that, so the first step past
+//! it meets the rubble's bound and takes its work even where they hold more; the next asks them.
+//! Asked in every step, they cost 10 ms of a tick while three houses come down, and the pieces lay
+//! still some 10 s later (MEASURED, hosted).
 //!
 //! **StandIns**: a yielding or crushed chunk keeps its shape while it is a body, over a gap too,
 //! and bears over its whole outline however small the bed that presses it; no floor holds rubble,
@@ -45,10 +57,10 @@ use std::collections::BTreeMap;
 use avian3d::dynamics::solver::schedule::SolverSystems;
 use avian3d::prelude::{
     AngularVelocity, CollisionLayers, ContactGraph, PhysicsSchedule, PhysicsStepSystems, RigidBody,
-    RigidBodyColliders,
+    RigidBodyColliders, Sleeping,
 };
 use bevy::prelude::*;
-use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
 
 use super::DebrisPiece;
 use super::crumble::{crumble_landings, moved};
@@ -276,6 +288,7 @@ struct Reading<'w, 's> {
 
 type Loose<'a> = (
     Entity,
+    Has<Sleeping>,
     &'a Piece,
     &'a Breakage,
     &'a AngularVelocity,
@@ -303,11 +316,15 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
     let (transfers, bounds, others) = (&*p.transfers, &*p.bounds, &p.others);
     // One walk of each lone chunk's own contacts, so the readings below are spread evenly.
     let mut loaded: Vec<_> = (pieces.iter_mut())
-        .filter_map(|(entity, piece, breakage, spin, mut strength)| {
+        .filter_map(|(entity, asleep, piece, breakage, spin, mut strength)| {
+            // Of one the step put to sleep too: its bound reads in this step alone.
             let short = match &mut *strength {
                 Strength::Yielding(yielding) => yielding.short(bounds),
                 Strength::Whole => false,
             };
+            if asleep {
+                return None;
+            }
             let chunk = lone(piece, breakage)?;
             let pressed = pressed(transfers.touching(entity), others)?;
             Some((entity, chunk, breakage, spin, pressed, short, strength))
@@ -328,7 +345,6 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
             && !*short
             && *pressed <= bears
         {
-            // Its rubble holds them, so its sections are not asked.
             yielding.most = Some(bears);
             return;
         }
@@ -365,59 +381,73 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
     });
 }
 
-/// Inside the physics step (module doc), in the chunks' entity order, so a step names its bounds in
-/// one order. Serial: one walk of the yielding chunks' contacts, a few chunks.
+/// The points that push down a chunk of `colliders` from bodies that move, as the narrow phase
+/// found them.
+fn presses(contacts: &ContactGraph, others: &Others, colliders: &RigidBodyColliders) -> Vec<At> {
+    let mut points = Vec::new();
+    for collider in colliders {
+        for pair in contacts.contact_pairs_with(collider) {
+            let (sign, other) = if pair.collider1 == collider {
+                (1.0, pair.body2)
+            } else {
+                (-1.0, pair.body1)
+            };
+            if !other.is_some_and(|other| others.moves(other)) {
+                continue;
+            }
+            for (manifold, met) in pair.manifolds.iter().enumerate() {
+                if pushes_down(sign * met.normal) {
+                    points.extend((0..met.points.len()).map(|point| At {
+                        contact: pair.contact_id,
+                        manifold,
+                        point,
+                    }));
+                }
+            }
+        }
+    }
+    points
+}
+
+/// Inside the physics step (module doc). Each chunk awake finds its own presses, side by side; they
+/// are named in the chunks' entity order, so a step names its bounds in one order. MEASURED hosted,
+/// 2027-01-02, two cores, against one thread on the same drives: 346 µs for 388 over some 520
+/// chunks while three town houses come down, and 3 to 7 µs dearer over the dozen a tank meets.
 fn name(
     contacts: Res<ContactGraph>,
     others: Others,
-    mut pieces: Query<(Entity, &RigidBodyColliders, &mut Strength)>,
+    mut pieces: Query<(Entity, &RigidBodyColliders, &mut Strength), Without<Sleeping>>,
     mut bounds: ResMut<Bounds>,
     stages: Option<Res<Stages>>,
 ) {
     let mut yielding: Vec<_> = (pieces.iter_mut())
-        .filter(|(.., strength)| matches!(**strength, Strength::Yielding(_)))
+        .filter_map(|(entity, colliders, strength)| {
+            let Strength::Yielding(yielding) = strength.into_inner() else {
+                return None;
+            };
+            yielding.named = None;
+            // None: its presses ask no section for more.
+            Some((entity, colliders, yielding.most?, &mut yielding.named))
+        })
         .collect();
     if yielding.is_empty() {
         return;
     }
     let _press = Stages::start(stages.as_deref(), Stage::Press);
     yielding.sort_unstable_by_key(|(entity, ..)| *entity);
-    for (entity, colliders, strength) in &mut yielding {
-        let Strength::Yielding(yielding) = &mut **strength else {
-            unreachable!("the yielding were kept");
-        };
-        yielding.named = None;
-        let Some(most) = yielding.most else {
-            continue; // Its presses ask no section for more.
-        };
-        let mut points = Vec::new();
-        for collider in &**colliders {
-            for pair in contacts.contact_pairs_with(collider) {
-                let (sign, other) = if pair.collider1 == collider {
-                    (1.0, pair.body2)
-                } else {
-                    (-1.0, pair.body1)
-                };
-                if !other.is_some_and(|other| others.moves(other)) {
-                    continue;
-                }
-                for (manifold, met) in pair.manifolds.iter().enumerate() {
-                    if pushes_down(sign * met.normal) {
-                        points.extend((0..met.points.len()).map(|point| At {
-                            contact: pair.contact_id,
-                            manifold,
-                            point,
-                        }));
-                    }
-                }
-            }
-        }
+    let points = yielding.par_splat_map(ComputeTaskPool::get(), None, |_, yielding| {
+        (yielding.iter())
+            .map(|(_, colliders, ..)| presses(&contacts, &others, colliders))
+            .collect::<Vec<_>>()
+    });
+    for ((entity, _, most, named), points) in yielding.into_iter().zip(points.into_iter().flatten())
+    {
         if points.is_empty() {
             continue;
         }
         let members = points.iter().map(|&at| Member { at, lean: 1.0 }).collect();
-        bounds.count(*entity, points.iter().copied());
-        yielding.named = Some((bounds.group(members, most), points));
+        bounds.count(entity, points.iter().copied());
+        *named = Some((bounds.group(members, most), points));
     }
 }
 
