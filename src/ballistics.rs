@@ -27,7 +27,7 @@ pub(crate) use path::{FlightOutcome, PathClock};
 /// Pure resolution over collected hits: union charging, ε-welded micro-gaps and a caliber-wide
 /// disc (§13). [`resolve::decide`] adapts the live world; §13.6 invariants are bit-testable here.
 mod walk;
-pub(crate) use walk::VolumeMaterial;
+pub(crate) use walk::{DiscFrame, VolumeMaterial, WalkLaws};
 
 /// The game's damage model: shared environment and cavity-law stand-ins.
 use crate::physical_laws;
@@ -56,6 +56,7 @@ pub(crate) mod box_classes;
 
 /// Live §13 adapter: corridor collection, staged `begin`/`finish`, and plan-to-effect mapping.
 mod resolve;
+pub(crate) use resolve::{disc_radius, layout};
 
 /// The witness pass (ADR-0040): the round's line and the field's directions intersected with the
 /// witness volumes the hard world never sees.
