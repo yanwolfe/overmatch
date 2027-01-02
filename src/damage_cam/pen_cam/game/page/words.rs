@@ -14,7 +14,7 @@ use super::pointing::Target;
 use super::{HitsPage, ONE, Picture, Signs};
 use crate::damage_cam::ShotVerdict;
 use crate::damage_cam::pen_cam::framing::Eye;
-use crate::damage_cam::pen_cam::plan::Place;
+use crate::damage_cam::pen_cam::telling::Place;
 use crate::damage_cam::pen_cam::timeline::verdict_color;
 use crate::tank_viewer::{colour, ground, hit_look, line_ink, page_look, quiet_ink};
 use crate::ui_font::{TEXT, UiFonts, font};

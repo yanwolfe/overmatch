@@ -8,7 +8,8 @@ use bevy::ui::UiGlobalTransform;
 use super::{HitsPage, ONE, Signs};
 use crate::damage_cam::hits::{HitsTaken, TakenHit};
 use crate::damage_cam::pen_cam::plan::Plan;
-use crate::kind::Kinds;
+use crate::damage_cam::pen_cam::telling::Place;
+use crate::kind::{Kind, Kinds};
 use crate::overlay::look as overlay;
 use crate::rounds::RoundRegistry;
 use crate::settings::scroll;
@@ -66,11 +67,11 @@ pub(super) fn spawn(
         let hits: Vec<_> = hits.iter().collect();
         let tank = |nth: usize| hits.get(nth).map(|(hit, _)| hit.report.vehicle.as_deref());
         for (nth, &(hit, is_knockout)) in hits.iter().enumerate() {
+            let named = hit.report.vehicle.as_deref().map(|name| kinds.named(name));
+            let kind = named.expect("a match's record names its tank");
+            let kind = kind.expect("a record decodes against this build's own kinds");
             let is_first = nth == 0 || tank(nth - 1) != tank(nth);
             if is_first {
-                let named = hit.report.vehicle.as_deref().map(|name| kinds.named(name));
-                let kind = named.expect("a match's record names its tank");
-                let kind = kind.expect("a record decodes against this build's own kinds");
                 list.spawn((
                     Text::new(&kind.sheet().display_name),
                     font(&fonts.hud, look.head_px.0.0),
@@ -87,19 +88,19 @@ pub(super) fn spawn(
                 list,
                 fonts,
                 (&mut *signs, &mut *images),
-                (nth, hit, is_knockout),
+                (nth, hit, kind, is_knockout),
                 ends,
             );
         }
     });
 }
 
-/// The `nth` hit, which may have knocked the tank out, and whether it is the first and the last of its tank.
+/// The `nth` hit, on a tank of `kind`, which it may have knocked out, and whether it is the first and the last of its tank.
 fn row(
     list: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
     (signs, images): (&mut Signs, &mut Assets<Image>),
-    (nth, hit, is_knockout): (usize, &TakenHit, bool),
+    (nth, hit, kind, is_knockout): (usize, &TakenHit, &Kind, bool),
     [is_first, is_last]: [bool; 2],
 ) {
     let look = &page_look().list;
@@ -160,7 +161,7 @@ fn row(
         ))
         .with_children(|place| {
             let plan = Plan::new(&hit.report);
-            let of = (plan.verdict, plan.burst.map(|burst| burst.place));
+            let of = (plan.verdict, Place::of(kind, &hit.report, &plan));
             place.spawn(signs.of(images, of, look.sign_px.0.0));
         });
         row.spawn(Node {

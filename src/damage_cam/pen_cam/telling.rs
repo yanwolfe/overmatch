@@ -21,8 +21,7 @@ use super::plan::{BoxPlan, Plan, Way};
 use super::rays::{Hit, Rays, bounds};
 use super::{form, framing, potency};
 use crate::ballistics::spall_cone::{self, ConeShape};
-use crate::ballistics::{DiscFrame, WalkLaws, disc_radius, layout};
-use crate::damage_cam::{PenetrationReport, SpallExit, Stance, debris_speed};
+use crate::damage_cam::{PenetrationReport, PlateClass, SpallExit, Stance, debris_speed, shapes};
 use crate::kind::Kind;
 use crate::tank_viewer::{CutPlane, Painting, cut_face};
 
@@ -398,16 +397,14 @@ impl Opened {
             out,
             at: out.dot(held.entry),
         };
-        let plate = Rays::new(bodies.iter().filter(|body| held.is_of(body)));
-        let face = plate.entered(held.entry - along * SHORT, along, 2.0 * SHORT);
-        let normal = face.map_or(-along, |face| face.normal);
-        let depth = stop.distance(held.entry);
-        let steel = Steel::of(&plate, (held.entry, normal), along, depth, held.width, 0.0);
+        let plate: Vec<&Body> = bodies.iter().filter(|body| held.is_of(body)).collect();
+        let plug = bodies::plug(&plate, (held.entry, along), held.width, 0.0);
         Self {
             plane,
             along,
             stop,
-            left: steel.left,
+            // None by the tank's shapes where the round met none of them there.
+            left: plug.map_or(0.0, |plug| plug.beyond(stop.distance(held.entry))),
             faces: cut_faces(bodies, plan, Some(&held.node), plane),
         }
     }
@@ -514,78 +511,32 @@ impl Cut {
     }
 }
 
-/// The steel of a plate that lay before a round on its way.
-pub(super) struct Steel {
-    /// All of it, and what was left some way into it (m), each the mean over the lines of the round's disc.
-    pub(super) line: f32,
-    pub(super) left: f32,
-    /// The share of those lines that met it.
-    pub(super) covered: f32,
+/// Where a round burst.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Place {
+    /// In the tank: past a main plate that let the round in, in the air that the plates shut in.
+    Inside,
+    Outside,
 }
 
-impl Steel {
-    /// Of the `plate` that a round so `wide` met at `entry`, on a face of this `normal`, and was `depth` into along the unit
-    /// `along`, as the game's plate walk reckons it: each line from where it met the plate itself. One line alone would run
-    /// the length of a hollow mantlet's lip. A gap ends the plate; where it is `fitted` of several, one wider than that
-    /// does, and the air between them is no steel.
-    pub(super) fn of(
-        plate: &Rays,
-        (entry, normal): (Vec3, Vec3),
-        along: Vec3,
-        depth: f32,
-        wide: f32,
-        fitted: f32,
-    ) -> Self {
-        /// Resolution: no plate is as thick, met however aslant.
-        const FAR: f32 = 3.0;
-        let laws = WalkLaws::default();
-        let frame = DiscFrame::anchored(along).expect("the round went somewhere");
-        let lines = layout(&frame, disc_radius(wide));
-        // What a line meets later than this is another wall.
-        let latest = depth.max(wide);
-        let (mut all, mut left, mut met) = (0.0, 0.0, 0);
-        for beside in &lines {
-            // Each line meets the plane of the face in its own place.
-            let lead = -beside.dot(normal) / along.dot(normal);
-            let (mut start, mut last, mut inside) = (0.0, None, 0);
-            let (mut air, mut omitted) = (0.0, 0.0);
-            for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
-                let at = hit.at - FAR - lead;
-                if !hit.enters {
-                    (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
-                    continue;
-                }
-                let goes_on = inside > 0
-                    || last.is_some_and(|(end, exit)| {
-                        let gap = f64::from(at - end);
-                        laws.welds(along, (exit, hit.normal), gap, &mut omitted)
-                    });
-                if !goes_on {
-                    match last {
-                        Some((end, _)) if end > 0.0 && at - end > fitted => break,
-                        Some((end, _)) if end > 0.0 => air += at - end,
-                        _ => start = at,
-                    }
-                }
-                inside += 1;
-            }
-            // Any other line went by beside it.
-            if let Some((end, _)) = last
-                && end > 0.0
-                && start < latest
-            {
-                let steel = end - start - air;
-                all += steel;
-                left += (steel - depth).max(0.0);
-                met += 1;
-            }
-        }
-        let share = (lines.len() as f32).recip();
-        Self {
-            line: all * share,
-            left: left * share,
-            covered: met as f32 * share,
-        }
+impl Place {
+    /// That of the burst of `report`, under `plan`, if it has one, on a tank of `kind`. No burst lies within a crossing: one
+    /// that comes due there comes where the round is through (`ballistics::follow_crossing`). The end of the record does not
+    /// tell it: what flies on from a burst inside may leave by an opening and meet nothing.
+    pub(super) fn of(kind: &Kind, report: &PenetrationReport, plan: &Plan) -> Option<Self> {
+        /// Resolution, metres: a burst on a face is in the air beside it, and no plate is as thin.
+        const STEP: f32 = 0.01;
+        let burst = plan.burst.as_ref()?;
+        let mut through = (report.plates.iter())
+            .filter(|plate| plate.class == PlateClass::Main && plate.exit.is_some());
+        let is_past = through.any(|plate| plate.t < burst.t);
+        // A round that rests in a plate came to it through the air.
+        let rests = (plan.crossings.iter()).find(|met| met.exit.is_none() && met.t <= burst.t);
+        let at = rests.map_or(burst.point, |met| met.entry);
+        let step = plan.line.way(plan.line.arc_of(at)) * STEP;
+        let mut sides = [at - step, at + step].into_iter();
+        let is_in = is_past && sides.any(|at| shapes::is_within(kind, &report.stance, at));
+        Some(if is_in { Self::Inside } else { Self::Outside })
     }
 }
 
@@ -1151,64 +1102,6 @@ pub(super) mod tests {
         assert!(out > 0, "a recorded shot put something out of action");
     }
 
-    /// The steel before a round is counted over its width, as the game charges it, and ends at the first gap; or between
-    /// plates fitted together, without the air. The player reads from it how near the round came to getting in. Mutants: the
-    /// middle line alone; the wall behind the gap counted in; a weld measured along the round's way; the edge of a wide
-    /// round lost beside a thin plate that it meets aslant; the gap between two plates taken for steel.
-    #[test]
-    fn the_steel_left_is_that_before_the_whole_round() {
-        let slab = |low: [f32; 3], high: [f32; 3]| {
-            let (low, high) = (Vec3::from(low), Vec3::from(high));
-            let mesh = Mesh::from(Cuboid::from_size(high - low)).translated_by(low.midpoint(high));
-            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
-            MeshGeometry {
-                positions: positions.as_float3().unwrap().to_vec(),
-                indices: (mesh.indices().unwrap().iter().map(|at| at as u32)).collect(),
-                substance: None,
-                colliders: default(),
-            }
-        };
-        let plate = slab([0.0, -1.0, -1.0], [0.1, 1.0, 1.0]);
-        let lip = slab([0.1, 0.01, -1.0], [0.3, 1.0, 1.0]);
-        let wall = slab([1.0, -1.0, -1.0], [1.2, 1.0, 1.0]);
-        let of = |along: Vec3, meshes: &[&MeshGeometry], depth: f32, fitted: f32| {
-            let bodies: Vec<Body> = (meshes.iter().enumerate())
-                .map(|(number, mesh)| Body {
-                    number,
-                    node: "plate",
-                    component: None,
-                    part: Part::Armour,
-                    is_outside: true,
-                    is_bare: false,
-                    mesh,
-                    stands: Affine3A::IDENTITY,
-                })
-                .collect();
-            let on = (Vec3::ZERO, -Vec3::X);
-            Steel::of(&Rays::new(&bodies), on, along, depth, 0.1, fitted)
-        };
-        let left = |along: Vec3, meshes: &[&MeshGeometry]| of(along, meshes, 0.04, 0.0).left;
-        let flat = left(Vec3::X, &[&plate, &wall]);
-        assert!((flat - 0.06).abs() < 1e-4, "{flat} m");
-        let some = left(Vec3::X, &[&plate, &lip, &wall]);
-        assert!(0.07 < some && some < 0.25, "{some} m");
-        // The air is narrower than a weld, and the way across it is longer.
-        let second = slab([0.1015, -1.0, -1.0], [0.2015, 1.0, 1.0]);
-        let aslant = Quat::from_rotation_z(std::f32::consts::FRAC_PI_3) * Vec3::X;
-        let both = left(aslant, &[&plate, &second]);
-        assert!((both - (0.2015 / aslant.x - 0.04)).abs() < 1e-3, "{both} m");
-        let roof = slab([0.0, -1.0, -1.0], [0.01, 1.0, 1.0]);
-        let thin = of(aslant, &[&roof], 0.0, 0.0);
-        assert!(
-            (thin.line - 0.01 / aslant.x).abs() < 1e-4,
-            "{} m",
-            thin.line
-        );
-        let third = slab([0.11, -1.0, -1.0], [0.16, 1.0, 1.0]);
-        let fitted = of(Vec3::X, &[&plate, &third, &wall], 0.0, 0.03).line;
-        assert!((fitted - 0.15).abs() < 1e-4, "{fitted} m");
-    }
-
     /// Debris thrown where the round's path ends flies to what it meets like any other, there at once as the record times
     /// what it takes. The player would see a light hang where it was thrown. Mutant: a speed of 0 there.
     #[test]
@@ -1472,6 +1365,7 @@ pub(super) mod tests {
                 part: Part::Armour,
                 is_outside: true,
                 is_bare: false,
+                matter: None,
                 mesh,
                 stands: Affine3A::IDENTITY,
             })

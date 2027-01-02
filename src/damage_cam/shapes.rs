@@ -190,6 +190,18 @@ pub(crate) fn nodes(kind: &Kind, stance: &Stance) -> Vec<Affine3A> {
     recorded_nodes(kind.body().geometry(), moved(kind.sheet(), stance))
 }
 
+/// Whether the point `at` of the record's frame is in the air that a tank of `kind` which stands so shuts in.
+pub(crate) fn is_within(kind: &Kind, stance: &Stance, at: Vec3) -> bool {
+    let geometry = kind.body().geometry();
+    let (root, stands) = (hull_from_root(geometry), nodes(kind, stance));
+    let pose = |part: Option<&str>| {
+        let part = part.map_or(root, |part| stands[geometry.by_name[part]]);
+        let (_, turned, origin) = part.to_scale_rotation_translation();
+        Some((origin, turned))
+    };
+    kind.body().air_among(at, pose).is_some()
+}
+
 /// [`posed_nodes`] in the record's frame.
 fn recorded_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -> Vec<Affine3A> {
     let to_record = hull_from_root(geometry);

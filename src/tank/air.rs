@@ -67,9 +67,17 @@ impl Body {
         (tank, parts): (Entity, &SimParts),
         stands: impl Fn(Entity) -> Option<(Vec3, Quat)>,
     ) -> Option<Compartment> {
+        self.air_among(at, |part| stands(part.map_or(tank, |part| parts.0[part])))
+    }
+
+    /// [`Self::air_at`] by where and how each part stands by its name, and the tank's root by none.
+    pub(crate) fn air_among(
+        &self,
+        at: Vec3,
+        stands: impl Fn(Option<&str>) -> Option<(Vec3, Quat)>,
+    ) -> Option<Compartment> {
         let holds = |air: &&Air| {
-            let part = (air.goes_with.as_ref()).map_or(tank, |part| parts.0[part]);
-            stands(part).is_some_and(|(origin, turned)| {
+            stands(air.goes_with.as_deref()).is_some_and(|(origin, turned)| {
                 let at = turned.inverse() * (at - origin);
                 air.shapes.iter().any(|shape| shape.holds(at))
             })

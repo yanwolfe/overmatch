@@ -6,10 +6,12 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use crate::bake::MeshGeometry;
+use crate::ballistics::{self, Plug, VolumeMaterial};
 use crate::damage_cam::{Stance, shapes};
 use crate::kind::Kind;
 use crate::kind::words::Spot;
 use crate::spec::VolumeSpec;
+use crate::substances::SubstanceRegistry;
 use crate::tank::proxy_of;
 use crate::tank_viewer::{Block, hit_look};
 
@@ -61,6 +63,8 @@ pub(super) struct Body<'k> {
     pub(super) is_outside: bool,
     /// Whether it wears no paint: rubber, and the tracks.
     pub(super) is_bare: bool,
+    /// What it is made of, by its name in the registry; `None` for what no round meets.
+    pub(super) matter: Option<&'k str>,
     pub(super) mesh: &'k MeshGeometry,
     /// From its mesh's frame to the record's.
     pub(super) stands: Affine3A,
@@ -71,6 +75,30 @@ impl Body<'_> {
     pub(super) fn corners(&self) -> impl Iterator<Item = Vec3> + '_ {
         (self.mesh.positions.iter()).map(|&at| self.stands.transform_point3(at.into()))
     }
+}
+
+/// What a round so `wide` met of `bodies` as it came to them at `entry` along the unit `along` ([`ballistics::plug`]).
+pub(super) fn plug(
+    bodies: &[&Body],
+    (entry, along): (Vec3, Vec3),
+    wide: f32,
+    fitted: f32,
+) -> Option<Plug> {
+    /// Resolution, metres: no tank is as long.
+    const FAR: f32 = 20.0;
+    let substances = SubstanceRegistry::shipped_static();
+    let solid = |body: &&Body| {
+        let (_, turned, at) = body.stands.to_scale_rotation_translation();
+        let matter = body.matter.expect("a round meets matter");
+        ballistics::Body {
+            shape: ballistics::Shape::at(body.mesh, at, turned),
+            material: (VolumeMaterial::of(substances, matter))
+                .expect("a kind is refused with a volume of a matter that is not in the registry"),
+        }
+    };
+    let solid: Vec<_> = bodies.iter().map(solid).collect();
+    let line = Ray3d::new(entry, Dir3::new(along).expect("a round went somewhere"));
+    ballistics::plug(&solid.iter().collect::<Vec<_>>(), line, wide, fitted, FAR)
 }
 
 /// Where the words of `kind` have the volume `node`: with its piece, or where its whole component is. `None` for what is
@@ -88,7 +116,10 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
     let (sheet, geometry, body) = (kind.sheet(), kind.body().geometry(), kind.body());
     let stands = shapes::nodes(kind, stance);
     let mut all = Vec::new();
-    let mut add = |node, component, part, is_outside, is_bare, mesh, stands| {
+    let mut add = |node, component, part, is_outside, is_bare, mesh: &'k MeshGeometry, stands| {
+        let matter = mesh.substance.as_ref().map(|matter| &*matter.name);
+        // A track's own mesh names none.
+        let track = (part == Part::Gear).then_some(&*sheet.track.substance);
         all.push(Body {
             number: all.len(),
             node,
@@ -96,6 +127,7 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
             part,
             is_outside,
             is_bare,
+            matter: matter.or(track),
             mesh,
             stands,
         });

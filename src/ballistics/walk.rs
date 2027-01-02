@@ -1475,13 +1475,7 @@ impl WalkLaws {
     /// Whether a run goes on across `gap` metres of air along `axis` (§13.4), from the face `exit` to the face `entry`, each
     /// by its normal out of its own steel. `omitted` is the air the run has welded across so far, perpendicular
     /// to its faces: a weld adds to it, and the run that begins at any other gap starts with none.
-    pub(crate) fn welds(
-        &self,
-        axis: Vec3,
-        (exit, entry): (Vec3, Vec3),
-        gap: f64,
-        omitted: &mut f64,
-    ) -> bool {
+    fn welds(&self, axis: Vec3, (exit, entry): (Vec3, Vec3), gap: f64, omitted: &mut f64) -> bool {
         // Perpendicular, not along the ray — else grazing incidence un-welds exactly when it
         // matters most. Both faces are consulted and the LARGER projection wins: for the parallel
         // plates the rule is written for they agree, and where they disagree the conservative read
@@ -2180,7 +2174,7 @@ impl DiscEvent {
 
     /// The game's damage model: covered normal occupied thickness of the welded run.
     /// Bonded-plate membership is not authored; design doc §3b names that unresolved limitation.
-    fn normal_thickness(&self, axis: Vec3) -> f64 {
+    pub(super) fn normal_thickness(&self, axis: Vec3) -> f64 {
         assert!(
             self.coverage > 0.0,
             "a resisting crossing has covered samples"

@@ -190,9 +190,8 @@ pub struct Crossing {
 impl Crossing {
     /// Whether `body` is of what the round went through.
     pub(super) fn is_of(&self, body: &Body) -> bool {
-        let substance = (body.mesh.substance.as_ref()).map(|matter| &*matter.name);
         body.node == self.node
-            && (self.substance.is_none() || self.substance.as_deref() == substance)
+            && (self.substance.is_none() || self.substance.as_deref() == body.matter)
     }
 }
 
@@ -209,19 +208,10 @@ pub(super) fn into_armour(round: &RoundFacts, report: &PenetrationReport, t: f32
     }
 }
 
-/// Where a round burst.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Place {
-    /// In the tank: past the main plate that let the round in.
-    Inside,
-    Outside,
-}
-
 /// The round's burst ([`crate::damage_cam::Burst`]).
 pub struct BurstPlan {
     /// The record time (s) it burst.
     pub t: f32,
-    pub place: Place,
     pub point: Vec3,
     /// How fast (m/s) its pieces fly.
     pub speed: f32,
@@ -378,7 +368,6 @@ impl Plan {
             impact_normal: Vec3::from(report.impact.normal).normalize_or(Vec3::Y),
             burst: report.burst.as_ref().map(|burst| BurstPlan {
                 t: burst.t,
-                place: place_of(burst.t, report, left_arc.map(|left| line.time_at(left))),
                 point: Vec3::from(burst.point),
                 speed: burst.sideways_mps,
                 field: burst.field.clone(),
@@ -440,21 +429,6 @@ impl Plan {
             way: Way::Glass { is_cut: false },
             ..Self::new(report)
         }
-    }
-}
-
-/// Where the round of `report` burst at the record time `t`, if it `left` the tank at that one. No burst lies within a
-/// crossing: one that comes due there comes where the round is through (`ballistics::follow_crossing`).
-fn place_of(t: f32, report: &PenetrationReport, left: Option<f32>) -> Place {
-    /// Resolution, seconds: the wire tells no two times apart that are nearer.
-    const MOMENT: f32 = 1e-6;
-    let mut through = (report.plates.iter())
-        .filter(|plate| plate.class == PlateClass::Main && plate.exit.is_some());
-    let is_in = through.any(|plate| plate.t < t);
-    if is_in && left.is_none_or(|left| t < left - MOMENT) {
-        Place::Inside
-    } else {
-        Place::Outside
     }
 }
 

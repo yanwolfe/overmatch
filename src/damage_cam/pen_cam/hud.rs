@@ -14,8 +14,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::DefaultUiCamera;
 
 use super::CornerRig;
-use super::plan::Place;
 use super::stage::StageCamera;
+use super::telling::Place;
 use super::timeline;
 use crate::damage_cam::ShotVerdict;
 use crate::overlay::Overlay;
