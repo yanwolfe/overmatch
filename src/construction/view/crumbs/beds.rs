@@ -214,14 +214,37 @@ impl Crumbs {
             .filter_map(|(i, crumb)| Some((i, Other::at_rest(crumb)?)))
     }
 
+    /// The bits `body` holds.
+    pub(super) fn held_by(&self, body: &Body) -> &[usize] {
+        (self.beds.get(&Bed::Body(body.id))).map_or(&[], Vec::as_slice)
+    }
+
     /// Lets go of what `beds` carry that lay over one gone from `at`, which reached so far from there, m: it
     /// comes to rest again where it is held.
     pub(super) fn let_fall(&mut self, beds: impl Iterator<Item = Bed>, (at, reach): (Vec3, f32)) {
-        let over: Vec<usize> = (self.lying(beds, (at, reach)))
+        let over = (self.lying(beds, (at, reach)))
             .map(|(i, _)| i)
             .filter(|&i| self.all[i].at.y > at.y)
             .collect();
-        for i in over {
+        self.let_go(over);
+    }
+
+    /// Lets go of what `beds` carry that lay on `body`, which moved in these `dt` s, or that it came to stand in.
+    pub(super) fn give_way(&mut self, beds: impl Iterator<Item = Bed>, body: &Body, dt: f32) {
+        let about = (body.drawn.translation.into(), body.reach());
+        let held: Vec<Other> = (self.held_by(body).iter())
+            .filter_map(|&i| Other::held(&self.all[i], body))
+            .collect();
+        let met = (self.lying(beds, about))
+            .map(|(i, _)| i)
+            .filter(|&i| held.iter().any(|brick| brick.nears(&self.all[i], dt)))
+            .collect();
+        self.let_go(met);
+    }
+
+    /// These, at rest, move by themselves from now on.
+    fn let_go(&mut self, lying: Vec<usize>) {
+        for i in lying {
             self.unfile(i);
             self.all[i].place = Place::falling(Vec3::ZERO);
             self.file(i);

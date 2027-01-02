@@ -6,7 +6,8 @@
 //! each step ends where a corner first meets something ([`Scene::goes`]).
 //! The law and the page it was judged on: `.agents/scratch/crushed-rubble-into-the-game-2027-01-01.md`.
 //!
-//! Shards pass through each other, and bits and the lumps among them ([`super::bodies`]).
+//! Shards pass through each other, and lumps through the bits at rest that they come down on, which then give
+//! way to their bricks ([`super::bodies`]).
 
 use bevy::prelude::*;
 
@@ -112,7 +113,7 @@ struct Contact {
 impl Contact {
     /// Whether what it stands in goes by itself.
     fn moves(&self) -> bool {
-        matches!(self.on, Footing::Moving(_))
+        self.on.goes().is_some()
     }
 }
 
@@ -303,7 +304,7 @@ impl Scene<'_> {
             let under = match on {
                 Footing::Floor => Vec3::ZERO,
                 Footing::Chunk(s, c) => self.sites[s].velocity(c, crumb.at + from, self.step),
-                Footing::Moving(velocity) => velocity,
+                Footing::Moving(velocity) | Footing::Held(velocity) => velocity,
             };
             let goes = flight.velocity + flight.spin.cross(from) - under;
             contacts.push(Contact {
@@ -340,7 +341,7 @@ impl Scene<'_> {
             }
         }
         for other in others {
-            let late = self.is_late(&flight) && !matches!(other.on, Footing::Moving(_));
+            let late = self.is_late(&flight) && other.on.goes().is_none();
             let way = if late { Way::Up } else { Way::Shortest };
             let Some((out, patch)) = other.stands(crumb, way) else {
                 continue;

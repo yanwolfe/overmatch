@@ -1132,6 +1132,9 @@ impl Rubble {
             self.crumbs.carry(body);
         }
         for (body, end) in ended {
+            let about = (body.drawn.translation.into(), body.reach());
+            let beds = Bed::squares(Bed::Ground, about.0, about.1 + self.crumbs.reach);
+            self.crumbs.let_fall(beds, about);
             if end == End::Hidden {
                 self.crumbs.hide(Bed::Body(body.id));
             } else {
@@ -1214,7 +1217,6 @@ impl Rubble {
             touched_s: flight::settles_s(free),
         };
         crumbs.wake(Bed::Melting, awake);
-        crumbs.wake(Bed::Air, awake);
         // The chunks that moved, by the squares of the terrain they are over.
         let mut over: HashMap<Bed, Vec<(usize, usize)>> = HashMap::default();
         for (s, site) in scene.sites.iter().enumerate() {
@@ -1241,7 +1243,12 @@ impl Rubble {
             (scene.beds(&belt.bounds).chain(under)).for_each(|bed| crumbs.wake(bed, awake));
         }
         let (mut split, mut left) = (Vec::new(), Vec::new());
-        let moving = Moving::of(&crumbs.all, awake, &scene);
+        for body in self.bodies.all.iter().filter(|body| body.redrawn) {
+            let about = (body.drawn.translation.into(), body.reach());
+            crumbs.give_way(scene.carriers(about, crumbs.reach), body, step.dt);
+        }
+        crumbs.wake(Bed::Air, awake);
+        let moving = Moving::of(crumbs, awake, &self.bodies, &scene);
         let mut others: Vec<Other> = Vec::new();
         for i in awake.drain(..) {
             let crumb = &crumbs.all[i];
@@ -2265,57 +2272,53 @@ mod tests {
         assert!(speeds.iter().any(|v| v.z.abs() > 0.5), "one beam");
     }
 
-    /// BRICKS KNOCKED OUT OF A WALL COME TO LIE ON EACH OTHER AND ON THE GROUND, NOT IN EACH OTHER, AND NONE STAYS
-    /// IN THE AIR WHEN THE ONE UNDER IT GOES. In a room with a hole in its wall one looks down on them. Mutants:
-    /// bits that meet no bits, or none that still move; one laid down where it stands in another; one at rest not let
-    /// go once what it lay on has sunk; a step that goes on into another. Fixture: the breach of a house's wall, a metre and a half up; then half of them sink.
+    /// BRICKS COME TO LIE ON EACH OTHER, ON CLUMPS AND ON THE GROUND, NOT IN THEM, AND NONE STAYS IN THE AIR WHEN THE
+    /// ONE UNDER IT GOES. In a room with a hole in its wall one looks down on them. Mutants: bits that meet no bits,
+    /// or none that still move, or none that a body holds; one laid down where it stands in another; one at rest not
+    /// let go once what it lay on has sunk, or when a clump comes down on it; a step that goes on into another.
     #[test]
     fn bricks_come_to_lie_on_each_other_and_not_in_each_other() {
         let kind = shipped_house();
-        let c = masonry(&kind)[0];
-        let mut view = View::new(&kind, 0.0);
-        view.show(&[]);
-        let root = view.world.query_filtered::<Entity, With<Breakage>>();
-        let root = { root }.single(&view.world).expect("the house");
-        view.world.write_message(CameLoose {
-            of: (root, c),
-            at: Vec3::new(40.0, -48.5, 0.0),
-            reach: 0.4,
-            m3: 0.27,
-            velocity: Vec3::X * 3.0,
-            spreads: 1.0,
-        });
+        let all = masonry(&kind);
         let least = matter::matter("Brick")
             .expect("the shipped brick")
             .unit(false)
             .y;
+        // After ten seconds: how many bricks lie loose, how many of them on others, and how high one hangs, m.
         let lies = |view: &mut View, when: &str| {
             for _ in 0..600 {
                 view.show(&[]);
             }
-            let crumbs = &view.rubble().crumbs;
+            let rubble = view.rubble();
+            let (crumbs, floor) = (&rubble.crumbs, view.floor());
             assert_eq!(crumbs.flying(), 0, "{when}");
-            let bricks: Vec<&Crumb> = (crumbs.all.iter())
-                .filter(|crumb| crumb.stacks() && crumb.rests())
+            let bricks: Vec<(&Crumb, Other)> = (crumbs.all.iter())
+                .filter_map(|crumb| Some((crumb, Other::at_rest(crumb)?)))
                 .collect();
-            let low = |crumb: &Crumb| crumb.at.y - crumb.tall() + 50.0;
+            let held = rubble.bodies.all.iter().flat_map(|body| {
+                let bricks = crumbs.held_by(body).iter().map(|&i| &crumbs.all[i]);
+                bricks.filter_map(|brick| Some((brick, Other::held(brick, body)?)))
+            });
+            let others: Vec<(&Crumb, Other)> = bricks.iter().copied().chain(held).collect();
             let (mut stacked, mut deepest, mut highest) = (0, 0.0_f32, 0.0_f32);
-            for &one in &bricks {
+            for &(one, _) in &bricks {
                 // What it would stand in `by` m lower: how deep, and whether that is under it.
                 let stands_in = |by: f32| -> Vec<(f32, bool)> {
                     let at = (one.at - Vec3::Y * by, one.turn);
-                    (bricks.iter().filter(|&&other| !std::ptr::eq(other, one)))
-                        .filter_map(|&other| Some((Other::at_rest(other)?, other.at.y < one.at.y)))
-                        .map(|(bit, under)| (bit.deep(one, at, 0.0), under))
-                        .filter(|&(deep, _)| deep > 0.0)
-                        .collect()
+                    (others
+                        .iter()
+                        .filter(|(other, _)| !std::ptr::eq(*other, one)))
+                    .map(|(other, bit)| (bit.deep(one, at, 0.0), other.at.y < one.at.y))
+                    .filter(|&(deep, _)| deep > 0.0)
+                    .collect()
                 };
                 deepest = (stands_in(0.0).iter()).fold(deepest, |most, &(deep, _)| most.max(deep));
-                if low(one) > 0.01 {
+                let low = one.at.y - one.tall() - floor.height_at(one.at.xz());
+                if low > 0.01 {
                     if stands_in(0.01).iter().any(|&(_, under)| under) {
                         stacked += 1;
                     } else {
-                        highest = highest.max(low(one));
+                        highest = highest.max(low);
                     }
                 }
             }
@@ -2323,21 +2326,49 @@ mod tests {
                 deepest < 0.4 * least,
                 "{when}: one stands {deepest} m in another"
             );
-            assert!(highest < 0.5 * least, "{when}: one hangs {highest} m up");
-            (bricks.len(), stacked)
+            (bricks.len(), stacked, highest)
         };
-        let (all, stacked) = lies(&mut view, "thrown");
+        // Fixture: the breach of a house's wall, a metre and a half up; then half of its bricks sink.
+        let mut view = View::new(&kind, 0.0);
+        view.show(&[]);
+        let root = view.world.query_filtered::<Entity, With<Breakage>>();
+        let root = { root }.single(&view.world).expect("the house");
+        view.world.write_message(CameLoose {
+            of: (root, all[0]),
+            at: Vec3::new(40.0, -48.5, 0.0),
+            reach: 0.4,
+            m3: 0.27,
+            velocity: Vec3::X * 3.0,
+            spreads: 1.0,
+        });
+        let (bricks, stacked, hangs) = lies(&mut view, "thrown");
         assert!(
-            all > 60 && stacked > 5,
-            "fixture: {stacked} of {all} on others"
+            bricks > 60 && stacked > 5,
+            "fixture: {stacked} of {bricks} on others"
         );
+        assert!(hangs < 0.5 * least, "one hangs {hangs} m up");
         let mut rubble = view.world.resource_mut::<Rubble>();
         for i in (0..rubble.crumbs.all.len()).step_by(2) {
             if rubble.crumbs.all[i].rests() {
                 rubble.crumbs.melt(i);
             }
         }
-        lies(&mut view, "half of them gone");
+        let (.., hangs) = lies(&mut view, "half of them gone");
+        assert!(hangs < 0.5 * least, "one hangs {hangs} m up");
+        // Fixture: six chunks crushed half a second apart, each a metre up over what came off the last.
+        let mut view = View::new(&kind, 0.0).beside(Vec3::new(40.0, -49.0, 0.0));
+        for (k, &c) in all.iter().take(6).enumerate() {
+            view.show(&[crush(&kind, c, (40.0 + 0.2 * k as f32, 0.0), (1.0, 0.12)).0]);
+            for _ in 0..30 {
+                view.show(&[]);
+            }
+        }
+        let (bricks, stacked, _) = lies(&mut view, "crushed");
+        let clumps = view.rubble().bodies.all.len();
+        assert!(
+            bricks > 30 && stacked > 5 && clumps > 5,
+            "fixture: {stacked} of {bricks} on others, {clumps} clumps"
+        );
     }
 
     /// A CHUNK THAT MOVES ONTO A CRUMB DRIVES IT OUT AHEAD OF ITS FACE, AND ONE THAT COMES DOWN ON IT

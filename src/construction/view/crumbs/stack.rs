@@ -8,7 +8,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use smallvec::{SmallVec, smallvec};
 
-use super::beds::Bed;
+use super::beds::{Bed, Crumbs};
+use super::bodies::{Bodies, Body};
 use super::flight::Scene;
 use super::forms::Cut;
 use super::motion::BEARING_COS;
@@ -19,14 +20,29 @@ use crate::track::derive::G;
 /// of them there are many times as many.
 const STACKS: Cut = Cut::Bat;
 
+/// Resolution: what lies on another is nearer to it than this, m.
+const NEARS_M: f32 = 0.01;
+
 /// What a bit stands on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Footing {
     Floor,
     /// A site's chunk.
     Chunk(usize, usize),
-    /// Another that goes at this velocity itself, m/s.
+    /// Nothing: it goes at this velocity itself, m/s.
     Moving(Vec3),
+    /// Nor does this one, but as the body does that holds it, which no bit moves.
+    Held(Vec3),
+}
+
+impl Footing {
+    /// The velocity of one that nothing carries, m/s.
+    pub(super) fn goes(self) -> Option<Vec3> {
+        match self {
+            Self::Floor | Self::Chunk(..) => None,
+            Self::Moving(velocity) | Self::Held(velocity) => Some(velocity),
+        }
+    }
 }
 
 /// A bit, as one that moves meets it.
@@ -73,13 +89,25 @@ impl Other {
     }
 
     /// `crumb`, where others may meet it.
-    pub(super) fn of(crumb: &Crumb) -> Option<Self> {
-        let on = match crumb.place {
-            Place::Ground(_) => Footing::Floor,
-            Place::On(rest) => Footing::Chunk(rest.site, rest.chunk),
-            Place::Air(flight) => Footing::Moving(flight.velocity),
-            _ => return None,
-        };
+    fn of(crumb: &Crumb) -> Option<Self> {
+        Self::on(
+            crumb,
+            match crumb.place {
+                Place::Ground(_) => Footing::Floor,
+                Place::On(rest) => Footing::Chunk(rest.site, rest.chunk),
+                Place::Air(flight) => Footing::Moving(flight.velocity),
+                _ => return None,
+            },
+        )
+    }
+
+    /// `crumb`, a brick that `body` holds.
+    pub(super) fn held(crumb: &Crumb, body: &Body) -> Option<Self> {
+        let moves = body.moving().then(|| body.velocity_at(crumb.at));
+        Self::on(crumb, moves.map_or(Footing::Floor, Footing::Held))
+    }
+
+    fn on(crumb: &Crumb, on: Footing) -> Option<Self> {
         crumb.stacks().then(|| Self {
             at: crumb.at,
             sides: Mat3::from_quat(crumb.turn),
@@ -90,10 +118,7 @@ impl Other {
 
     /// How far it goes by itself in `dt` s.
     fn went(&self, dt: f32) -> Vec3 {
-        match self.on {
-            Footing::Moving(velocity) => velocity * dt,
-            _ => Vec3::ZERO,
-        }
+        self.on.goes().map_or(Vec3::ZERO, |velocity| velocity * dt)
     }
 
     /// Goes on by itself for `dt` s.
@@ -144,6 +169,17 @@ impl Other {
         least.filter(|least| least.out.y > -BEARING_COS)
     }
 
+    /// Whether `crumb` touches it, or did `dt` s ago.
+    pub(super) fn nears(&self, crumb: &Crumb, dt: f32) -> bool {
+        let at_rest = Self {
+            on: Footing::Floor,
+            half: self.half + NEARS_M + self.went(dt).length(),
+            ..*self
+        };
+        let sides = Mat3::from_quat(crumb.turn);
+        (at_rest.overlap(crumb.at, &sides, crumb.half, Way::Shortest)).is_some()
+    }
+
     /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it `dt` s on, m; 0 beside it.
     pub(super) fn deep(&self, crumb: &Crumb, (at, turn): (Vec3, Quat), dt: f32) -> f32 {
         let sides = Mat3::from_quat(turn);
@@ -181,8 +217,8 @@ impl Other {
     }
 }
 
-/// The bits that move in a frame as they are at its start, each with how far from its middle it may meet
-/// something, by what of the terrain they are over.
+/// The bits that move in a frame as they are at its start, and those that bodies hold, each with how far from its
+/// middle it may meet something, by what of the terrain they are over.
 pub(super) struct Moving {
     over: HashMap<Bed, Vec<(usize, Other, f32)>>,
     /// The farthest of those, m.
@@ -190,9 +226,13 @@ pub(super) struct Moving {
 }
 
 impl Moving {
-    /// Those of `awake`.
-    pub(super) fn of(all: &[Crumb], awake: &[usize], scene: &Scene) -> Self {
-        let (mut over, mut most) = (HashMap::<Bed, Vec<_>>::default(), 0.0_f32);
+    /// Those of `awake`, and if there are any the bricks of `bodies`.
+    pub(super) fn of(crumbs: &Crumbs, awake: &[usize], bodies: &Bodies, scene: &Scene) -> Self {
+        let mut moving = Self {
+            over: HashMap::default(),
+            within: 0.0,
+        };
+        let all = &crumbs.all;
         for &i in awake {
             let Place::Air(flight) = &all[i].place else {
                 continue;
@@ -205,12 +245,28 @@ impl Moving {
                 let falls = Vec3::Y * G * scene.step.dt / 2.0;
                 other.on = Footing::Moving(flight.velocity - falls);
             }
-            let within = scene.meets_within(&all[i], flight);
-            most = most.max(within);
-            let under = Bed::under(all[i].at);
-            over.entry(under).or_default().push((i, other, within));
+            moving.add(i, other, scene.meets_within(&all[i], flight));
         }
-        Self { over, within: most }
+        if moving.over.is_empty() {
+            return moving;
+        }
+        for body in &bodies.all {
+            for &i in crumbs.held_by(body) {
+                if let Some(mut other) = Other::held(&all[i], body) {
+                    // It has gone through this frame already.
+                    let went = other.went(scene.step.dt);
+                    other.at -= went;
+                    moving.add(i, other, other.half.length() + went.length());
+                }
+            }
+        }
+        moving
+    }
+
+    fn add(&mut self, i: usize, other: Other, within: f32) {
+        self.within = self.within.max(within);
+        let under = Bed::under(other.at);
+        (self.over.entry(under).or_default()).push((i, other, within));
     }
 
     /// Those but `own` that one may meet `within` m of `at`; one that has come to rest since as it lies now.
@@ -223,13 +279,9 @@ impl Moving {
         (Bed::squares(Bed::Ground, at, within + self.within))
             .flat_map(|square| self.over.get(&square).into_iter().flatten())
             .filter(move |(i, other, reach)| *i != own && other.at.distance(at) < within + reach)
-            .filter_map(|&(i, other, _)| {
-                let now = Other::of(&all[i])?;
-                Some(if matches!(now.on, Footing::Moving(_)) {
-                    other
-                } else {
-                    now
-                })
+            .filter_map(|&(i, other, _)| match all[i].place {
+                Place::Air(_) | Place::Part(_) => Some(other),
+                _ => Other::of(&all[i]),
             })
     }
 }

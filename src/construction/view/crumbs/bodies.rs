@@ -628,6 +628,11 @@ impl Body {
         self.pose * Isometry3d::from_translation(-self.solid.centre)
     }
 
+    /// How far it reaches from its middle, m.
+    pub(super) fn reach(&self) -> f32 {
+        self.solid.reach
+    }
+
     /// Its turning, rad/s.
     pub(super) fn spin(&self) -> Vec3 {
         self.spin
