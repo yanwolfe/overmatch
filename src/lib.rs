@@ -404,8 +404,8 @@ pub(crate) fn gpu_less_default_plugins(
 /// accessibility, gamepads, clipboard, animation, gizmos, light clusters/frusta/cascades,
 /// scenes, or the render frame's `GlobalTransform`: the simulation poses a node from its body and the
 /// `Transform`s between them ([`tank::rig_world_pose`]), and a collider is attached by the pose its
-/// spawn gives it. `world::spawn_environment`'s `DirectionalLight` is unused on the server; only the
-/// client's `settings::apply_settings` reads it.
+/// spawn, or its turret's launch, gives it. `world::spawn_environment`'s `DirectionalLight` is unused
+/// on the server; only the client's `settings::apply_settings` reads it.
 /// `LightPlugin` must go with `GizmoPlugin`: its light-gizmo systems read the gizmo asset store.
 /// Keep plugins that touch sim entities: `CameraPlugin` bounds inserts `Aabb` on the world's
 /// `Mesh3d`s; that spawn system writes mesh/image/PBR stores. Keep `GltfPlugin` because

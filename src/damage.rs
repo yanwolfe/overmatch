@@ -14,7 +14,9 @@
 
 use std::num::NonZeroU16;
 
-use avian3d::prelude::{AngularVelocity, CenterOfMass, LinearVelocity, Position, Rotation};
+use avian3d::prelude::{
+    AngularVelocity, CenterOfMass, LinearVelocity, Position, RigidBodyColliders, Rotation,
+};
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -1060,6 +1062,8 @@ struct LaunchHull {
     position: &'static Position,
     rotation: &'static Rotation,
     body: &'static HullBody,
+    /// None on a tank without one.
+    colliders: Option<&'static RigidBodyColliders>,
     centre: &'static CenterOfMass,
     velocity: &'static LinearVelocity,
     spin: &'static AngularVelocity,
@@ -1104,6 +1108,23 @@ fn launch_turrets_on_cookoff(
         .expect(mounted);
         let relative = Transform::from_translation(ring).with_rotation(turn);
         let pose = frame * relative;
+        // Avian's `ColliderOf` hook places a collider under its new body by both world poses, which
+        // the server composes for no frame.
+        let carried_colliders: Vec<_> = (hull.colliders.into_iter())
+            .flatten()
+            .filter_map(|node| {
+                let (at, turn) = crate::tank::rig_world_pose(
+                    node,
+                    hull.rig.turret,
+                    pose.translation,
+                    pose.rotation,
+                    &parents,
+                    &locals,
+                )?;
+                let stands = Transform::from_translation(at).with_rotation(turn);
+                Some((node, GlobalTransform::from(stands)))
+            })
+            .collect();
         let turret_centre = relative.transform_point(body.centre_of_mass);
         let carried = hull.velocity.0
             + hull
@@ -1125,6 +1146,7 @@ fn launch_turrets_on_cookoff(
                 ),
                 hull.rig.turret,
                 pose,
+                carried_colliders,
                 explicit_mass(body.mass, body.centre_of_mass, body.angular_inertia),
                 LinearVelocity(carried + *pose.up() * lift + *pose.forward() * throw),
                 AngularVelocity(hull.spin.0 + *pose.right() * pitch + *pose.up() * yaw),
@@ -1133,10 +1155,11 @@ fn launch_turrets_on_cookoff(
     });
     let mut effects: Vec<_> = effects.drain().collect();
     effects.sort_unstable_by_key(|(tank, ..)| *tank);
-    for (tank, mass, velocity, turret, pose, turret_mass, carried, spin) in effects {
+    for (tank, mass, velocity, turret, pose, colliders, turret_mass, carried, spin) in effects {
         commands
             .entity(tank)
             .insert((mass, velocity, TurretDetached));
+        commands.insert_batch(colliders);
         commands
             .entity(turret)
             .remove::<(ChildOf, Turret, ServoCommand, ServoIndex, ServoSpec)>()
@@ -2094,6 +2117,44 @@ mod tests {
                 assert_eq!(app.world().get::<Mass>(case.tank).unwrap().0, *before);
             }
         }
+    }
+
+    /// The game's damage model: from the launch on, each of the turret's colliders stands in it where
+    /// it did. Avian places one under its new body by both world poses, and the server composes none
+    /// (`crate::server_plugin_floor`): a collider launched at the pose of its spawn stands back there
+    /// until physics next prepares.
+    /// FIXTURE: a tank that drove and turned since it spawned, and a box on a tilted mount.
+    #[test]
+    fn a_launched_turret_takes_its_colliders_along() {
+        use avian3d::prelude::{Collider, ColliderTransform, RigidBody};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = physics_app();
+        let world = app.world_mut();
+        let tank = world
+            .spawn((hull(), Transform::IDENTITY, RigidBody::Static))
+            .id();
+        let turret = turret_on(world, tank);
+        let mount = Transform::from_xyz(0.1, 0.3, -1.2).with_rotation(Quat::from_rotation_x(0.2));
+        let place = Transform::from_xyz(0.0, 0.2, -0.4);
+        let mounted = world.spawn((mount, ChildOf(turret))).id();
+        let armour = world
+            .spawn((Collider::cuboid(1.0, 0.5, 1.0), place, ChildOf(mounted)))
+            .id();
+        world.entity_mut(tank).insert((
+            Position(Vec3::new(40.0, 1.0, -7.0)),
+            Rotation(Quat::from_rotation_y(0.8)),
+        ));
+        world.spawn((VolumeOf(tank), CookedOff));
+        world.run_system_once(launch_turrets_on_cookoff).unwrap();
+
+        let stands = world.get::<ColliderTransform>(armour).unwrap();
+        let expected = mount * place;
+        // Resolution: f32 poses some 40 m out.
+        assert!(
+            stands.translation.distance(expected.translation) < 1e-4
+                && stands.rotation.dot(expected.rotation).abs() > 1.0 - 1e-6,
+            "the box stands at {stands:?} in its turret, not at {expected:?}"
+        );
     }
 
     /// The game's damage model: fixture full-vehicle properties and stationary motion.
