@@ -142,6 +142,7 @@ pub(super) struct Defaults {
     pub(super) ui_scale: Sourced<UiScalePercent>,
     pub(super) reticle_size: Sourced<ReticleSizePercent>,
     pub(super) volume: Sourced<VolumePercent>,
+    pub(super) audio_output: Sourced<AudioOutput>,
     pub(super) mouse_speed: Sourced<MouseSpeedPercent>,
 }
 

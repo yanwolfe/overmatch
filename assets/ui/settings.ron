@@ -33,6 +33,7 @@
         ui_scale: (100, Taste("settings defaults: ui scale")),
         reticle_size: (100, Taste("settings defaults: reticle size")),
         volume: (100, Taste("settings defaults: volume")),
+        audio_output: (Headphones, Taste("settings defaults: headphones, as most play")),
         mouse_speed: (100, Taste("settings defaults: mouse speed, the camera's and the sight's own turn a count")),
     ),
     presets: (

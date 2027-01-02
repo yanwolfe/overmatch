@@ -1,23 +1,25 @@
-//! How a head hears a sound from any side: each ear has it filtered by the head and its own shell, and
-//! the far one later. `assets/sfx/head.bin` is one measured head (`scripts/sfx/head_table.py` makes it);
-//! why this, and not the library's own, is `.agents/docs/design/sound.md`, "Two ears".
+//! How a head hears a sound from any side: each ear has it filtered by the head and its own shell,
+//! and the far one later. `assets/sfx/head.bin` is one measured head (`scripts/sfx/head_table.py`
+//! makes it); why this, and not the library's own, is `.agents/docs/design/sound.md`, "Two ears".
 //!
-//! Each way to an ear is the straight one. A copy of a sound that comes off the ground or a wall, each
-//! through the head from its own side, was rejected: it swung a steady tone by 28 dB in one turn of the
-//! camera (MEASURED on the owner's page), where the straight way alone leaves it level.
+//! Each way to an ear is the straight one. A copy of a sound that comes off the ground or a wall,
+//! each through the head from its own side, was rejected: it swung a steady tone by 28 dB in one
+//! turn of the camera (MEASURED on the owner's page), where the straight way alone leaves it level.
 
-use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 use std::sync::LazyLock;
 
 use bevy::prelude::*;
 
+use super::hearing::along;
+use super::mix::mix;
 use super::output::EARS;
 use super::synth::goes;
 
 /// The samples a filter is long.
 const TAPS: usize = 96;
-/// The table's directions: every 5 degrees round from straight ahead to the left, at each height from
-/// 60 degrees under the ears to straight over them, 15 apart.
+/// The table's directions: every 5 degrees round from straight ahead to the left, at each height
+/// from 60 degrees under the ears to straight over them, 15 apart.
 const ROUND: usize = 72;
 const HEIGHTS: usize = 11;
 const LOWEST_DEG: f32 = -60.0;
@@ -29,16 +31,17 @@ const MADE: &[u8; WAYS * (size_of::<f32>() + TAPS * size_of::<i16>())] =
 /// What a sample of 1 is in it.
 const ONE: f32 = 8_192.0;
 
-/// Resolution: the samples kept of what an ear has had: the most that the table delays one by, 34.3, and
-/// what reads between two samples.
+/// Resolution: the samples kept of what an ear has had: the most that the table delays one by,
+/// 34.3, and what reads between two samples.
 const LATE: usize = 40;
-/// Resolution: every sound is so much later, for the curve between two samples to have those after it.
+/// Resolution: every sound is so much later, for the curve between two samples to have those after
+/// it.
 const AHEAD: f32 = 2.0;
-/// Resolution: how fast a sound goes round to where it is told, s. A picture's step taken at once is a
-/// step in the sound.
+/// Resolution: how fast a sound goes round to where it is told, s. A picture's step taken at once
+/// is a step in the sound.
 const TURNS_S: f32 = 0.012;
-/// Resolution: how far a sound turns before its filters are made anew, as a cosine: a quarter of a degree,
-/// under the one that the sharpest ears tell apart ([`super::hearing`]).
+/// Resolution: how far a sound turns before its filters are made anew, as a cosine: a quarter of a
+/// degree, under the one that the sharpest ears tell apart ([`super::hearing`]).
 const TURNED: f32 = 0.999_990_5;
 
 /// What one ear has of a sound from one direction.
@@ -93,8 +96,8 @@ impl Way {
     }
 }
 
-/// Adds to `out` what `filter` makes of `sound`, which begins [`TAPS`] samples before it. Eight taps at a
-/// time: one costs as much again in what it loads and stores.
+/// Adds to `out` what `filter` makes of `sound`, which begins [`TAPS`] samples before it. Eight
+/// taps at a time: one costs as much again in what it loads and stores.
 fn filtered(sound: &[f32], filter: &[f32; TAPS], out: &mut [f32]) {
     for (eighth, taps) in filter.as_chunks::<8>().0.iter().enumerate() {
         let from: [&[f32]; 8] =
@@ -109,8 +112,8 @@ fn filtered(sound: &[f32], filter: &[f32; TAPS], out: &mut [f32]) {
     }
 }
 
-/// What each of four samples has in a place `past` the second, on the curve through them (Catmull and
-/// Rom): straight lines dull what moves.
+/// What each of four samples has in a place `past` the second, on the curve through them (Catmull
+/// and Rom): straight lines dull what moves.
 fn between(past: f32) -> [f32; 4] {
     let square = past * past;
     [
@@ -121,8 +124,8 @@ fn between(past: f32) -> [f32; 4] {
     ]
 }
 
-/// Adds to `out` what an ear has had, whose first [`LATE`] samples came before it, as late as goes from
-/// the one to the other of `late`.
+/// Adds to `out` what an ear has had, whose first [`LATE`] samples came before it, as late as goes
+/// from the one to the other of `late`.
 fn delayed(had: &[f32], [from, to]: [f32; 2], out: &mut [f32]) {
     // The sample before the place that is so late, and how far past it that is.
     let place = |late: f32| {
@@ -149,6 +152,14 @@ fn delayed(had: &[f32], [from, to]: [f32; 2], out: &mut [f32]) {
     }
 }
 
+/// How much of a sound that comes from `toward` each of two speakers gives. Both ears hear both of
+/// them past the player's own head, so they tell the side by the level alone.
+fn leans(toward: Vec3) -> [f32; EARS] {
+    let side = toward.xz().normalize_or_zero().x * mix().panning.0.0;
+    let turn = (1.0 + side) * FRAC_PI_4;
+    [turn.cos(), turn.sin()]
+}
+
 /// Room to work in, for blocks of up to so many samples.
 pub(super) struct Bench {
     sound: Vec<f32>,
@@ -173,6 +184,8 @@ pub(super) struct Heard {
     /// Where it is, and where it was when its ways were made.
     toward: Vec3,
     made_for: Vec3,
+    /// Through the speakers and past the head. None before the first block.
+    speakers: Option<bool>,
     ways: [Way; EARS],
     sound: [f32; TAPS],
     had: [[f32; LATE]; EARS],
@@ -183,32 +196,53 @@ impl Heard {
         Self {
             toward,
             made_for: toward,
+            speakers: None,
             ways: Way::of_both(toward),
             sound: [0.0; TAPS],
             had: [[0.0; LATE]; EARS],
         }
     }
 
-    /// Adds `sound` to what the `ears` have, as it goes round to `toward`, a direction in their frame. As
-    /// loud as the sound itself over all directions.
+    /// Adds `sound` to what the `ears` have, as it goes round to `toward`, a direction in their
+    /// frame; for the `speakers` or through the head. Either way as loud as the sound itself over
+    /// all directions.
     pub(super) fn hear(
         &mut self,
         sound: &[f32],
         toward: Vec3,
+        speakers: bool,
         bench: &mut Bench,
         ears: &mut [&mut [f32]; EARS],
     ) {
         let frames = sound.len();
         let goes = goes(frames, TURNS_S);
+        let was = self.toward;
         self.toward = (self.toward.lerp(toward, goes)).normalize_or(toward);
+        // A player who changes it hears the one go over into the other within the block.
+        let shares = [
+            self.speakers.replace(speakers).unwrap_or(speakers),
+            speakers,
+        ]
+        .map(f32::from);
+        if shares != [0.0; 2] {
+            for ((ear, from), to) in ears.iter_mut().zip(leans(was)).zip(leans(self.toward)) {
+                let levels = along(sound, [from * shares[0], to * shares[1]]);
+                (ear.iter_mut().zip(levels))
+                    .for_each(|(out, (sample, level))| *out += sample * level);
+            }
+            if shares == [1.0; 2] && self.rests() {
+                return;
+            }
+        }
         let turned = (self.toward.dot(self.made_for) < TURNED).then(|| {
             self.made_for = self.toward;
             Way::of_both(self.toward)
         });
         let whole = &mut bench.sound[..TAPS + frames];
         whole[..TAPS].copy_from_slice(&self.sound);
-        for (whole, sound) in whole[TAPS..].iter_mut().zip(sound) {
-            *whole = sound * FRAC_1_SQRT_2;
+        let shares = shares.map(|speakers| (1.0 - speakers) * FRAC_1_SQRT_2);
+        for (whole, (sample, share)) in whole[TAPS..].iter_mut().zip(along(sound, shares)) {
+            *whole = sample * share;
         }
         self.sound.copy_from_slice(&whole[frames..]);
         for (ear, out) in ears.iter_mut().enumerate() {
@@ -236,7 +270,7 @@ impl Heard {
         self.toward
     }
 
-    /// Nothing of what it was told is left to hear.
+    /// Nothing of what went through the head is left to hear.
     pub(super) fn rests(&self) -> bool {
         let silent = |samples: &[f32]| samples.iter().all(|x| x.abs() < super::hearing::SILENT);
         silent(&self.sound) && self.had.iter().all(|had| silent(had))
@@ -251,13 +285,19 @@ mod tests {
 
     /// What both ears have of `sound`, which goes round as `toward` has it, block by block.
     fn heard(sound: &[f32], toward: impl Fn(usize) -> Vec3) -> [Vec<f32>; EARS] {
+        heard_by(sound, |block| (toward(block), false))
+    }
+
+    /// The same, block by block through the speakers or not.
+    fn heard_by(sound: &[f32], told: impl Fn(usize) -> (Vec3, bool)) -> [Vec<f32>; EARS] {
         let mut bench = Bench::new(BLOCK);
-        let mut heard = Heard::new(toward(0));
+        let mut heard = Heard::new(told(0).0);
         let mut ears = [(); EARS].map(|()| vec![0.0; sound.len()]);
         let [left, right] = &mut ears;
         let outs = left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK));
         for (n, (sound, (left, right))) in sound.chunks(BLOCK).zip(outs).enumerate() {
-            heard.hear(sound, toward(n), &mut bench, &mut [left, right]);
+            let (toward, speakers) = told(n);
+            heard.hear(sound, toward, speakers, &mut bench, &mut [left, right]);
         }
         ears
     }
@@ -272,7 +312,8 @@ mod tests {
         (sound.iter().map(|x| x * x).sum::<f32>() / sound.len() as f32).sqrt()
     }
 
-    /// The level between 1 and 9 kHz, where a head is in the way: of tones a third of an octave apart.
+    /// The level between 1 and 9 kHz, where a head is in the way: of tones a third of an octave
+    /// apart.
     fn level_db(toward: Vec3) -> [f32; EARS] {
         let tones = (0..10).map(|third| 1_000.0 * 2.0_f32.powf(third as f32 / 3.0));
         let sums = tones.fold([0.0; EARS], |sums: [f32; EARS], hz| {
@@ -287,10 +328,10 @@ mod tests {
         Quat::from_rotation_y(deg.to_radians()) * Vec3::NEG_Z
     }
 
-    /// PLAYERS TELL WHERE A SOUND IS BY BOTH EARS: a sound at the side is louder in the ear on that side,
-    /// and there first; one ahead is alike in both, and clearer than one behind. The owner's page had the
-    /// same head. Mutants: the two ears swapped, or the table read the other way round; ahead and behind
-    /// swapped; an ear without its delay.
+    /// PLAYERS TELL WHERE A SOUND IS BY BOTH EARS: a sound at the side is louder in the ear on that
+    /// side, and there first; one ahead is alike in both, and clearer than one behind. The owner's
+    /// page had the same head. Mutants: the two ears swapped, or the table read the other way
+    /// round; ahead and behind swapped; an ear without its delay.
     #[test]
     fn a_head_tells_the_sides_apart() {
         let click: Vec<f32> = (0..2 * BLOCK).map(|n| f32::from(n == 0)).collect();
@@ -321,9 +362,9 @@ mod tests {
         assert!(ahead[0] > behind[0] + 1.0, "{ahead:?}, {behind:?}");
     }
 
-    /// A TURN OF THE HEAD IS HEARD AS ONE SOUND GOING ROUND, AT ANY SPEED OF THE MOUSE: no step at the edge
-    /// of a block, where the filters and the delays change. Mutants: filters that change at once, a delay
-    /// that jumps, a direction that is not followed but taken.
+    /// A TURN OF THE HEAD IS HEARD AS ONE SOUND GOING ROUND, AT ANY SPEED OF THE MOUSE: no step at
+    /// the edge of a block, where the filters and the delays change. Mutants: filters that change
+    /// at once, a delay that jumps, a direction that is not followed but taken.
     #[test]
     fn a_hard_turn_does_not_click() {
         const HZ: f32 = 400.0;
@@ -343,8 +384,34 @@ mod tests {
         assert!(still < 1.5 * bend && flick < 2.5 * bend, "{still}, {flick}");
     }
 
-    /// Nothing of a sound is lost by it, nor made: from all round it is as loud in the two ears together
-    /// as it is. A mutant that forgets that there are two.
+    /// WHO HEARS THE GAME THROUGH SPEAKERS HAS THE SIDE OF A SOUND BY ITS LEVEL, AND THE SOUND AS
+    /// IT WAS MADE: nobody's head is put before their own, and the setting changes without a step.
+    /// Mutants: the head kept for the speakers, left and right swapped, a switch that cuts.
+    #[test]
+    fn speakers_have_a_sound_by_its_level() {
+        let sound = tone(400.0, 0.5);
+        for (deg, louder) in [(90.0, 0), (-90.0, 1)] {
+            let ears = heard_by(&sound, |_| (aside(deg), true));
+            let levels = leans(aside(deg));
+            assert!(levels[louder] > levels[1 - louder]);
+            for (ear, level) in ears.iter().zip(levels) {
+                let off = (ear.iter().zip(&sound)).map(|(ear, sound)| (ear - sound * level).abs());
+                assert!(off.fold(0.0, f32::max) < 1e-5, "{deg}");
+            }
+        }
+        let ears = heard_by(&sound, |block| (aside(30.0), (block / 8) % 2 == 1));
+        // A tone's own bend; the head is late by up to 0.8 ms, a third of its wave.
+        let bend = (400.0 * TAU / rate()).powi(2);
+        for ear in &ears {
+            let bends = ear[BLOCK..].windows(3);
+            let rough = bends.map(|near| (near[2] - 2.0 * near[1] + near[0]).abs());
+            let rough = rough.fold(0.0, f32::max);
+            assert!(rough < 2.0 * bend, "{rough}, and the tone bends by {bend}");
+        }
+    }
+
+    /// Nothing of a sound is lost by it, nor made: from all round it is as loud in the two ears
+    /// together as it is. A mutant that forgets that there are two.
     #[test]
     fn a_head_takes_nothing_from_a_sound() {
         let sound = tone(700.0, 0.1);
@@ -358,8 +425,8 @@ mod tests {
         assert!(db.abs() < 1.5, "{db}");
     }
 
-    /// The table is read as it was made, and an ear keeps as much as any way is late. Mutants: a row or
-    /// a column too few, a filter's taps taken for delays.
+    /// The table is read as it was made, and an ear keeps as much as any way is late. Mutants: a
+    /// row or a column too few, a filter's taps taken for delays.
     #[test]
     fn the_table_is_a_heads() {
         assert!(
@@ -378,14 +445,20 @@ mod tests {
         assert!(off.fold(0.0, f32::max) < 1e-3);
     }
 
-    /// A sound that has ended is soon over. A mutant that never rests, and costs its time for the rest of
-    /// the match.
+    /// A sound that has ended is soon over. A mutant that never rests, and costs its time for the
+    /// rest of the match.
     #[test]
     fn a_sound_that_ends_rests() {
         let (mut bench, mut heard) = (Bench::new(BLOCK), Heard::new(Vec3::X));
         let mut hear = |sound: &[f32]| {
             let [mut left, mut right] = [[0.0; BLOCK]; EARS];
-            heard.hear(sound, Vec3::X, &mut bench, &mut [&mut left, &mut right]);
+            heard.hear(
+                sound,
+                Vec3::X,
+                false,
+                &mut bench,
+                &mut [&mut left, &mut right],
+            );
             heard.rests()
         };
         assert!(!hear(&tone(400.0, 0.1)[..BLOCK]));

@@ -31,8 +31,8 @@ use super::displays::DisplayLadder;
 use super::look::{get as settings_look, page as page_look};
 use super::preset::Preset;
 use super::{
-    BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
-    ReduceMotion, RenderScaleLevel, RubbleDetail, SaveSettings, SaveStatus, Settings,
+    AudioOutput, BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget,
+    PresentCaps, ReduceMotion, RenderScaleLevel, RubbleDetail, SaveSettings, SaveStatus, Settings,
     ShadowCascades, ShadowDistance, ShadowResolution, SmokeDetail, SoundDeviceMissing,
     TrackPrintRange, TrackPrintRelief, VsyncMode, WindowModeSetting,
 };
@@ -82,7 +82,7 @@ impl Tab {
 }
 
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
-const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO: display and graphics. SOUND: volume and ringing. \
+const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO: display and graphics. SOUND: volume, output and ringing. \
      CONTROLS: mouse speed. GAMEPLAY: pen cam, kill cam, reduced motion and debug panel.";
 
 /// VOLUME's hint while there is no device to hear it on.
@@ -128,6 +128,8 @@ enum Row {
     ReticleSize,
     /// See `settings::VolumePercent`.
     Volume,
+    /// See `settings::AudioOutput`.
+    AudioOutput,
     /// See `Settings::ringing`.
     Ringing,
     /// See `Settings::camera_mouse_speed`.
@@ -151,7 +153,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 26] = [
+    const ORDER: [Row; 27] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -173,6 +175,7 @@ impl Row {
         Row::UiScale,
         Row::ReticleSize,
         Row::Volume,
+        Row::AudioOutput,
         Row::Ringing,
         Row::CameraMouseSpeed,
         Row::SightMouseSpeed,
@@ -204,7 +207,7 @@ impl Row {
             | Row::FrameCap
             | Row::UiScale
             | Row::ReticleSize => Tab::Video,
-            Row::Volume | Row::Ringing => Tab::Sound,
+            Row::Volume | Row::AudioOutput | Row::Ringing => Tab::Sound,
             Row::CameraMouseSpeed | Row::SightMouseSpeed => Tab::Controls,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
@@ -234,6 +237,7 @@ impl Row {
             Row::UiScale => "UI SCALE",
             Row::ReticleSize => "RETICLE SIZE",
             Row::Volume => "VOLUME",
+            Row::AudioOutput => "AUDIO OUTPUT",
             Row::Ringing => "RINGING EARS",
             Row::CameraMouseSpeed => "CAMERA MOUSE SPEED",
             Row::SightMouseSpeed => "SIGHT MOUSE SPEED",
@@ -326,6 +330,10 @@ impl Row {
                  In the gunner's sight they always go round the glass."
             }
             Row::Volume => "How loud the whole game is. 0% is silent.",
+            Row::AudioOutput => {
+                "HEADPHONES: every sound from its own side, behind and above you too. \
+                 SPEAKERS: from the left or the right only."
+            }
             Row::Ringing => {
                 "How loud your ears ring after a big gun fires close by. 0% is no ringing at all."
             }
@@ -432,6 +440,7 @@ impl Row {
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
+            Row::AudioOutput => settings.audio_output.label().to_string(),
             Row::ReduceMotion => settings.reduce_motion.label().to_string(),
         }
     }
@@ -496,6 +505,9 @@ impl Row {
             Row::Volume => {
                 let volume = &mut settings.volume.0;
                 *volume = settings_look().volume.stepped(*volume, delta);
+            }
+            Row::AudioOutput => {
+                settings.audio_output = step_in(&AudioOutput::ORDER, settings.audio_output, delta);
             }
             Row::Ringing => {
                 let ringing = &mut settings.ringing.0;
@@ -1897,6 +1909,7 @@ mod tests {
                         }
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
+                        Row::AudioOutput => AudioOutput::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
                         Row::DebugPanel => DebugPanel::ORDER.len(),
                     };

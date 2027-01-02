@@ -144,6 +144,8 @@ Chosen on a page with three ways to hear the same battle. The owner: "the direct
 - **No clear copies off the ground or a wall.** Each came through the head from its own side, and against the straight sound it swung a steady tone by 28 dB in one turn of the camera; without them the tone stays level (MEASURED on the page). That was the "weird effect", and it was plainest on an idling tank. The soft tail behind a shot is no such copy: it goes past the head, in both channels as it was recorded.
 - **Not the library's own** (`hrtf`): its filters hold the delay between the ears within them, and a blend of two such filters is a comb, heard whenever anything turns; and it can hear no two sounds as one.
 - A filter and its delay change over one block of sound (10.7 ms), and a sound goes round to where it is told within about 12 ms: a flick of the mouse makes no step.
+- **What lies within a degree to the ear is one sound.** The parts of a tank that the sharpest ears cannot tell apart (Mills, 1958) are summed before the head, and part again past two degrees: a tank far off costs one way through the head, a near one as many as it has places.
+- **Speakers:** both ears hear both of them, past the player's own head, so another head in front of it is wrong. The setting "Audio output" has headphones from the start; for speakers the same places are told by level alone, between the two.
 
 ## Where a sound is made
 

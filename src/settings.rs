@@ -803,6 +803,31 @@ impl PenCamCorner {
     }
 }
 
+/// What the player hears the game through: a sound at each ear alone, or two speakers that both ears
+/// hear. Read by `sfx::hearing`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) enum AudioOutput {
+    Headphones,
+    Speakers,
+}
+
+impl Default for AudioOutput {
+    fn default() -> Self {
+        look::get().defaults.audio_output.0
+    }
+}
+
+impl AudioOutput {
+    pub(crate) const ORDER: [AudioOutput; 2] = [AudioOutput::Headphones, AudioOutput::Speakers];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            AudioOutput::Headphones => "HEADPHONES",
+            AudioOutput::Speakers => "SPEAKERS",
+        }
+    }
+}
+
 /// Whether the player's own knockout by a recorded shot plays the kill cam before the death screen.
 /// Off, the death screen comes at once, the killer card still naming what the record names. Read by
 /// `damage_cam::pen_cam::game::killcam`.
@@ -1613,6 +1638,9 @@ pub(crate) struct Settings {
     /// See [`VolumePercent`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) volume: VolumePercent,
+    /// See [`AudioOutput`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) audio_output: AudioOutput,
     /// The ringing in the player's ears after a loud shot, under `volume`.
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) ringing: VolumePercent,
@@ -1663,6 +1691,7 @@ impl Default for Settings {
             ui_scale: UiScalePercent::default(),
             reticle_size: ReticleSizePercent::default(),
             volume: VolumePercent::default(),
+            audio_output: AudioOutput::default(),
             ringing: VolumePercent::default(),
             camera_mouse_speed: MouseSpeedPercent::default(),
             sight_mouse_speed: MouseSpeedPercent::default(),
@@ -3951,6 +3980,7 @@ mod tests {
         assert!(is_default(&settings.frame_cap));
         assert!(is_default(&settings.ui_scale));
         assert!(is_default(&settings.volume));
+        assert!(is_default(&settings.audio_output));
         assert!(is_default(&settings.ringing));
         assert!(is_default(&settings.camera_mouse_speed));
         assert!(is_default(&settings.sight_mouse_speed));

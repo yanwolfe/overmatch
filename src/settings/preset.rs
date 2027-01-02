@@ -196,8 +196,8 @@ fn step_tier(tier: Preset, delta: i32) -> Preset {
 mod tests {
     use super::*;
     use crate::settings::{
-        DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, PenCamCorner,
-        ReduceMotion, ReticleSizePercent, UiScalePercent, VolumePercent, VsyncMode,
+        AudioOutput, DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent,
+        PenCamCorner, ReduceMotion, ReticleSizePercent, UiScalePercent, VolumePercent, VsyncMode,
         WindowModeSetting,
     };
 
@@ -212,6 +212,7 @@ mod tests {
             ui_scale: UiScalePercent(125),
             reticle_size: ReticleSizePercent(150),
             volume: VolumePercent(40),
+            audio_output: AudioOutput::Speakers,
             ringing: VolumePercent(30),
             camera_mouse_speed: MouseSpeedPercent(60),
             sight_mouse_speed: MouseSpeedPercent(150),

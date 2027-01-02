@@ -1,7 +1,7 @@
 //! What arrives at the player's two ears, and from which side: a [`PlacedNode`] for each sound that
 //! has a place in the world, and a [`TankNode`] for all that one tank makes as long as it lives.
-//! [`Ears`] says where the ears are. The design is `.agents/docs/design/sound.md`, "The place around
-//! you".
+//! [`Ears`] says where the ears are. The design is `.agents/docs/design/sound.md`, "The place
+//! around you".
 
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::marker::PhantomData;
@@ -32,6 +32,7 @@ use super::synth::{goes, passes, rate};
 use super::tracks::{self, synth::TracksNode};
 use super::turret::{self, synth::TurretNode};
 use crate::kind::Kind;
+use crate::settings::{AudioOutput, Settings};
 use crate::sight::SightMode;
 use crate::tank::{Controlled, Rig, SimParts, controlled_one};
 
@@ -101,7 +102,7 @@ impl Glides {
 }
 
 /// Each of `samples` with what a level that goes from one of `levels` to the other is there.
-fn along(samples: &[f32], [from, to]: [f32; 2]) -> impl Iterator<Item = (f32, f32)> {
+pub(super) fn along(samples: &[f32], [from, to]: [f32; 2]) -> impl Iterator<Item = (f32, f32)> {
     let grows = (to - from) / samples.len() as f32;
     (samples.iter().enumerate()).map(move |(n, sample)| (*sample, from + grows * n as f32))
 }
@@ -130,6 +131,8 @@ pub(super) struct PlacedNode {
     falls: f32,
     /// It has no place: both channels of its recording as they were made, one for each ear.
     around: bool,
+    /// See [`AudioOutput`].
+    speakers: bool,
 }
 
 impl PlacedNode {
@@ -152,12 +155,13 @@ pub(super) fn around() -> PlacedNode {
         near_m: 1.0,
         falls: 0.0,
         around: true,
+        speakers: false,
     }
 }
 
-/// From a place in the world, falling as distance to the power `falls` from `near_m` on. A recording
-/// in two channels is heard by its first alone: one place has one sound, and the sum of two that were
-/// made apart is thinner than either.
+/// From a place in the world, falling as distance to the power `falls` from `near_m` on. A
+/// recording in two channels is heard by its first alone: one place has one sound, and the sum of
+/// two that were made apart is thinner than either.
 pub(super) fn placed(near_m: f32, falls: f32) -> PlacedNode {
     PlacedNode {
         near_m,
@@ -176,6 +180,7 @@ impl Default for PlacedNode {
 
 fn place_sounds(
     ears: Ears,
+    settings: Res<Settings>,
     mut sounds: Query<(&mut PlacedNode, AnyOf<(&GlobalTransform, &EffectOf)>)>,
     places: Query<&GlobalTransform>,
 ) {
@@ -189,6 +194,7 @@ fn place_sounds(
             .expect("a sound that is placed stands somewhere")
             .translation();
         sound.from = faces.inverse() * (at - ears);
+        sound.speakers = settings.audio_output == AudioOutput::Speakers;
     }
 }
 
@@ -224,8 +230,8 @@ impl AudioNode for PlacedNode {
     }
 }
 
-/// What a sound has of its own from block to block. The next one that is heard through the same node
-/// has nothing of it.
+/// What a sound has of its own from block to block. The next one that is heard through the same
+/// node has nothing of it.
 #[derive(Default)]
 struct Voice {
     level: Glides,
@@ -308,6 +314,7 @@ impl AudioNodeProcessor for Placed {
             (voice.head.get_or_insert_with(|| head::Heard::new(toward))).hear(
                 alone,
                 toward,
+                node.speakers,
                 &mut self.bench,
                 &mut ears,
             );
@@ -397,6 +404,7 @@ pub(super) fn stand<N: Makes>(node: N, (tank, aboard): (Entity, &Aboard), comman
 
 fn place_tanks(
     ears: Ears,
+    settings: Res<Settings>,
     view: Res<SightMode>,
     tanks: Query<(&GlobalTransform, &Aboard, &Rig, Has<Controlled>)>,
     parts: Query<&GlobalTransform>,
@@ -410,6 +418,7 @@ fn place_tanks(
         let turned = faces.inverse() * turned;
         (node.at, node.right, node.up) = (hears(at), turned * Vec3::X, turned * Vec3::Y);
         (node.own, node.inside) = (own, *view == SightMode::Gunner);
+        node.speakers = settings.audio_output == AudioOutput::Speakers;
         // Wherever the turret is, on its tank or off it.
         let turret = (parts.get(rig.turret)).expect("a launched turret goes when its tank goes");
         node.traverse_gear = hears(turret.transform_point(aboard.traverse_gear));
@@ -432,6 +441,8 @@ pub(super) struct TankNode {
     own: bool,
     /// The player sits in a tank.
     inside: bool,
+    /// See [`AudioOutput`].
+    speakers: bool,
 }
 
 impl TankNode {
@@ -448,6 +459,7 @@ impl TankNode {
             traverse_gear: Vec3::ZERO,
             own: false,
             inside: false,
+            speakers: false,
         }
     }
 
@@ -482,12 +494,12 @@ impl AudioNode for TankNode {
     }
 }
 
-/// Resolution: parts nearer to each other than the first of these, as the ear sees them, go through the head
-/// as one sound, and part again past the second, as cosines. The sharpest ears tell two places straight
-/// ahead apart from about 1 degree on, and at the side far less (A. W. Mills, "On the minimum audible
-/// angle", 1958, https://doi.org/10.1121/1.1909553). A way through the head costs more than all else that is
-/// done to a part. Between 1 and 2 degrees what has joined stays, or a tank that trembles on its springs
-/// would part and join all the time.
+/// Resolution: parts nearer to each other than the first of these, as the ear sees them, go through
+/// the head as one sound, and part again past the second, as cosines. The sharpest ears tell two
+/// places straight ahead apart from about 1 degree on, and at the side far less (A. W. Mills, "On
+/// the minimum audible angle", 1958, https://doi.org/10.1121/1.1909553). A way through the head
+/// costs more than all else that is done to a part. Between 1 and 2 degrees what has joined stays,
+/// or a tank that trembles on its springs would part and join all the time.
 const JOINS: f32 = 0.999_847_7;
 const PARTS_AGAIN: f32 = 0.999_390_8;
 
@@ -602,7 +614,7 @@ impl Tank {
             });
             // What is left of a way whose part has fallen silent ends where that was.
             let toward = leads.unwrap_or_else(|| head.toward());
-            head.hear(sum, toward, &mut self.bench, ears);
+            head.hear(sum, toward, self.node.speakers, &mut self.bench, ears);
             if !takes && head.rests() {
                 *way = None;
             }
@@ -610,8 +622,8 @@ impl Tank {
         any
     }
 
-    /// The way through the head of the `n`th part, `toward` which it is: its own, or that of one before it
-    /// that is as good as there.
+    /// The way through the head of the `n`th part, `toward` which it is: its own, or that of one
+    /// before it that is as good as there.
     fn way(&self, n: usize, toward: Vec3) -> usize {
         let apart = |lead: usize| {
             let part = self.parts[lead].as_ref()?;
@@ -623,8 +635,8 @@ impl Tank {
             .unwrap_or(n)
     }
 
-    /// Puts the `n`th part's `sound`, as it comes to the ears, in its place in `come`, and adds to what the
-    /// hull answers.
+    /// Puts the `n`th part's `sound`, as it comes to the ears, in its place in `come`, and adds to
+    /// what the hull answers.
     fn come(&mut self, n: usize, sound: &[f32], room: &mut [f32]) {
         let (law, air_dulls) = (&mix().engine, mix().air_dulls_hz_m.0.0);
         let frames = sound.len();
@@ -741,8 +753,8 @@ mod tests {
         })
     }
 
-    /// Where the parts of a tank that make a sound stand on it, by input: read from its sheet and its
-    /// model.
+    /// Where the parts of a tank that make a sound stand on it, by input: read from its sheet and
+    /// its model.
     fn due(kind: &Kind) -> Vec<(usize, Vec3)> {
         let (sheet, model) = (kind.sheet(), kind.body().geometry());
         let node = |name: &str| &model.nodes[model.by_name[name]];
@@ -794,9 +806,9 @@ mod tests {
     }
 
     /// EVERY SOUND THAT A TANK MAKES IS HEARD FROM THE PART THAT MAKES IT, from wherever the player
-    /// listens and whichever way the tank faces: the left bank from the left pipe, a squeak from its
-    /// own sprocket. What comes from nowhere is alike in both ears. Mutants: left and right swapped for
-    /// any of them, all of them in the tank's middle, a tank that does not turn.
+    /// listens and whichever way the tank faces: the left bank from the left pipe, a squeak from
+    /// its own sprocket. What comes from nowhere is alike in both ears. Mutants: left and right
+    /// swapped for any of them, all of them in the tank's middle, a tank that does not turn.
     #[test]
     fn each_sound_of_a_tank_is_heard_from_its_own_part() {
         // Fixture: about the tank and in it, and no two in line with any part.
@@ -820,7 +832,7 @@ mod tests {
                     let [left, right] = heard(node.clone(), input);
                     let (toward, mut bench) = (toward(turned * (place - at)), Bench::new(BLOCK));
                     let mut head = head::Heard::new(toward);
-                    let due = loud(|block, ears| head.hear(block, toward, &mut bench, ears));
+                    let due = loud(|block, ears| head.hear(block, toward, false, &mut bench, ears));
                     let (leans, ought) = (right / left, due[1] / due[0]);
                     assert!(
                         (leans / ought - 1.0).abs() < 0.01,
@@ -840,10 +852,11 @@ mod tests {
         }
     }
 
-    /// A TANK IS WHERE IT STANDS, FROM WHERE THE PLAYER STANDS AND FACES, and what turns its turret is
-    /// where the turret is, aside or off its tank. In the sight the player's ears are in the head of
-    /// whoever is at it, and face as the camera does. Mutants: a tank told upside down or by the
-    /// world's own directions, a turret's drive that stays with the hull, ears that stay at the camera.
+    /// A TANK IS WHERE IT STANDS, FROM WHERE THE PLAYER STANDS AND FACES, and what turns its turret
+    /// is where the turret is, aside or off its tank. In the sight the player's ears are in the
+    /// head of whoever is at it, and face as the camera does. Mutants: a tank told upside down or
+    /// by the world's own directions, a turret's drive that stays with the hull, ears that stay at
+    /// the camera.
     #[test]
     fn a_tank_is_heard_from_where_it_stands() {
         for kind in shipped_kinds() {
@@ -892,10 +905,10 @@ mod tests {
         }
     }
 
-    /// WHAT LIES TOGETHER TO THE EAR IS HEARD AS ONE SOUND, AND NOBODY HEARS IT JOIN OR PART: a tank far off
-    /// costs one way through the head, a near one many, and a tank that comes nearer makes no step in the
-    /// sound. Mutants: parts that join at once, or jump from way to way; one that joins what has joined
-    /// another; a tank whose parts never join.
+    /// WHAT LIES TOGETHER TO THE EAR IS HEARD AS ONE SOUND, AND NOBODY HEARS IT JOIN OR PART: a
+    /// tank far off costs one way through the head, a near one many, and a tank that comes nearer
+    /// makes no step in the sound. Mutants: parts that join at once, or jump from way to way; one
+    /// that joins what has joined another; a tank whose parts never join.
     #[test]
     fn what_lies_together_is_heard_as_one() {
         let kind = shipped_kinds().next().unwrap();
@@ -942,8 +955,8 @@ mod tests {
         );
     }
 
-    /// A part that has fallen silent costs nothing, and the tank's node sleeps with the last of them.
-    /// A mutant that keeps a part whose filters have run out.
+    /// A part that has fallen silent costs nothing, and the tank's node sleeps with the last of
+    /// them. A mutant that keeps a part whose filters have run out.
     #[test]
     fn a_silent_part_is_forgotten() {
         let kind = shipped_kinds().next().unwrap();
@@ -961,8 +974,8 @@ mod tests {
         assert!((0..blocks).any(|_| !sounds(&silence)));
     }
 
-    /// A RECORDING IN TWO CHANNELS IS ONE SOUND AT ITS PLACE, its first, and whole around the player.
-    /// Mutants: the sum of two channels, which is thinner than either.
+    /// A RECORDING IN TWO CHANNELS IS ONE SOUND AT ITS PLACE, its first, and whole around the
+    /// player. Mutants: the sum of two channels, which is thinner than either.
     #[test]
     fn a_place_has_one_channel() {
         let mut studio = Studio::new(100);

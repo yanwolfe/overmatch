@@ -430,10 +430,10 @@ pub(crate) fn save<'a>(
 pub(crate) mod tests {
     use super::*;
     use crate::settings::{
-        BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, MsaaLevel,
-        PenCamCorner, PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent,
-        RubbleDetail, ShadowCascades, ShadowDistance, ShadowResolution, SmokeDetail,
-        TrackPrintRange, TrackPrintRelief, UiScalePercent, VolumePercent, VsyncMode,
+        AudioOutput, BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam,
+        MouseSpeedPercent, MsaaLevel, PenCamCorner, PixelBudget, ReduceMotion, RenderScaleLevel,
+        ReticleSizePercent, RubbleDetail, ShadowCascades, ShadowDistance, ShadowResolution,
+        SmokeDetail, TrackPrintRange, TrackPrintRelief, UiScalePercent, VolumePercent, VsyncMode,
         WindowModeSetting,
     };
 
@@ -651,6 +651,7 @@ pub(crate) mod tests {
                 ui_scale: UiScalePercent(125),
                 reticle_size: ReticleSizePercent(125),
                 volume: VolumePercent(0),
+                audio_output: AudioOutput::Speakers,
                 ringing: VolumePercent(5),
                 camera_mouse_speed: MouseSpeedPercent(50),
                 sight_mouse_speed: MouseSpeedPercent(130),
@@ -915,6 +916,7 @@ pub(crate) mod tests {
             ui_scale: UiScalePercent(110),
             reticle_size: ReticleSizePercent(110),
             volume: VolumePercent(35),
+            audio_output: AudioOutput::Speakers,
             ringing: VolumePercent(15),
             camera_mouse_speed: MouseSpeedPercent(80),
             sight_mouse_speed: MouseSpeedPercent(70),
