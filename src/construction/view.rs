@@ -84,7 +84,7 @@ use super::breakage::{
 };
 use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
-use super::hole::{Hole, Solid};
+use super::hole::{self, Hole, Solid};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
@@ -1595,10 +1595,12 @@ impl Strips {
 /// two standing chunks, a dark strip along each edge of their shared face that lies on a bounding
 /// plane of the first chunk's element, where the crack opens to the element's surface, drawn
 /// where [`broken_mesh`] draws that edge ([`relief`]), and in a kind drawn in limbs along each edge
-/// where the wall between the two meets the bark. `None` when no crack shows.
+/// where the wall between the two meets the bark; and only where the `holes` of the two leave matter to
+/// part. `None` when no crack shows.
 pub(crate) fn crack_mesh(
     kind: &ConstructionKind,
     shape: &Shape,
+    holes: &[Vec<Hole>],
     look: &crate::vfx::ConstructionCracks,
 ) -> Option<Mesh> {
     let layout = &kind.layout;
@@ -1616,9 +1618,26 @@ pub(crate) fn crack_mesh(
         {
             continue;
         }
+        let mut gone = Vec::new();
+        for c in [joint.a, b] {
+            let Some(holes) = holes.get(c).filter(|holes| !holes.is_empty()) else {
+                continue;
+            };
+            let drawn: Vec<Vec3> = (cut.into_iter().flat_map(|cut| cut.drawn(c))).collect();
+            let solid = |hole: &Hole| hole.solid(kind.baked_centroid(c)).through(&drawn);
+            gone.extend(holes.iter().map(solid));
+        }
+        let mut add = |(p, q): (Vec3, Vec3), out: Vec3| {
+            let long = p.distance(q);
+            let way = (q - p) / long;
+            for left in hole::left(&gone, p, way, (0.0, f64::from(long))) {
+                let at = |end: hole::End| p + way * end.at as f32;
+                strips.add((at(left.enters), at(left.leaves)), out, look);
+            }
+        };
         if let Some(cut) = cut {
             for (edge, out) in cut.rims(joint.a, b) {
-                strips.add(edge, out, look);
+                add(edge, out);
             }
             continue;
         }
@@ -1645,7 +1664,7 @@ pub(crate) fn crack_mesh(
                     None => vec![p, q],
                 };
                 for pair in line.windows(2) {
-                    strips.add((pair[0], pair[1]), out, look);
+                    add((pair[0], pair[1]), out);
                 }
             }
         }
@@ -2079,7 +2098,8 @@ fn redraw(
                 sections: fresh,
             });
         }
-        let child = crack_mesh(kind, &shape, crate::vfx::construction_cracks())
+        let holes = holes.map_or(&[][..], |holes| &holes.0);
+        let child = crack_mesh(kind, &shape, holes, crate::vfx::construction_cracks())
             .zip(surfaces.look.as_ref())
             .map(|(cracks, look)| {
                 commands
@@ -2710,11 +2730,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The game's construction destruction view reads crack dimensions from their presentation
-    /// owner. Fixture: two unit cubes meet inside one element; scaling the owner's dimensions
-    /// must scale each strip's width and lift. A fixed width or standoff fails either choice.
-    #[test]
-    fn crack_geometry_reads_its_presentation_owner() {
+    /// Fixture: two unit cubes that met inside one element, the joint between them cracked.
+    fn parted_cubes() -> (ConstructionKind, Shape) {
         let mut kind = (*shipped_house()).clone();
         let layout = &mut kind.layout;
         layout.chunks = vec![0, 1];
@@ -2735,6 +2752,42 @@ pub(crate) mod tests {
         kind.dressing = Dressing::bare(&kind.layout).into();
         let mut shape = Shape::intact(&kind.layout);
         shape.cracked[0] = true;
+        (kind, shape)
+    }
+
+    /// A CRACK RUNS ONLY WHERE THERE IS WALL TO PART: none hangs in the opening a shell made across it.
+    /// Mutant: the strips drawn whole.
+    /// Fixture: an opening 40 cm wide through [`parted_cubes`], over the middle of their joint.
+    #[test]
+    fn no_crack_hangs_in_an_opening() {
+        let (kind, shape) = parted_cubes();
+        let opening = hole::Cut {
+            from: Vec3::new(1.0, 0.5, 0.0),
+            to: Vec3::new(1.0, 0.5, 1.0),
+            front: 0.2,
+            back: 0.2,
+            speed: 0.0,
+            burst: true,
+        };
+        let holes = [0, 1].map(|c| Vec::from_iter(opening.hole(kind.baked_centroid(c))));
+        let long = |holes: &[Vec<Hole>]| -> f32 {
+            let look = crate::vfx::construction_cracks();
+            let mesh = crack_mesh(&kind, &shape, holes, look).expect("the joint is cracked");
+            let positions = float3(&mesh, Mesh::ATTRIBUTE_POSITION);
+            let along = |strip: &[[f32; 3]]| Vec3::from(strip[0]).distance(strip[1].into());
+            positions.chunks(4).map(along).sum()
+        };
+        // DERIVED: the joint's edge is open 40 cm on each of the two faces the opening crosses.
+        let lost = long(&[]) - long(&holes);
+        assert!((lost - 0.8).abs() < 0.01, "{lost} m");
+    }
+
+    /// The game's construction destruction view reads crack dimensions from their presentation
+    /// owner: scaling the owner's dimensions must scale each strip's width and lift. A fixed width or
+    /// standoff fails either choice.
+    #[test]
+    fn crack_geometry_reads_its_presentation_owner() {
+        let (kind, shape) = parted_cubes();
         let owner = crate::vfx::construction_cracks();
         for scale in [0.5, 2.0] {
             let look = crate::vfx::ConstructionCracks {
@@ -2742,7 +2795,8 @@ pub(crate) mod tests {
                 standoff_m: owner.standoff_m * scale,
                 color_srgb: owner.color_srgb,
             };
-            let mesh = crack_mesh(&kind, &shape, &look).expect("the fixture opens surface cracks");
+            let mesh =
+                crack_mesh(&kind, &shape, &[], &look).expect("the fixture opens surface cracks");
             let positions = float3(&mesh, Mesh::ATTRIBUTE_POSITION);
             let normals = float3(&mesh, Mesh::ATTRIBUTE_NORMAL);
             let (quads, remainder) = positions.as_chunks::<4>();
