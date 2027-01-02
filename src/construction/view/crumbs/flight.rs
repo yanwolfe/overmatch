@@ -6,8 +6,8 @@
 //! each step ends where a corner first meets something ([`Scene::goes`]).
 //! The law and the page it was judged on: `.agents/scratch/crushed-rubble-into-the-game-2027-01-01.md`.
 //!
-//! Shards pass through each other, and lumps through the bits at rest that they come down on, which then give
-//! way to their bricks ([`super::bodies`]).
+//! What it passes through all the same: [`super::stack`]. Lumps ([`super::bodies`]) go through bits at rest, which
+//! are then let go ([`super::held`]) and are put out of their bricks.
 
 use bevy::prelude::*;
 
@@ -101,10 +101,10 @@ pub(super) fn settles_s(free: f32) -> f32 {
 }
 
 /// A corner of a bit that stands in something.
-struct Contact {
+pub(super) struct Contact {
     /// From the bit's middle.
-    from: Vec3,
-    normal: Vec3,
+    pub(super) from: Vec3,
+    pub(super) normal: Vec3,
     deep: f32,
     /// How what it stands in moves there.
     under: Vec3,
@@ -133,7 +133,7 @@ impl Contact {
 }
 
 /// What is near a bit that moves: the chunks, the normal of the ground if that is, and other bits.
-type Near<'a> = (&'a [(usize, usize)], Option<Vec3>, &'a [Other]);
+pub(super) type Near<'a> = (&'a [(usize, usize)], Option<Vec3>, &'a [Other]);
 
 /// How near a face the middle of a bit at rest may lie, its least half side `half`, m: one that is nearer has
 /// been moved onto.
@@ -205,10 +205,12 @@ impl Scene<'_> {
                 continue;
             }
             let grounded = contacts.iter().any(|contact| contact.on == Footing::Floor);
-            let bears = |contact: &Contact| contact.normal.y < -BEARING_COS;
             let covered = crumb.at.y + reach < self.floor.height_at(crumb.at.xz());
-            if covered || (grounded && contacts.iter().any(bears)) {
-                crumb.place = Place::Lost; // Rubble ran over it, or a piece came down on it.
+            // A piece came down on it, with no way out from under that: none found, where it is late.
+            let stuck = grounded || (late && contacts.iter().any(Contact::sticks));
+            let pressed = |contact: &Contact| contact.normal.y < -BEARING_COS;
+            if covered || (stuck && contacts.iter().any(pressed)) {
+                crumb.place = Place::Lost;
                 return struck;
             }
             for contact in contacts.iter().filter(|contact| contact.came < -BLOW_M_S) {
@@ -227,10 +229,15 @@ impl Scene<'_> {
             if !calm {
                 flight.calm_s = 0.0;
             }
-            // It rests in no other, and on none that may still go; but two do not each wait for the other for ever.
+            // It rests in no other, and on none that goes; but two loose ones do not wait for each other for ever.
             let waits = |contact: &Contact| {
-                let bears = contact.moves() && contact.normal.y > BEARING_COS;
-                contact.sticks() || bears && !late
+                let bears = contact.normal.y > BEARING_COS;
+                let goes = match contact.on {
+                    Footing::Floor | Footing::Chunk(..) => false,
+                    Footing::Moving(_) => !late,
+                    Footing::Held(_) => true,
+                };
+                contact.sticks() || bears && goes
             };
             if borne && (flight.calm_s > CALM_S || late) && !contacts.iter().any(waits) {
                 self.rest(crumb, &contacts);
@@ -262,7 +269,7 @@ impl Scene<'_> {
     }
 
     /// The normal of the ground under `crumb`, where it may meet that within `way` m.
-    fn lies(&self, crumb: &Crumb, way: f32) -> Option<Vec3> {
+    pub(super) fn lies(&self, crumb: &Crumb, way: f32) -> Option<Vec3> {
         let height = |at: Vec2| self.floor.height_at(at);
         let over = crumb.at.y - height(crumb.at.xz());
         // The ground may come up to meet it as fast as it goes.
@@ -318,7 +325,12 @@ impl Scene<'_> {
     }
 
     /// Where `crumb` stands in something near.
-    fn contacts(&self, crumb: &Crumb, flight: Flight, (near, lies, others): Near) -> Vec<Contact> {
+    pub(super) fn contacts(
+        &self,
+        crumb: &Crumb,
+        flight: Flight,
+        (near, lies, others): Near,
+    ) -> Vec<Contact> {
         let reach = crumb.half.length();
         let corners = corners(crumb.half, crumb.turn);
         let mut contacts = Vec::new();

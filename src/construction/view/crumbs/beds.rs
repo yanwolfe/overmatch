@@ -9,7 +9,8 @@ use bevy::prelude::*;
 use super::bodies::Body;
 use super::draw::Records;
 use super::fine::Floor;
-use super::flight::{Flight, RESTS_M};
+use super::flight::Flight;
+use super::held::Doubts;
 use super::matter::Budget;
 use super::stack::Other;
 use super::{Crumb, Laid, Part, Place};
@@ -71,7 +72,7 @@ impl Bed {
     fn of(crumb: &Crumb) -> Option<Self> {
         match crumb.place {
             Place::Air(_) => Some(Self::Air),
-            Place::Melting(_) => Some(Self::Melting),
+            Place::Melting { .. } => Some(Self::Melting),
             Place::Part(part) => Some(Self::Body(part.body)),
             Place::On(rest) => Some(Self::Chunk(rest.site, rest.chunk)),
             Place::Ground(_) => Some(Self::Ground(square(crumb.at))),
@@ -102,9 +103,11 @@ pub(super) struct Crumbs {
     /// A lost one's place is the next one's.
     pub(super) all: Vec<Crumb>,
     lost: Vec<usize>,
-    /// The index of each crumb something carries, once, under that. [`Self::wake`] hands it out, and
-    /// whoever took it files it again.
+    /// The index of each crumb something carries, once, under that: at any time, so that whoever looks for what lies
+    /// somewhere finds it.
     beds: HashMap<Bed, Vec<usize>>,
+    /// The bricks that may no longer be held.
+    pub(super) doubts: Doubts,
     pub(super) records: Records,
     /// The longest half side of any crumb shed, m.
     pub(super) reach: f32,
@@ -131,23 +134,23 @@ impl Crumbs {
 
     /// How many `bed` carries.
     pub(super) fn on(&self, bed: Bed) -> usize {
-        self.beds.get(&bed).map_or(0, Vec::len)
+        self.carried(bed).len()
     }
 
     /// How many more `budget` has room for.
     pub(super) fn room(&self, budget: &Budget) -> usize {
-        budget.bits().saturating_sub(self.count())
+        budget.bits.saturating_sub(self.count())
     }
 
     /// And how many of those are owed to no one.
     pub(super) fn spare(&self, budget: &Budget) -> usize {
-        (self.room(budget)).saturating_sub(budget.bits() / 8 * OWED)
+        (self.room(budget)).saturating_sub(budget.bits / 8 * OWED)
     }
 
     /// Whether a bed of `more` bits, `away` m from the eye, is laid: where it may stay, or else would be missed
     /// more than what lies somewhere at rest, which then sinks for it.
     pub(super) fn lays(&self, more: usize, away: f32, budget: &Budget) -> bool {
-        let stays = self.count() + more <= budget.bits() / 8 * AT_REST;
+        let stays = self.count() + more <= budget.bits / 8 * AT_REST;
         more <= self.spare(budget) && (stays || spared(away, 0.0, true) < self.least)
     }
 
@@ -174,7 +177,7 @@ impl Crumbs {
     fn bed_of(&self, node: IVec2) -> impl Iterator<Item = usize> {
         let at = (node.as_vec2() * NODE).extend(0.0).xzy();
         (Bed::squares(Bed::Laid, at, NODE / 2.0))
-            .flat_map(|bed| self.beds.get(&bed).into_iter().flatten().copied())
+            .flat_map(|bed| self.carried(bed).iter().copied())
             .filter(move |&i| matches!(self.all[i].place, Place::Laid(laid) if laid.node == node))
     }
 
@@ -195,11 +198,9 @@ impl Crumbs {
         self.lost.push(i);
     }
 
-    /// Move `bed`'s crumbs into `awake`, each to be filed again.
-    pub(super) fn wake(&mut self, bed: Bed, awake: &mut Vec<usize>) {
-        if let Some(lying) = self.beds.get_mut(&bed) {
-            awake.append(lying);
-        }
+    /// Those `bed` carries.
+    pub(super) fn carried(&self, bed: Bed) -> &[usize] {
+        self.beds.get(&bed).map_or(&[], Vec::as_slice)
     }
 
     /// The bits `beds` carry that others lie on, as far as they reach `within` m of `at`.
@@ -208,77 +209,64 @@ impl Crumbs {
         beds: impl Iterator<Item = Bed>,
         (at, within): (Vec3, f32),
     ) -> impl Iterator<Item = (usize, Other)> {
-        beds.flat_map(move |bed| self.beds.get(&bed).into_iter().flatten())
+        beds.flat_map(move |bed| self.carried(bed))
             .map(move |&i| (i, &self.all[i]))
             .filter(move |(_, crumb)| crumb.at.distance(at) < within + crumb.half.length())
             .filter_map(|(i, crumb)| Some((i, Other::at_rest(crumb)?)))
     }
 
-    /// The bits `body` holds.
-    pub(super) fn held_by(&self, body: &Body) -> &[usize] {
-        (self.beds.get(&Bed::Body(body.id))).map_or(&[], Vec::as_slice)
+    /// Crumb `i` is as `now` from here on, under what carries that. One that leaves where it may have held others puts
+    /// those in doubt.
+    pub(super) fn put(&mut self, i: usize, now: Crumb) {
+        let bed = Bed::of(&self.all[i]);
+        if bed == Bed::of(&now) {
+            self.all[i] = now;
+            self.redraw(i);
+            return;
+        }
+        self.doubts.about(&self.all[i]);
+        self.unfile(i);
+        self.all[i] = now;
+        self.redraw(i);
+        self.file(i);
     }
 
-    /// Lets go of what `beds` carry that lay over one gone from `at`, which reached so far from there, m: it
-    /// comes to rest again where it is held.
-    pub(super) fn let_fall(&mut self, beds: impl Iterator<Item = Bed>, (at, reach): (Vec3, f32)) {
-        let over = (self.lying(beds, (at, reach)))
-            .map(|(i, _)| i)
-            .filter(|&i| self.all[i].at.y > at.y)
-            .collect();
-        self.let_go(over);
+    /// The fine rubble has come up over crumb `i`, which is drawn no more. That bears what lay on it in its place, so
+    /// nothing is in doubt.
+    pub(super) fn cover(&mut self, i: usize) {
+        self.unfile(i);
+        self.all[i].place = Place::Lost;
+        self.file(i);
     }
 
-    /// Lets go of what `beds` carry that lay on `body`, which moved in these `dt` s, or that it came to stand in.
-    pub(super) fn give_way(&mut self, beds: impl Iterator<Item = Bed>, body: &Body, dt: f32) {
-        let about = (body.drawn.translation.into(), body.reach());
-        let held: Vec<Other> = (self.held_by(body).iter())
-            .filter_map(|&i| Other::held(&self.all[i], body))
-            .collect();
-        let met = (self.lying(beds, about))
-            .map(|(i, _)| i)
-            .filter(|&i| held.iter().any(|brick| brick.nears(&self.all[i], dt)))
-            .collect();
-        self.let_go(met);
-    }
-
-    /// Lets go of those of `lifted` that came to stand in another at rest: the floor rose more under the one than
-    /// under the other.
-    pub(super) fn lift_apart(&mut self, lifted: &[usize]) {
-        let stuck = (lifted.iter().copied())
-            .filter(|&i| {
-                let crumb = &self.all[i];
-                let Some(own) = Other::at_rest(crumb) else {
-                    return false;
-                };
-                let (at, reach) = (crumb.at, crumb.half.length());
-                let beds = Bed::squares(Bed::Ground, at, reach + self.reach);
-                (self.lying(beds, (at, reach))).any(|(k, other)| {
-                    // The shorter way apart of the two: neither goes down.
-                    let its = own.deep(&self.all[k], (self.all[k].at, self.all[k].turn), 0.0);
-                    k != i && other.deep(crumb, (at, crumb.turn), 0.0).min(its) > RESTS_M
-                })
-            })
-            .collect();
-        self.let_go(stuck);
-    }
-
-    /// These, at rest, move by themselves from now on, and so does what lies on them: one at rest over one that moves
-    /// would be met as what that lies under.
-    fn let_go(&mut self, mut lying: Vec<usize>) {
-        while let Some(i) = lying.pop() {
-            let Some(other) = Other::at_rest(&self.all[i]) else {
-                continue; // It lay on two of them.
-            };
-            let (at, reach) = (self.all[i].at, self.all[i].half.length());
-            let own = Bed::of(&self.all[i]).filter(|bed| matches!(bed, Bed::Chunk(..)));
-            let beds = Bed::squares(Bed::Ground, at, reach + self.reach).chain(own);
-            let over = (self.lying(beds, (at, reach)))
-                .map(|(k, _)| k)
-                .filter(|&k| self.all[k].at.y > at.y && other.nears(&self.all[k], 0.0));
-            lying.extend(over);
-            self.unfile(i);
-            self.all[i].place = Place::falling(Vec3::ZERO);
+    /// Moves what `bed` carries as that went, each as it `goes`. What touched those that leave it is in doubt, and if
+    /// it `strays` ([`super::held::strays`]) whatever touched any of them or does now.
+    pub(super) fn carry(&mut self, bed: Bed, strays: bool, mut goes: impl FnMut(&mut Crumb)) {
+        let Some(mut own) = self.beds.remove(&bed) else {
+            return;
+        };
+        let mut left = Vec::new();
+        own.retain(|&i| {
+            let crumb = &mut self.all[i];
+            let was = Other::stood(crumb);
+            goes(crumb);
+            let stays = Bed::of(crumb) == Some(bed);
+            if strays || !stays {
+                self.doubts.place(was);
+            }
+            if strays {
+                self.doubts.about(crumb);
+            }
+            if let Some(record) = crumb.record {
+                self.records.redraw(record);
+            }
+            if !stays {
+                left.push(i);
+            }
+            stays
+        });
+        self.beds.insert(bed, own);
+        for i in left {
             self.file(i);
         }
     }
@@ -287,24 +275,6 @@ impl Crumbs {
     pub(super) fn redraw(&mut self, i: usize) {
         if let Some(record) = self.all[i].record {
             self.records.redraw(record);
-        }
-    }
-
-    /// Move `body`'s bricks with it.
-    pub(super) fn carry(&mut self, body: &Body) {
-        let bed = Bed::Body(body.id);
-        let own = self.beds.remove(&bed).unwrap_or_default();
-        for &i in &own {
-            let crumb = &mut self.all[i];
-            let Place::Part(part) = crumb.place else {
-                unreachable!("only its own bricks are filed under a body");
-            };
-            crumb.at = body.drawn * part.at;
-            crumb.turn = body.drawn.rotation * part.turn;
-            self.redraw(i);
-        }
-        if !own.is_empty() {
-            self.beds.insert(bed, own);
         }
     }
 
@@ -317,6 +287,7 @@ impl Crumbs {
     ) {
         for i in self.beds.remove(&Bed::Body(body.id)).unwrap_or_default() {
             let crumb = &mut self.all[i];
+            self.doubts.about(crumb);
             let brick = matches!(crumb.place, Place::Part(Part { brick: true, .. }));
             crumb.place = if brick && crumb.at.y > floor.height_at(crumb.at.xz()) {
                 Place::Air(leaves(crumb))
@@ -332,6 +303,7 @@ impl Crumbs {
     /// What `bed` carries is drawn no more.
     pub(super) fn hide(&mut self, bed: Bed) {
         for i in self.beds.remove(&bed).unwrap_or_default() {
+            self.doubts.about(&self.all[i]);
             self.all[i].place = Place::Lost;
             self.file(i);
         }
@@ -357,7 +329,7 @@ impl Crumbs {
             .all
             .iter()
             .enumerate()
-            .filter(|(_, crumb)| !matches!(crumb.place, Place::Melting(_) | Place::Lost))
+            .filter(|(_, crumb)| !matches!(crumb.place, Place::Melting { .. } | Place::Lost))
         {
             let laid = match crumb.place {
                 Place::Laid(laid) => Some(laid.node),
@@ -370,7 +342,7 @@ impl Crumbs {
             let spared = spared(crumb.at.distance(self.eye), age_s, laid.is_some());
             all.push((spared, i));
         }
-        let over = all.len().saturating_sub(budget.bits() / 8 * AT_REST);
+        let over = all.len().saturating_sub(budget.bits / 8 * AT_REST);
         let first = |a: &(f32, usize), b: &(f32, usize)| b.0.total_cmp(&a.0);
         if over > 0 {
             all.select_nth_unstable_by(over, first);
@@ -451,13 +423,14 @@ impl Crumbs {
 
     /// Lets crumb `i`, at rest, sink into the chunk that carries it, or the ground.
     pub(super) fn melt(&mut self, i: usize) {
-        self.unfile(i);
-        let crumb = &mut self.all[i];
-        crumb.place = Place::Melting(match crumb.place {
+        let mut crumb = self.all[i].clone();
+        let under = match crumb.place {
             Place::On(rest) => crumb.at.y - rest.off,
             _ => f32::NEG_INFINITY,
-        });
-        self.file(i);
+        };
+        let bears = !matches!(crumb.place, Place::Laid(_));
+        crumb.place = Place::Melting { under, bears };
+        self.put(i, crumb);
     }
 }
 
@@ -485,7 +458,7 @@ mod tests {
     }
 
     fn melting(crumb: &Crumb) -> bool {
-        matches!(crumb.place, Place::Melting(_))
+        matches!(crumb.place, Place::Melting { .. })
     }
 
     /// WHAT LIES FARTHEST SINKS WHILE THERE IS STILL ROOM, AND WHAT CAME LOOSE LAST DOES NOT. Mutants: one
@@ -496,7 +469,7 @@ mod tests {
         let budget = matter::budget(RubbleDetail::Low);
         let mut crumbs = Crumbs::default();
         // Fixture: a little less than there is room for, a hand apart, and the last few fresh and farthest.
-        let (fresh, all) = (10, budget.bits() - 100);
+        let (fresh, all) = (10, budget.bits - 100);
         for i in 0..all {
             if i == all - fresh {
                 crumbs.clock_s += 2.0 * FRESH_S;
@@ -507,7 +480,7 @@ mod tests {
         let melts: Vec<f32> = (crumbs.all.iter().filter(|crumb| melting(crumb)))
             .map(|crumb| crumb.at.x)
             .collect();
-        assert_eq!(melts.len(), all - budget.bits() / 8 * AT_REST - fresh);
+        assert_eq!(melts.len(), all - budget.bits / 8 * AT_REST - fresh);
         assert_eq!(crumbs.count(), all);
         let nearest = melts.iter().copied().fold(f32::INFINITY, f32::min);
         for crumb in &crumbs.all {
@@ -538,7 +511,7 @@ mod tests {
         let mut crumbs = Crumbs::default();
         // Fixture: for an hour half of what there is room for, loose, 15 m away, then as much at 100 m, of a
         // bed.
-        let half = budget.bits() / 2;
+        let half = budget.bits / 2;
         for _ in 0..half {
             lie(&mut crumbs, budget, 15.0, false);
         }
@@ -558,8 +531,8 @@ mod tests {
         let budget = matter::budget(RubbleDetail::Low);
         let mut crumbs = Crumbs::default();
         // Fixture: full, from 10 m away to as far again, every other one loose.
-        for i in 0..budget.bits() {
-            let away = 10.0 * (1.0 + i as f32 / budget.bits() as f32);
+        for i in 0..budget.bits {
+            let away = 10.0 * (1.0 + i as f32 / budget.bits as f32);
             lie(&mut crumbs, budget, away, i % 2 == 0);
         }
         crumbs.clock_s += 2.0 * FRESH_S;
@@ -576,8 +549,8 @@ mod tests {
             let budget = matter::budget(detail);
             let mut crumbs = Crumbs::default();
             // Fixture: full of beds of four bits, one at each node of a row that leads away from the eye.
-            let nodes = budget.bits() / 4;
-            for i in 0..budget.bits() {
+            let nodes = budget.bits / 4;
+            for i in 0..budget.bits {
                 lie(&mut crumbs, budget, (i / 4) as f32 * NODE, true);
             }
             crumbs.clock_s += 2.0 * FRESH_S;
@@ -586,7 +559,7 @@ mod tests {
             let first = nodes - bared.len();
             let farthest = (first..nodes).map(|x| IVec2::X * x as i32);
             assert!(bared.iter().copied().eq(farthest), "{detail:?}");
-            assert!(first * 4 <= budget.bits() / 8 * AT_REST, "{detail:?}");
+            assert!(first * 4 <= budget.bits / 8 * AT_REST, "{detail:?}");
             assert!(!crumbs.all.iter().any(melting), "{detail:?}");
             let again = crumbs.review(budget, |node| bared.contains(&node));
             assert!(again.is_empty(), "{detail:?}: {} more", again.len());
@@ -606,7 +579,7 @@ mod tests {
         let budget = matter::budget(RubbleDetail::Low);
         let mut crumbs = Crumbs::default();
         // Fixture: as many as may stay, loose, 20 m away.
-        for _ in 0..budget.bits() / 8 * AT_REST {
+        for _ in 0..budget.bits / 8 * AT_REST {
             assert!(crumbs.lays(1, 1000.0, budget));
             lie(&mut crumbs, budget, 20.0, false);
         }
@@ -616,6 +589,6 @@ mod tests {
         while crumbs.lays(1, 10.0, budget) {
             lie(&mut crumbs, budget, 10.0, true);
         }
-        assert_eq!(crumbs.room(budget), budget.bits() / 8 * OWED);
+        assert_eq!(crumbs.room(budget), budget.bits / 8 * OWED);
     }
 }

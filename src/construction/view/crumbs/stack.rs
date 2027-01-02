@@ -2,13 +2,17 @@
 //! only): each is a box, and one that moves is put out of another as out of anything else it comes down on
 //! ([`super::flight`]), so that bricks come to lie on each other. Of two that move the upper one yields, and where
 //! they stand beside each other both do.
+//!
+//! What a brick still passes through: shards and chips ([`STACKS`]), the bricks laid in the top of a mound
+//! ([`Place::Laid`]), and half-size pieces, which hold no bricks. One that lies on another stands up to
+//! [`super::flight::RESTS_M`] in it.
 
 use bevy::math::Mat3;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use smallvec::{SmallVec, smallvec};
 
-use super::beds::{Bed, Crumbs};
+use super::beds::{Bed, Crumbs, SINKS_M_S};
 use super::bodies::{Bodies, Body};
 use super::flight::Scene;
 use super::forms::Cut;
@@ -19,9 +23,6 @@ use crate::track::derive::G;
 /// Resolution: bits of less than this pass through each other: in a brick a shard shows as one beside it, and
 /// of them there are many times as many.
 const STACKS: Cut = Cut::Bat;
-
-/// Resolution: what lies on another is nearer to it than this, m.
-const NEARS_M: f32 = 0.01;
 
 /// Resolution: two edges meet where they part the boxes by less than this share of what the nearest side does: two
 /// bricks that lie flat on each other have edges that part them as well, and would rock on one point.
@@ -37,7 +38,7 @@ pub(super) enum Footing {
     Chunk(usize, usize),
     /// Nothing: it goes at this velocity itself, m/s.
     Moving(Vec3),
-    /// Nor does this one, but as the body does that holds it, which no bit moves.
+    /// Nor does this one, but as what takes it along, which no bit moves: its body, or what it sinks into.
     Held(Vec3),
 }
 
@@ -92,7 +93,7 @@ impl Crumb {
 impl Other {
     /// `crumb` at rest, where others may come to lie on it.
     pub(super) fn at_rest(crumb: &Crumb) -> Option<Self> {
-        Self::of(crumb).filter(|other| !matches!(other.on, Footing::Moving(_)))
+        Self::of(crumb).filter(|other| other.on.goes().is_none())
     }
 
     /// `crumb`, where others may meet it.
@@ -103,6 +104,7 @@ impl Other {
                 Place::Ground(_) => Footing::Floor,
                 Place::On(rest) => Footing::Chunk(rest.site, rest.chunk),
                 Place::Air(flight) => Footing::Moving(flight.velocity),
+                Place::Melting { bears: true, .. } => Footing::Held(Vec3::NEG_Y * SINKS_M_S),
                 _ => return None,
             },
         )
@@ -110,8 +112,18 @@ impl Other {
 
     /// `crumb`, a brick that `body` holds.
     pub(super) fn held(crumb: &Crumb, body: &Body) -> Option<Self> {
-        let moves = body.moving().then(|| body.velocity_at(crumb.at));
-        Self::on(crumb, moves.map_or(Footing::Floor, Footing::Held))
+        let goes = body.goes_at(crumb.at);
+        Self::on(crumb, goes.map_or(Footing::Floor, Footing::Held))
+    }
+
+    /// The place of `crumb`, where others may lie on it or against it.
+    pub(super) fn stood(crumb: &Crumb) -> Option<Self> {
+        let holds = match crumb.place {
+            Place::Ground(_) | Place::On(_) | Place::Part(_) => true,
+            Place::Melting { bears, .. } => bears,
+            Place::Laid(_) | Place::Air(_) | Place::Lost => false,
+        };
+        holds.then(|| Self::on(crumb, Footing::Floor)).flatten()
     }
 
     fn on(crumb: &Crumb, on: Footing) -> Option<Self> {
@@ -121,6 +133,36 @@ impl Other {
             half: crumb.half,
             on,
         })
+    }
+
+    /// It, so much wider on every side, m.
+    pub(super) fn grown(self, by: f32) -> Self {
+        Self {
+            half: self.half + by,
+            ..self
+        }
+    }
+
+    /// Its middle, and how far from there it reaches, m.
+    pub(super) fn about(&self) -> (Vec3, f32) {
+        (self.at, self.half.length())
+    }
+
+    /// Whether no corner of it and of a box of half sides `half` at `at` reaches the other: (a + b)² is at most
+    /// 2(a² + b²).
+    fn far_from(&self, at: Vec3, half: Vec3) -> bool {
+        at.distance_squared(self.at) > 2.0 * (self.half.length_squared() + half.length_squared())
+    }
+
+    /// How deep it and `crumb` stand in each other, the shortest way apart, m; 0 where they are clear.
+    pub(super) fn depth(&self, crumb: &Crumb) -> f32 {
+        if self.far_from(crumb.at, crumb.half) {
+            return 0.0;
+        }
+        (self.apart(crumb.at, crumb.turn, crumb.half))
+            .map(|(.., deep)| deep)
+            .fold(f32::INFINITY, f32::min)
+            .max(0.0)
     }
 
     /// How far it goes by itself in `dt` s.
@@ -183,9 +225,7 @@ impl Other {
 
     /// How the box of half sides `half` at `at`, turned by `turn`, stands in it, and the shortest way out but for down.
     fn overlap(&self, at: Vec3, turn: Quat, half: Vec3) -> Option<Overlap> {
-        // No corner of the one reaches the other: (a + b)² is at most 2(a² + b²).
-        let reach = self.half.length_squared() + half.length_squared();
-        if at.distance_squared(self.at) > 2.0 * reach {
+        if self.far_from(at, half) {
             return None;
         }
         let moves = matches!(self.on, Footing::Moving(_));
@@ -223,16 +263,6 @@ impl Other {
                 (deep + long) / rise.abs()
             })
             .fold(f32::INFINITY, f32::min)
-    }
-
-    /// Whether `crumb` touches it, or did `dt` s ago.
-    pub(super) fn nears(&self, crumb: &Crumb, dt: f32) -> bool {
-        let at_rest = Self {
-            on: Footing::Floor,
-            half: self.half + NEARS_M + self.went(dt).length(),
-            ..*self
-        };
-        (at_rest.overlap(crumb.at, crumb.turn, crumb.half)).is_some()
     }
 
     /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it `dt` s on, m; 0 beside it.
@@ -277,27 +307,25 @@ impl Other {
     }
 }
 
-/// The bits that move in a frame as they are at its start, and those that bodies hold, each with how far from its
-/// middle it may meet something, by what of the terrain they are over.
-pub(super) struct Moving {
+/// Bits as a frame finds them, each with how far from its middle it may meet something in that, by what of the
+/// terrain they are over.
+#[derive(Default)]
+pub(super) struct Boxes {
     over: HashMap<Bed, Vec<(usize, Other, f32)>>,
     /// The farthest of those, m.
     within: f32,
 }
 
-impl Moving {
-    /// Those of `awake`, and if there are any the bricks of `bodies`.
-    pub(super) fn of(crumbs: &Crumbs, awake: &[usize], bodies: &Bodies, scene: &Scene) -> Self {
-        let mut moving = Self {
-            over: HashMap::default(),
-            within: 0.0,
-        };
-        let all = &crumbs.all;
-        for &i in awake {
-            let Place::Air(flight) = &all[i].place else {
-                continue;
+impl Boxes {
+    /// Those that go by themselves, and if there are any those that sink.
+    pub(super) fn loose(crumbs: &Crumbs, scene: &Scene) -> Self {
+        let mut loose = Self::default();
+        for &i in crumbs.carried(Bed::Air) {
+            let crumb = &crumbs.all[i];
+            let Place::Air(flight) = &crumb.place else {
+                unreachable!("only what flies is filed under the air");
             };
-            let Some(mut other) = Other::of(&all[i]) else {
+            let Some(mut other) = Other::of(crumb) else {
                 continue;
             };
             if flight.touched_s == 0.0 {
@@ -305,22 +333,37 @@ impl Moving {
                 let falls = Vec3::Y * G * scene.step.dt / 2.0;
                 other.on = Footing::Moving(flight.velocity - falls);
             }
-            moving.add(i, other, scene.meets_within(&all[i], flight));
+            loose.add(i, other, scene.meets_within(crumb, flight));
         }
-        if moving.over.is_empty() {
-            return moving;
+        if loose.is_empty() {
+            return loose;
         }
+        for &i in crumbs.carried(Bed::Melting) {
+            if let Some(other) = Other::of(&crumbs.all[i]) {
+                let within = other.half.length() + other.went(scene.step.dt).length();
+                loose.add(i, other, within);
+            }
+        }
+        loose
+    }
+
+    /// The bricks of `bodies`, which have gone through this frame of `dt` s already: as they were before.
+    pub(super) fn held(crumbs: &Crumbs, bodies: &Bodies, dt: f32) -> Self {
+        let mut held = Self::default();
         for body in &bodies.all {
-            for &i in crumbs.held_by(body) {
-                if let Some(mut other) = Other::held(&all[i], body) {
-                    // It has gone through this frame already.
-                    let went = other.went(scene.step.dt);
+            for &i in crumbs.carried(Bed::Body(body.id)) {
+                if let Some(mut other) = Other::held(&crumbs.all[i], body) {
+                    let went = other.went(dt);
                     other.at -= went;
-                    moving.add(i, other, other.half.length() + went.length());
+                    held.add(i, other, other.half.length() + went.length());
                 }
             }
         }
-        moving
+        held
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.over.is_empty()
     }
 
     fn add(&mut self, i: usize, other: Other, within: f32) {
@@ -329,20 +372,16 @@ impl Moving {
         (self.over.entry(under).or_default()).push((i, other, within));
     }
 
-    /// Those but `own` that one may meet `within` m of `at`; one that has come to rest since as it lies now.
+    /// Those but `own` that one may meet `within` m of `at`.
     pub(super) fn about(
         &self,
-        all: &[Crumb],
         own: usize,
         (at, within): (Vec3, f32),
     ) -> impl Iterator<Item = Other> {
         (Bed::squares(Bed::Ground, at, within + self.within))
             .flat_map(|square| self.over.get(&square).into_iter().flatten())
             .filter(move |(i, other, reach)| *i != own && other.at.distance(at) < within + reach)
-            .filter_map(|&(i, other, _)| match all[i].place {
-                Place::Air(_) | Place::Part(_) => Some(other),
-                _ => Other::of(&all[i]),
-            })
+            .map(|&(_, other, _)| other)
     }
 }
 

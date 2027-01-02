@@ -43,27 +43,23 @@ pub(super) struct Limits {
     /// Lumps and half-size pieces that move, and that there are.
     pub(super) moving: usize,
     pub(super) kept: usize,
-    /// Bits in the air, or finding their rest.
-    pub(super) flying: usize,
+    /// How many bits may move, those in the lumps that do counted in: before no more are thrown than every break is
+    /// owed, before a lump comes off brick by brick, and before each is laid down as soon as it touches something.
+    pub(super) thrown: usize,
+    pub(super) lumped: usize,
+    pub(super) settling: usize,
 }
 
 /// What of it is drawn at once.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Budget {
-    /// Bits drawn in their near form, and in their far one.
+    /// How many bits there are, and how many of those are drawn in their near form.
+    pub(super) bits: usize,
     pub(super) near: usize,
-    pub(super) far: usize,
     /// The least a bit is that comes loose, and one of a mound's bed.
     pub(super) finest: Cut,
     pub(super) laid: Cut,
-}
-
-impl Budget {
-    /// How many bits there may be.
-    pub(super) fn bits(&self) -> usize {
-        self.near + self.far
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,10 +82,10 @@ impl Budgets {
 
     fn check(&self) -> Result<(), String> {
         for detail in RubbleDetail::ORDER {
-            let Budget { near, far, .. } = self.of(detail);
-            if [near, far].iter().any(|bits| *bits % BATCH != 0) {
+            let &Budget { bits, near, .. } = self.of(detail);
+            if [bits, near].iter().any(|bits| bits % BATCH != 0) || near > bits {
                 return Err(format!(
-                    "{FILE}: budget.{detail:?}: near and far are whole draws: multiples of {BATCH}"
+                    "{FILE}: budget.{detail:?}: bits, and near of those, are whole draws: multiples of {BATCH}"
                 ));
             }
         }

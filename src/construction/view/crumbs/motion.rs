@@ -19,6 +19,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 use super::bodies::Shape;
+use super::held;
 use super::loose::Bar;
 use super::matter::Matter;
 use crate::construction::ConstructionKind;
@@ -73,6 +74,9 @@ struct Drawn {
     by: Option<Entity>,
     /// Frames are not alike, so its speed is read over this one and not over whichever asks.
     moved: Step,
+    /// Where it was when what it may hold was last in doubt, and the frame that put that in doubt.
+    asked: Isometry3d,
+    strayed: Option<u32>,
     /// Spent: drawn nowhere. It keeps the pose it was last drawn at, and `last` the one before.
     gone: bool,
 }
@@ -97,6 +101,8 @@ impl Site {
             last: frame,
             by: None,
             moved: step,
+            asked: frame,
+            strayed: None,
             gone: false,
         };
         let spheres = (kind.layout.blocks.iter())
@@ -119,14 +125,22 @@ impl Site {
         if chunk.frame == frame && chunk.by == by && !chunk.gone {
             return;
         }
+        let (middle, reach) = own_sphere(&self.kind.layout.blocks[c]);
+        let strays = held::strays((chunk.asked, frame), middle, reach);
         *chunk = Drawn {
             frame,
             last: if chunk.by == by { chunk.frame } else { frame },
             by,
             moved: step,
+            asked: if strays { frame } else { chunk.asked },
+            strayed: if strays {
+                Some(step.now)
+            } else {
+                chunk.strayed
+            },
             gone: false,
         };
-        self.spheres[c] = sphere(&self.kind.layout.blocks[c], frame);
+        self.spheres[c] = (frame * middle, reach);
         self.moved = step.now;
     }
 
@@ -138,6 +152,7 @@ impl Site {
                 chunk.last = chunk.frame; // It had come to rest.
             }
             (chunk.gone, chunk.moved.now, self.moved) = (true, now, now);
+            chunk.strayed = Some(now);
         }
     }
 
@@ -185,8 +200,30 @@ impl Site {
             .map(|(c, _)| c)
     }
 
-    pub(super) fn chunk_moved(&self, c: usize, now: u32) -> bool {
+    fn chunk_moved(&self, c: usize, now: u32) -> bool {
         self.chunks[c].moved.now == now
+    }
+
+    /// Whether chunk `c` has gone so far in this frame, or is spent, that what it may hold is in doubt
+    /// ([`held::strays`]).
+    pub(super) fn strays(&self, c: usize, now: u32) -> bool {
+        self.chunks[c].strayed == Some(now)
+    }
+
+    /// The world sphere about chunk `c` as it was drawn a frame before `now` and as it is.
+    pub(super) fn swept(&self, c: usize, now: u32) -> (Vec3, f32) {
+        let (last, frame) = self.frames(c, now);
+        let (middle, reach) = own_sphere(&self.kind.layout.blocks[c]);
+        let (from, to) = (last * middle, frame * middle);
+        (from.midpoint(to), reach + from.distance(to) / 2.0)
+    }
+
+    /// How far outside chunk `c` world point `at` was at the least, as that was drawn a frame before `now` and as it
+    /// is, m.
+    pub(super) fn passed(&self, c: usize, at: Vec3, now: u32) -> f32 {
+        let (last, frame) = self.frames(c, now);
+        let block = &self.kind.layout.blocks[c];
+        outside(block, last, at).0.min(outside(block, frame, at).0)
     }
 
     pub(super) fn frame(&self, c: usize) -> Isometry3d {
@@ -207,13 +244,7 @@ impl Site {
     /// The face of chunk `c` that world point `at` lies nearest: how far outside it, m, negative
     /// within the hull, and its outward unit normal.
     pub(super) fn nearest(&self, c: usize, at: Vec3) -> (f32, Vec3) {
-        let frame = self.chunks[c].frame;
-        let at = Vec3::from(frame.inverse_transform_point(at));
-        let (gap, normal) = (self.kind.layout.blocks[c].planes.iter())
-            .map(|&(normal, offset)| (normal.dot(at) - offset, normal))
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .expect("a hull has faces");
-        (gap, frame.rotation * normal)
+        outside(&self.kind.layout.blocks[c], self.chunks[c].frame, at)
     }
 
     /// What share of the way from the first world point to the second it is before chunk `c` is entered by
@@ -284,10 +315,27 @@ impl Site {
     }
 }
 
-/// The world sphere about `block`'s box, drawn at `frame`.
-fn sphere(block: &Block, frame: Isometry3d) -> (Vec3, f32) {
+/// The sphere about `block`'s box, in its own frame.
+fn own_sphere(block: &Block) -> (Vec3, f32) {
     let middle = (block.min + block.max) / 2.0;
-    (frame * middle, (block.max - block.min).length() / 2.0)
+    (middle, (block.max - block.min).length() / 2.0)
+}
+
+/// That in the world, where `block` is drawn at `frame`.
+fn sphere(block: &Block, frame: Isometry3d) -> (Vec3, f32) {
+    let (middle, reach) = own_sphere(block);
+    (frame * middle, reach)
+}
+
+/// The face of `block`, drawn at `frame`, that world point `at` lies nearest: how far outside it, m, and its outward
+/// unit normal.
+fn outside(block: &Block, frame: Isometry3d, at: Vec3) -> (f32, Vec3) {
+    let at = Vec3::from(frame.inverse_transform_point(at));
+    let (gap, normal) = (block.planes.iter())
+        .map(|&(normal, offset)| (normal.dot(at) - offset, normal))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("a hull has faces");
+    (gap, frame.rotation * normal)
 }
 
 /// One running frame: its number and its length, s, over zero.

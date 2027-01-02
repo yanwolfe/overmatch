@@ -78,6 +78,45 @@ import super::terrain_shadow::visibility;
 // Every construction mesh supplies UV1: x says what the face shows (`shown_of`), y is its hole tag. An
 // instance's tag is its construction's number on the map.
 
+// Bevy's own `VertexOutput`, but for what it says of a face outside of that. A face seen edge on covers a sample or two
+// of a pixel, whose centre lies many times its width beside it: read there, a colour may be far under 0 and blacken the
+// pixel, and a normal is none. So those are read within the face. Where a point lies and its UV mean the same out there,
+// and their slopes, by which a picture is read, hold from centre to centre alone.
+struct SurfaceVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) @interpolate(perspective, centroid) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) @interpolate(perspective, centroid) world_tangent: vec4<f32>,
+@if(VERTEX_COLORS)
+    @location(5) @interpolate(perspective, centroid) color: vec4<f32>,
+@if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    @location(6) @interpolate(flat) instance_index: u32,
+@if(VISIBILITY_RANGE_DITHER)
+    @location(7) @interpolate(flat) visibility_range_dither: i32,
+}
+
+fn bevys(vertex: SurfaceVertex) -> VertexOutput {
+    var out: VertexOutput;
+    out.position = vertex.position;
+    out.world_position = vertex.world_position;
+    out.world_normal = vertex.world_normal;
+    out.uv = vertex.uv;
+    out.uv_b = vertex.uv_b;
+    out.world_tangent = vertex.world_tangent;
+@if(VERTEX_COLORS) {
+    out.color = vertex.color;
+}
+@if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+    out.instance_index = vertex.instance_index;
+}
+@if(VISIBILITY_RANGE_DITHER) {
+    out.visibility_range_dither = vertex.visibility_range_dither;
+}
+    return out;
+}
+
 struct SurfaceOutput {
     @location(0) color: vec4<f32>,
     // The samples the fragment is written to, of those its triangle covers.
@@ -86,9 +125,9 @@ struct SurfaceOutput {
 }
 
 @vertex
-fn vertex(vertex_in: Vertex) -> VertexOutput {
+fn vertex(vertex_in: Vertex) -> SurfaceVertex {
     let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
-    var out: VertexOutput;
+    var out: SurfaceVertex;
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal, vertex_in.instance_index);
@@ -139,16 +178,9 @@ fn lit_twig(in: VertexOutput, is_front: bool) -> vec4<f32> {
 }
 
 @fragment
-fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceOutput {
-    var in = vertex_output;
+fn fragment(vertex: SurfaceVertex, @builtin(front_facing) is_front: bool) -> SurfaceOutput {
+    let in = bevys(vertex);
     var out: SurfaceOutput;
-@if(VERTEX_COLORS) {
-    // Every colour laid on a mesh is a fraction. A face seen edge on covers a sample or two of a pixel, whose centre
-    // lies many times the face's width outside of it: read there, the colour may be far under 0 and blacken the pixel.
-    in.color = vec4(saturate(in.color.rgb), in.color.a);
-}
-    // And so its normal, where its corners' differ, may be many times as long as one.
-    in.world_normal = normalize(in.world_normal);
     let shown = shown_of(in.uv_b.x);
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);

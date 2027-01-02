@@ -56,8 +56,8 @@ impl Default for Records {
     fn default() -> Self {
         let budgets = RubbleDetail::ORDER.map(matter::budget);
         let near = (budgets.iter().map(|budget| budget.near).max()).expect("a budget a setting");
-        let far = (budgets.iter().map(|budget| budget.far).max()).expect("a budget a setting");
-        let all = near + far;
+        let far = budgets.iter().map(|budget| budget.bits - budget.near);
+        let all = near + far.max().expect("a budget a setting");
         Self {
             of: vec![None; all],
             near,

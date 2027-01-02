@@ -98,7 +98,7 @@ The branch, 2,400 lines, took one bay 30 hours, hosted runs included (M); prices
 - **What can hide a tank is one for every level and from wherever it is seen to break:** 128 lumps on the move and 512 kept, 1,024 bits in the air, of which one break takes a third of the room left; and the mound. Far off only the loose bits are saved on. The fine rubble has a surface of its own, 10 cm under what tracks run on where a bed lies and up to it where none does; where a bed is to go it comes up over the bricks first. A bed covers the same share of the ground in 39, 69 or 94 bits a square metre (D): LOW lays nothing finer than a bat.
 - **Twice as many bits in the air was tried and lost:** in a row of crushed pieces the stock of drawn bits ran out, and some piece broke into nothing.
 - **Half-size pieces hold falls of 0.2 to 1.3 m,** not the page's 1 to 29 cm: with those a felled house kept 38 of them where it had kept 120 (M), and the owner wants the big pieces to stay.
-- **Bits meet no bits and no clumps.** Where many come to lie they stand in each other.
+- **Bricks and bats lie on each other and on clumps,** up to a centimetre in each other. They pass through shards, through the bricks laid in the top of a mound and through half-size pieces (`view/crumbs/stack.rs`), and each lies for as long as what it touches holds it (`held.rs`).
 - **No cloud.** The effects' baked volumes are films of bursts and guns, sized by their energy; breaking masonry needs a slow, low one, sized by what is crushed (#649).
 
 One house on HIGH, optimised build, hosted (M, one drive each; no two drives break the same pieces):

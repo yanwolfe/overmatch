@@ -6,18 +6,20 @@
 // unit and its joint) must have a row, or its crushed chunk would vanish. A visual without one sheds
 // nothing (no press crushes timber, and its break makes no dust worth drawing). Colours linear.
 (
-    // moving, kept: lumps and half-size pieces that move at once, and that there are. flying: bits that move
-    // at once, in lumps or alone. near, far: bits drawn in 28 triangles and in 12, whole draws of 512.
+    // moving, kept: lumps and half-size pieces that move at once, and that there are. Then bits that move at once, in
+    // lumps or alone. thrown: past it a break throws only what each is owed. lumped: past it a lump comes off brick by
+    // brick. settling: at it each is laid down as soon as it touches something, and the nearer to it the sooner.
+    // bits: how many there are, in whole draws of 512. near: how many of those are drawn in 28 triangles, not in 12.
     // finest: the least bit that comes loose. laid: the least of a mound's bed, in which what is finer lies as
     // as much plan of it.
     budget: (
-        limits: ((moving: 128, kept: 512, flying: 1024),
+        limits: ((moving: 128, kept: 512, thrown: 1024, lumped: 1024, settling: 1024),
             Resolution("client cost of small rubble that moves. One for every level, for a lump can hide a part of a tank")),
-        low: ((near: 1024, far: 7168, finest: Shard, laid: Bat),
+        low: ((bits: 8192, near: 1024, finest: Shard, laid: Bat),
             Resolution("client cost of small rubble: 114,688 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and a bed of 39 bits a square metre (DERIVED)")),
-        medium: ((near: 2048, far: 10240, finest: Chip, laid: Shard),
+        medium: ((bits: 12288, near: 2048, finest: Chip, laid: Shard),
             Resolution("client cost of small rubble: 180,224 triangles a pass at the most (DERIVED), a bed of 69 bits a square metre (DERIVED)")),
-        high: ((near: 4096, far: 16384, finest: Chip, laid: Chip),
+        high: ((bits: 20480, near: 4096, finest: Chip, laid: Chip),
             Resolution("client cost of small rubble: 311,296 triangles a pass at the most (DERIVED). Of it 12,800 bits may stay: a house driven flat is some 80 m2 of bed at 94 bits a square metre, and more than half as much again")),
     ),
     look: (

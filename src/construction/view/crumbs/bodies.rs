@@ -26,6 +26,7 @@ use bevy::prelude::*;
 use super::beds::FRESH_S;
 use super::fine::Floor;
 use super::flight::SPIN_RAD_S;
+use super::held;
 use super::matter::{self, Matter};
 use super::motion::{self, BEARING_COS, Bounds, Site, Step};
 use crate::construction::fracture::Block;
@@ -90,7 +91,7 @@ const STUCK_S: f32 = 2.0;
 /// is not seen.
 const THREAD_M: f32 = 0.007;
 /// Resolution: and pulled until this share of it is left, a kilometre from the middle of the map too: were it all,
-/// rounding would draw one at rest anew in every frame, and wake what lies on it.
+/// rounding would draw one at rest anew in every frame.
 const PULLED: f32 = 0.9;
 /// Resolution: how near something is looked for about a body, past what both reach, m: farther than either
 /// goes in the steps of a frame.
@@ -504,12 +505,18 @@ pub(super) struct Body {
     /// The pose it is drawn at, and whether this frame changed it.
     pub(super) drawn: Pose,
     pub(super) redrawn: bool,
+    /// Whether that has gone so far in this frame that what its bricks may hold is in doubt ([`held::strays`]), and
+    /// where it was the last time; `None` before it was first drawn.
+    pub(super) strayed: bool,
+    asked: Option<Pose>,
     pose: Pose,
     /// At the step before.
     before: Pose,
     velocity: Vec3,
     /// Its turning, rad/s, world.
     spin: Vec3,
+    /// At rest, how fast what it rides on takes it along, m/s.
+    rides_m_s: Vec3,
     holds_m_s: f32,
     /// What the hardest landing of this frame brought down, J.
     blow: f32,
@@ -567,10 +574,13 @@ impl Body {
             kg,
             drawn: pose,
             redrawn: true,
+            strayed: false,
+            asked: None,
             pose,
             before: pose,
             velocity,
             spin,
+            rides_m_s: Vec3::ZERO,
             holds_m_s,
             blow: 0.0,
             born_s,
@@ -631,11 +641,6 @@ impl Body {
         self.pose * Isometry3d::from_translation(-self.solid.centre)
     }
 
-    /// How far it reaches from its middle, m.
-    pub(super) fn reach(&self) -> f32 {
-        self.solid.reach
-    }
-
     /// Its turning, rad/s.
     pub(super) fn spin(&self) -> Vec3 {
         self.spin
@@ -650,6 +655,17 @@ impl Body {
     /// How its point at world `at` moves, m/s.
     pub(super) fn velocity_at(&self, at: Vec3) -> Vec3 {
         self.velocity + self.spin.cross(at - self.at())
+    }
+
+    /// How its point at world `at` moves, m/s; `None` where it lies still, and holds what lies on it.
+    pub(super) fn goes_at(&self, at: Vec3) -> Option<Vec3> {
+        match self.state {
+            State::Moving => Some(self.velocity_at(at)),
+            State::Melting { m_s, .. } => Some(Vec3::NEG_Y * m_s),
+            State::Still { .. } => {
+                (self.rides_m_s.length() > motion::STILL_M_S).then_some(self.rides_m_s)
+            }
+        }
     }
 
     /// How deep world point `at` lies in it, and the way out.
@@ -945,7 +961,7 @@ impl Body {
     }
 
     fn rest(&mut self, around: &Around) {
-        (self.velocity, self.spin) = (Vec3::ZERO, Vec3::ZERO);
+        (self.velocity, self.spin, self.rides_m_s) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         self.before = self.pose;
         let on: Vec<Bearer> = (self.found.on.iter())
             .map(|&what| {
@@ -973,6 +989,8 @@ impl Body {
 
     /// At rest, takes the motion of what it rides on, and says whether what bears it lets it go.
     fn carried(&mut self, around: &Around) -> bool {
+        let was = self.pose.translation;
+        self.rides_m_s = Vec3::ZERO;
         let State::Still { on, rides, .. } = &self.state else {
             return false;
         };
@@ -994,6 +1012,7 @@ impl Body {
             if last != frame {
                 self.pose = frame * last.inverse() * self.pose;
                 self.before = self.pose;
+                self.rides_m_s = (around.step).velocity(was.into(), self.pose.translation.into());
             }
             let turned = frame.rotation.dot(bearer.frame.rotation).abs();
             if turned < CARRIED_COS
@@ -1088,6 +1107,11 @@ impl Body {
         }
         if round > THREAD_M {
             self.drawn.rotation = (self.drawn.rotation).slerp(to.rotation, pulled(round));
+        }
+        let strays = |asked| held::strays((asked, self.drawn), Vec3::ZERO, self.solid.reach);
+        self.strayed = self.asked.is_none_or(strays);
+        if self.strayed {
+            self.asked = Some(self.drawn);
         }
     }
 }
