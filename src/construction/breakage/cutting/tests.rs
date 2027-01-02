@@ -6,7 +6,9 @@ use super::super::{
     run_laws,
 };
 use super::*;
-use crate::construction::fracture::{Blast, FIT_ONLY_PRODUCTS, blast_directions, trace_blast};
+use crate::construction::fracture::{
+    Blast, Block, FIT_ONLY_PRODUCTS, blast_directions, trace_blast,
+};
 
 /// Fixture: a place on the wall's face, a metre and more from its ends, its top and the ground, and
 /// how thick it stands along `Z`, m.
@@ -204,6 +206,62 @@ fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
         assert!((cut_out - pit).abs() < 0.05 * CRUSHED, "{cut_out} m³");
         let beside = 1.5 * CRUSHED - pit;
         assert!((worn - beside).abs() < 0.05 * CRUSHED, "{worn} m³");
+    }
+}
+
+/// A PIT TAKES WHAT WAS CRUSHED, WHATEVER PITS IT LIES OVER: a wide one over a narrow deep one, an even one on the
+/// bare face and one again in the same place. What a wall still holds relies on it, struck again and again. Mutant:
+/// the floor as far under the mean of where the pushes landed, which took half as much again of the first.
+/// Fixture: 2.5 l crushed evenly over a disc 20 cm in radius.
+#[test]
+fn a_pit_over_another_takes_what_was_crushed() {
+    const PUSHES: usize = 4096;
+    const WIDE: f32 = 0.2;
+    const DEEP: f32 = 0.02;
+    let crushed = PI * WIDE * WIDE * DEEP;
+    let block = Block::cuboid(Vec3::new(-0.6, -0.6, 0.0), Vec3::new(0.6, 0.6, 0.38));
+    let material = walls()[0].live.structure.chunks[0].material;
+    for (wide, under) in [(0.1, 0.08), (0.15, 0.01), (WIDE, 0.05), (WIDE, 0.0)] {
+        let old = Cut {
+            from: Vec3::ZERO,
+            to: Vec3::Z * under,
+            front: wide,
+            back: 0.0,
+            speed: 0.0,
+            burst: true,
+        };
+        let old: Vec<_> = (under > 0.0).then(|| old.solid()).into_iter().collect();
+        let hits = (0..PUSHES).map(|k| {
+            let off = WIDE * ((k as f32 + 0.5) / PUSHES as f32).sqrt();
+            let (y, x) = (k as f32 * 2.399_963).sin_cos();
+            let floor = if off < wide { under } else { 0.0 };
+            Push {
+                chunk: 0,
+                at: Vec3::new(x * off, y * off, floor),
+                arrival: Arrival {
+                    off,
+                    under: floor,
+                    push: 1.0,
+                    at: 0.0,
+                    lasts: 0.0,
+                },
+                crushed: crushed / PUSHES as f32,
+            }
+        });
+        let face = Face {
+            normal: Vec3::NEG_Z,
+            offset: 0.0,
+            material,
+            bored: 0.0,
+            hits: hits.collect(),
+        };
+        let pit = pitted(face, Vec3::ZERO).expect("it is deep enough for one");
+        let (_, took) = (pit.cut.solid().takes(&block, &old)).expect("it takes some");
+        assert!(
+            (took / pit.crushed - 1.0).abs() < 0.05,
+            "{took} m³ of {} m³ over a pit {wide} m wide and {under} m deep",
+            pit.crushed
+        );
     }
 }
 

@@ -530,8 +530,9 @@ fn pushed(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
 
 /// What a burst crushes of a `face` whose back holds, `foot` the burst's own place on it: a pit as wide
 /// as the even disc whose half falls in the same circle as half of what was crushed, and no deeper than
-/// wide (ASSUMED), from as deep as what crushed it landed on the mean. What was crushed farther out wears
-/// the face where it lies.
+/// wide (ASSUMED). Its floor is level, as deep as takes what was crushed there and no more: each push crushed
+/// its share of the disc from where it landed, the face or the floor of an earlier pit. What was crushed
+/// farther out wears the face where it lies.
 fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
     let into = -face.normal;
     let crushed: f32 = face.hits.iter().map(|hit| hit.crushed).sum();
@@ -550,18 +551,29 @@ fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
         })
         .expect("what was crushed holds its own half");
     let wide = (SQRT_2 * off(half)).max((crushed / PI).cbrt());
-    let (mut crushed, mut under) = (0.0, 0.0);
-    for hit in face.hits.iter().filter(|hit| off(hit) <= wide) {
-        crushed += hit.crushed;
-        under += hit.crushed * hit.about(from, into).1;
-    }
+    let mut places: Vec<(f32, f32)> = (face.hits.iter().map(|hit| (hit.about(from, into), hit)))
+        .filter(|((off, _), _)| *off <= wide)
+        .map(|((_, under), hit)| (under, hit.crushed))
+        .collect();
+    let crushed: f32 = places.iter().map(|(_, crushed)| crushed).sum();
     let deep = crushed / (PI * wide * wide);
     if deep < LEAST_PIT_M {
         return None;
     }
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The share of the disc that lies over the floor, and that times how deep it lies.
+    let (mut over, mut under, mut floor) = (0.0, 0.0, f32::INFINITY);
+    for (at, of_it) in places {
+        if at >= floor {
+            break;
+        }
+        over += of_it / crushed;
+        under += of_it / crushed * at;
+        floor = (deep + under) / over;
+    }
     let cut = Cut {
         from,
-        to: from + into * (under / crushed + deep),
+        to: from + into * floor,
         front: wide,
         back: 0.0,
         speed: 0.0,
