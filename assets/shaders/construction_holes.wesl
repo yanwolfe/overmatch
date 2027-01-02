@@ -209,12 +209,9 @@ fn thrown_from(hole: Solid, crushed: bool, place: vec3<f32>) -> f32 {
 
 // What the hole throws out of `row` (`given`).
 fn thrown(hole: Solid, across: Across, laid: Laid, size: vec2<f32>, row: vec2<i32>) -> Given {
-    // The line of the row that says how much of it goes. It leaves whole, so the hole is as wide through each
-    // as at its side by which it left, and through those a burst threw out of its own face as wide as there.
-    var line = vec3(0.0, (vec2<f32>(row) + 0.5) * size) - across.start;
-    let deep = dot(line, across.axis) - 0.5 * size.y;
-    let behind = select(1.0, saturate(deep / max(hole.length - size.y, ON_SURFACE_M)), hole.sort == THROWN);
-    line.z += (behind - 0.5) * size.y * sign(across.axis.z);
+    // It leaves whole, as much of it as the hole is wide at its middle: where the hole widens, the steps of the
+    // rows then lie as far inside its edge as outside.
+    let line = vec3(0.0, (vec2<f32>(row) + 0.5) * size) - across.start;
     // Where on it the hole's axis is nearest.
     let along_row = across.axis.x;
     let apart = max(1.0 - along_row * along_row, 0.05);
