@@ -242,9 +242,20 @@ impl Crumbs {
         self.let_go(met);
     }
 
-    /// These, at rest, move by themselves from now on.
-    fn let_go(&mut self, lying: Vec<usize>) {
-        for i in lying {
+    /// These, at rest, move by themselves from now on, and so does what lies on them: one at rest over one that moves
+    /// would be met as what that lies under.
+    fn let_go(&mut self, mut lying: Vec<usize>) {
+        while let Some(i) = lying.pop() {
+            let Some(other) = Other::at_rest(&self.all[i]) else {
+                continue; // It lay on two of them.
+            };
+            let (at, reach) = (self.all[i].at, self.all[i].half.length());
+            let own = Bed::of(&self.all[i]).filter(|bed| matches!(bed, Bed::Chunk(..)));
+            let beds = Bed::squares(Bed::Ground, at, reach + self.reach).chain(own);
+            let over = (self.lying(beds, (at, reach)))
+                .map(|(k, _)| k)
+                .filter(|&k| self.all[k].at.y > at.y && other.nears(&self.all[k], 0.0));
+            lying.extend(over);
             self.unfile(i);
             self.all[i].place = Place::falling(Vec3::ZERO);
             self.file(i);

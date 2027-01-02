@@ -2301,25 +2301,23 @@ mod tests {
             });
             let others: Vec<(&Crumb, Other)> = bricks.iter().copied().chain(held).collect();
             let (mut stacked, mut deepest, mut highest) = (0, 0.0_f32, 0.0_f32);
-            for &(one, _) in &bricks {
-                // What it would stand in `by` m lower: how deep, and whether that is under it.
-                let stands_in = |by: f32| -> Vec<(f32, bool)> {
-                    let at = (one.at - Vec3::Y * by, one.turn);
-                    (others
-                        .iter()
-                        .filter(|(other, _)| !std::ptr::eq(*other, one)))
-                    .map(|(other, bit)| (bit.deep(one, at, 0.0), other.at.y < one.at.y))
-                    .filter(|&(deep, _)| deep > 0.0)
-                    .collect()
-                };
-                deepest = (stands_in(0.0).iter()).fold(deepest, |most, &(deep, _)| most.max(deep));
-                let low = one.at.y - one.tall() - floor.height_at(one.at.xz());
-                if low > 0.01 {
-                    if stands_in(0.01).iter().any(|&(_, under)| under) {
-                        stacked += 1;
-                    } else {
-                        highest = highest.max(low);
-                    }
+            for &(one, it) in &bricks {
+                let mut on_one = false;
+                for &(other, bit) in others
+                    .iter()
+                    .filter(|(other, _)| !std::ptr::eq(*other, one))
+                {
+                    let in_it = |by: f32| bit.deep(one, (one.at - Vec3::Y * by, one.turn), 0.0);
+                    // The shorter of the two ways apart: neither goes down.
+                    let stands_in = in_it(0.0).min(it.deep(other, (other.at, other.turn), 0.0));
+                    deepest = deepest.max(stands_in);
+                    // It would stand deeper in what bears it, were it a centimetre lower.
+                    on_one |= other.at.y < one.at.y && in_it(0.01) > in_it(0.0) + 0.005;
+                }
+                stacked += usize::from(on_one);
+                if !on_one {
+                    let low = one.at.y - one.tall() - floor.height_at(one.at.xz());
+                    highest = highest.max(low);
                 }
             }
             assert!(

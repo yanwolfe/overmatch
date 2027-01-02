@@ -195,10 +195,9 @@ impl Scene<'_> {
                 crumb.place = Place::Lost; // Rubble ran over it, or a piece came down on it.
                 return struck;
             }
-            let blows = |contact: &&Contact| contact.came < -BLOW_M_S && !contact.moves();
-            for contact in contacts.iter().filter(blows) {
+            for contact in contacts.iter().filter(|contact| contact.came < -BLOW_M_S) {
                 let onto = contact.under - flight.velocity;
-                struck = struck.max(onto.dot(contact.normal));
+                struck = struck.max(onto.dot(contact.normal) * (1.0 - contact.yields));
             }
             settle(crumb, &mut flight, &mut contacts, h);
             let speed = flight.velocity.length() + flight.spin.length() * reach;
