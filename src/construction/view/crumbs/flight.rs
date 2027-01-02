@@ -125,6 +125,11 @@ impl Contact {
     fn moves(&self) -> bool {
         self.on.goes().is_some()
     }
+
+    /// Whether it stands too deep in another at rest to stay there.
+    fn sticks(&self) -> bool {
+        self.bit && !self.moves() && self.deep > RESTS_M
+    }
 }
 
 /// What is near a bit that moves: the chunks, the normal of the ground if that is, and other bits.
@@ -210,20 +215,24 @@ impl Scene<'_> {
                 let onto = contact.under - flight.velocity;
                 struck = struck.max(onto.dot(contact.normal) * (1.0 - contact.yields));
             }
-            settle(crumb, &mut flight, &mut contacts, h);
+            // What comes up out of another is not where a brick can be: rubbing on those beside it would wedge it there.
+            let rubs = if late && contacts.iter().any(Contact::sticks) {
+                0.0
+            } else {
+                crumb.matter.friction
+            };
+            settle(crumb, &mut flight, &mut contacts, rubs, h);
             let speed = flight.velocity.length() + flight.spin.length() * reach;
             calm = speed < CALM_M_S && contacts.iter().all(|contact| contact.deep < RESTS_M);
             if !calm {
                 flight.calm_s = 0.0;
             }
-            // It rests in no other, and on none that may still go; but two do not each wait for the other for ever, and
-            // one between others that hold it is wedged: were it free it would come out of them faster.
-            let wedged = late && flight.velocity.length() < (RESTS_M - SLOP_M) * EASES_PER_S;
+            // It rests in no other, and on none that may still go; but two do not each wait for the other for ever.
             let waits = |contact: &Contact| {
                 if contact.moves() {
                     contact.normal.y > BEARING_COS && !late
                 } else {
-                    contact.bit && contact.deep > RESTS_M && !wedged
+                    contact.sticks()
                 }
             };
             if borne && (flight.calm_s > CALM_S || late) && !contacts.iter().any(waits) {
@@ -403,8 +412,8 @@ impl Scene<'_> {
 }
 
 /// THE CONTACT. Takes out of `flight` what goes into what its contacts stand in, gives back the
-/// bounce, and holds back what slides as far as friction reaches.
-fn settle(crumb: &Crumb, flight: &mut Flight, contacts: &mut [Contact], h: f32) {
+/// bounce, and holds back what slides as far as a friction of `rubs` reaches.
+fn settle(crumb: &Crumb, flight: &mut Flight, contacts: &mut [Contact], rubs: f32, h: f32) {
     let shed = &crumb.matter.shed;
     let unspin = unspin(crumb.half);
     let (turn, back) = (crumb.turn, crumb.turn.inverse());
@@ -431,7 +440,7 @@ fn settle(crumb: &Crumb, flight: &mut Flight, contacts: &mut [Contact], h: f32) 
             let far = slides.length();
             if far > 1e-4 {
                 let way = slides / far;
-                let most = (crumb.matter.friction * contact.pushed - contact.held).max(0.0);
+                let most = (rubs * contact.pushed - contact.held).max(0.0);
                 let holds = (far / gives(way)).min(most);
                 contact.held += holds;
                 flight.velocity -= way * holds;

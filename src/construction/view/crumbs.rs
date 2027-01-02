@@ -1698,6 +1698,8 @@ mod tests {
 
     use bevy::math::DVec3;
 
+    use bevy::platform::collections::HashSet;
+
     use super::fine::Floor;
     use super::*;
     use crate::battle_mode::Lineup;
@@ -2157,9 +2159,11 @@ mod tests {
     }
 
     /// NO BRICK IS GONE THAT STILL STOOD OUT, HOWEVER FAST AND HOW MANY HOUSES FALL, EVERY BREAK HAS ITS OWN, AND
-    /// A HOUSE FAR OFF TAKES NO MORE OF THOSE BEFORE THE EYE THAN ITS LUMPS HOLD, AT EVERY LEVEL: a brick that
-    /// blinks out is seen to, and a far house is not. Mutants: a full budget that takes one at rest away; the
-    /// review left until there is no room; a break that finds none; an age that counts without limit.
+    /// A HOUSE FAR OFF TAKES NONE OF THOSE BEFORE THE EYE, AT EVERY LEVEL: a brick that blinks out is seen to, and a
+    /// far house is not. While that falls one before the eye goes only for another that came there: what an old
+    /// clump held up falls and breaks once that has made room. Mutants: a full budget that takes one at rest away; the
+    /// review left until there is no room; a break that finds none; an age that counts without limit; what has just
+    /// come loose far off counted to what is over, and not to what goes.
     #[test]
     fn what_goes_has_sunk_first_however_fast_houses_fall() {
         // What is seen of a crumb at rest or on its way out: its draw, where it is and how tall.
@@ -2178,11 +2182,11 @@ mod tests {
                     .map(|crumb| lies(crumb).then(|| (crumb.seed, crumb.at, crumb.tall())))
                     .collect()
             };
-            let near = |view: &View| -> Vec<(usize, u32)> {
-                (seen(view).into_iter().enumerate())
-                    .filter_map(|(i, seen)| seen.map(|(seed, at, _)| (i, seed, at)))
-                    .filter(|(.., at)| at.distance(eye) < 22.0)
-                    .map(|(i, seed, _)| (i, seed))
+            // Those at rest before the eye, the far house off it.
+            let near = |view: &View| -> HashSet<(usize, u32)> {
+                (view.rubble().crumbs.all.iter().enumerate())
+                    .filter(|(_, crumb)| crumb.rests() && crumb.at.distance(eye) < 60.0)
+                    .map(|(i, crumb)| (i, crumb.seed))
                     .collect()
             };
             let stays = |view: &View, (i, seed): (usize, u32)| {
@@ -2198,6 +2202,7 @@ mod tests {
                     view.show_of(ordinal, &[]);
                 }
                 let (before, mut blinked) = (near(&view), 0);
+                let mut came: HashSet<(usize, u32)> = HashSet::default();
                 for frame in 0..600 {
                     let falls = |k: usize| k * 120 / chunks.len() == frame;
                     let crushed: Vec<Event> = (chunks.iter().enumerate())
@@ -2209,6 +2214,9 @@ mod tests {
                         .collect();
                     let last = seen(&view);
                     view.show_of(ordinal, &crushed);
+                    if ordinal == 4 {
+                        came.extend(near(&view).difference(&before));
+                    }
                     let floor = view.floor();
                     let crumbs = &view.rubble().crumbs;
                     for (i, seen) in last.into_iter().enumerate() {
@@ -2231,7 +2239,12 @@ mod tests {
                 let sunk = before.iter().filter(|&&one| !stays(&view, one)).count();
                 assert_eq!(blinked, 0, "{detail:?}: of house {ordinal}");
                 if ordinal == 4 {
-                    assert_eq!(sunk, 0, "{detail:?}: near ones for a house far off");
+                    let came = came.len();
+                    assert!(
+                        sunk <= came && sunk * 100 < before.len(),
+                        "{detail:?}: {sunk} of {} for a house far off, and {came} came there",
+                        before.len()
+                    );
                 }
             }
         }
