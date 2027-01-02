@@ -448,7 +448,7 @@ mod tests {
 
     /// NO TWO HOUSES SIDE BY SIDE ARE LIMED ALIKE, which a village built of one house relies on to be one of many: each
     /// wears a lime by its number, and on the shipped map no two near each other are as many numbers apart as there
-    /// are limes. Mutant: eight limes, with which seven pairs of houses are twins.
+    /// are limes. Mutant: eight limes, with which six pairs of houses are twins.
     #[test]
     fn houses_side_by_side_are_not_limed_alike() {
         // A decision: farther apart than this, two houses of a street are not compared at a glance.

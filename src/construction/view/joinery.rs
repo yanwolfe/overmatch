@@ -261,8 +261,7 @@ impl Fitting {
                 let mut fixed = |low: Vec3, end: Vec3, grain, hidden: &[Vec3]| {
                     stick(self.hangs, low, end, grain, set.windows, hidden);
                 };
-                // Each ends on the next: the jambs on the sill, which lies in the wall, the rails, the post and the
-                // bars between them.
+                // Each ends on the next: the jambs on the sill, the rails, the post and the bars between them.
                 for hand in [-half, half] {
                     fixed(
                         Vec3::new(hand - over, 0.0, back),
@@ -284,7 +283,7 @@ impl Fitting {
                     Vec3::new(-half - look.sill_past_m, -look.sill_high_m, back),
                     Vec3::new(half + look.sill_past_m, 0.0, front + look.sill_out_m),
                     Vec3::X,
-                    &[Vec3::NEG_Z],
+                    &[],
                 );
                 if self.boarded(joinery, own) {
                     let (wide, thick) = (look.board_wide_m / 2.0, look.board_m);
@@ -697,15 +696,36 @@ mod tests {
         }
     }
 
-    /// A SHUTTER OPENS ONTO ITS WALL: the leaves of a window reach half its width to either side, past no corner and over
-    /// no other window or door, which a dressing that moves one alone would have them do. Mutant: two windows nearer.
+    /// A SHUTTER OPENS ONTO ITS WALL: a window's open leaves reach its whole width to either side of its middle, past no
+    /// corner, and over no window or door beside it nor its leaves, which a dressing that moves one alone would have
+    /// them do. Mutants: a window nearer its corner; two whose leaves alone would meet.
     #[test]
     fn a_shutter_opens_onto_its_wall() {
-        for (kind, joinery) in joined() {
+        // Fixture: deeper than any wall, so that what lies within it on one face is in the same wall.
+        const WALL_M: f32 = 0.5;
+        let shuttered = |joinery: &Joinery| (joinery.sets.iter()).any(|set| set.shutters.is_some());
+        let reach = |fitting: &Fitting| match fitting.is {
+            Is::Window => fitting.size.x,
+            Is::Door { .. } => fitting.size.x / 2.0,
+        };
+        for (kind, joinery) in joined().filter(|(_, joinery)| shuttered(joinery)) {
             for (k, fitting) in joinery.fittings.iter().enumerate() {
                 let Is::Window = fitting.is else {
                     continue; // A door has none.
                 };
+                for (n, other) in joinery.fittings.iter().enumerate().filter(|(n, _)| *n != k) {
+                    let at = fitting.hangs.inverse() * Vec3::from(other.hangs.translation);
+                    let beside = (fitting.hangs.rotation).abs_diff_eq(other.hangs.rotation, 1e-3)
+                        && at.z.abs() < WALL_M
+                        && at.y < fitting.size.y
+                        && at.y > -other.size.y;
+                    assert!(
+                        !beside || at.x.abs() > reach(fitting) + reach(other),
+                        "{}: the leaves of {k} open over {n}, {} m beside it",
+                        kind.asset.id,
+                        at.x
+                    );
+                }
                 for (hand, up) in [(-1.0, 0.1), (-1.0, 0.9), (1.0, 0.1), (1.0, 0.9)] {
                     let end = Vec3::new(hand * fitting.size.x, up * fitting.size.y, -HOLD_M);
                     let at = fitting.hangs * end;

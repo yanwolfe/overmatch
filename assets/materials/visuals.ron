@@ -213,8 +213,8 @@
             pack: "plaster",
             metres_per_repeat: (2.4, Taste("material surface appearance: a brush's strokes a hand wide, as on a limed wall")),
             tint: ((0.80, 0.77, 0.69), Taste("material surface appearance: lime some winters old, over a picture that is near white")),
-            // Twenty-three, since no two houses of a village that stand in sight of each other are as many numbers
-            // apart. Each is unlike the three after it, which mostly stand beside it.
+            // Twenty-three, since no two houses within 75 m of each other are as many numbers apart, which a test in
+            // src/scatter.rs holds. Each is unlike the three after it, which mostly stand beside it.
             wear: Limed((
                 [
                     (wall: (1.0, 0.99, 0.96), plinth: (0.36, 0.35, 0.33), age: 0.50),
