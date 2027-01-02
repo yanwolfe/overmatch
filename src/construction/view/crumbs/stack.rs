@@ -143,38 +143,55 @@ impl Other {
         own / (own + self.half.element_product())
     }
 
-    /// The ways in which a box of half sides `half` at `at`, its sides along `sides`, may be clear of it, each unit and
-    /// toward that box, with how deep it stands in it that way, m: 0 or less where it is clear.
-    fn apart(
-        &self,
-        at: Vec3,
-        sides: &Mat3,
-        half: Vec3,
-    ) -> impl Iterator<Item = (Meets, Vec3, f32)> {
-        let (own, off) = (*sides, at - self.at);
-        let reach = |sides: &Mat3, half: Vec3, way: Vec3| (sides.transpose() * way).abs().dot(half);
+    /// The ways in which a box of half sides `half` at `at`, turned by `turn`, may be clear of it, each unit, along its
+    /// own sides and toward that box, with how deep it stands in it that way, m: 0 or less where it is clear.
+    fn apart(&self, at: Vec3, turn: Quat, half: Vec3) -> impl Iterator<Item = (Meets, Vec3, f32)> {
+        let back = self.sides.transpose();
+        let (its, off, turned) = (
+            self.half,
+            back * (at - self.at),
+            back * Mat3::from_quat(turn),
+        );
+        // How far a unit along a side of the one reaches along one of the other.
+        let along = turned.abs();
+        let across = along.transpose();
         (0..3)
-            .map(move |side| (Meets::Its, self.sides.col(side)))
-            .chain((0..3).map(move |side| (Meets::Own, own.col(side))))
-            .chain((0..9).filter_map(move |edges| {
-                let (its, side) = (edges / 3, edges % 3);
-                let across = self.sides.col(its).cross(own.col(side));
-                let sin = across.length();
-                (sin > CROSS_SIN).then(|| (Meets::Edges(its, side), across / sin))
+            .map(move |side| {
+                let reach = its[side] + across.col(side).dot(half);
+                (Meets::Its, Vec3::AXES[side], reach)
+            })
+            .chain((0..3).map(move |side| {
+                let reach = along.col(side).dot(its) + half[side];
+                (Meets::Own, turned.col(side), reach)
             }))
-            .map(move |(meets, way)| {
-                let out = if way.dot(off) < 0.0 { -way } else { way };
-                let both = reach(&own, half, out) + reach(&self.sides, self.half, out);
-                (meets, out, both - out.dot(off))
+            .chain((0..9).filter_map(move |edges| {
+                let (of, side) = (edges / 3, edges % 3);
+                let way = Vec3::AXES[of].cross(turned.col(side));
+                let sin = way.length();
+                let (one, other) = ((side + 1) % 3, (side + 2) % 3);
+                let leans = across.col(of);
+                let reach =
+                    way.abs().dot(its) + half[one] * leans[other] + half[other] * leans[one];
+                (sin > CROSS_SIN).then(|| (Meets::Edges(of, side), way / sin, reach / sin))
+            }))
+            .map(move |(meets, way, reach)| {
+                let far = way.dot(off);
+                let out = if far < 0.0 { -way } else { way };
+                (meets, out, reach - far.abs())
             })
     }
 
-    /// How the box of half sides `half` at `at`, its sides along `sides`, stands in it, and the shortest way out but
-    /// for down.
-    fn overlap(&self, at: Vec3, sides: &Mat3, half: Vec3) -> Option<Overlap> {
+    /// How the box of half sides `half` at `at`, turned by `turn`, stands in it, and the shortest way out but for down.
+    fn overlap(&self, at: Vec3, turn: Quat, half: Vec3) -> Option<Overlap> {
+        // No corner of the one reaches the other: (a + b)² is at most 2(a² + b²).
+        let reach = self.half.length_squared() + half.length_squared();
+        if at.distance_squared(self.at) > 2.0 * reach {
+            return None;
+        }
         let moves = matches!(self.on, Footing::Moving(_));
+        let up = self.sides.transpose() * Vec3::Y;
         let mut least: Option<(f32, Overlap)> = None;
-        for (meets, out, deep) in self.apart(at, sides, half) {
+        for (meets, out, deep) in self.apart(at, turn, half) {
             if deep <= 0.0 {
                 return None;
             }
@@ -183,23 +200,27 @@ impl Other {
                 Meets::Own | Meets::Its => deep,
             };
             // One under one at rest is not pushed into what it lies on, but aside.
-            let goes = moves || out.y > -BEARING_COS;
+            let goes = moves || out.dot(up) > -BEARING_COS;
             if goes && least.as_ref().is_none_or(|&(least, _)| counts < least) {
                 least = Some((counts, Overlap { deep, out, meets }));
             }
         }
+        let (_, least) = least?;
+        let out = self.sides * least.out;
         // And one under one that moves stays: that yields.
-        (least.map(|(_, overlap)| overlap)).filter(|least| least.out.y > -BEARING_COS)
+        (out.y > -BEARING_COS).then_some(Overlap { out, ..least })
     }
 
     /// How far `crumb`, which stands in it, has to rise to be clear of it, m.
     pub(super) fn rises(&self, crumb: &Crumb) -> f32 {
-        let (sides, off) = (Mat3::from_quat(crumb.turn), crumb.at - self.at);
-        (self.apart(crumb.at, &sides, crumb.half))
+        let back = self.sides.transpose();
+        let (up, off) = (back * Vec3::Y, back * (crumb.at - self.at));
+        (self.apart(crumb.at, crumb.turn, crumb.half))
             // Up is the long way round where it lies lower that way.
             .map(|(_, out, deep)| {
-                let long = if out.y < 0.0 { 2.0 * out.dot(off) } else { 0.0 };
-                (deep + long) / out.y.abs()
+                let rise = out.dot(up);
+                let long = if rise < 0.0 { 2.0 * out.dot(off) } else { 0.0 };
+                (deep + long) / rise.abs()
             })
             .fold(f32::INFINITY, f32::min)
     }
@@ -211,23 +232,20 @@ impl Other {
             half: self.half + NEARS_M + self.went(dt).length(),
             ..*self
         };
-        let sides = Mat3::from_quat(crumb.turn);
-        (at_rest.overlap(crumb.at, &sides, crumb.half)).is_some()
+        (at_rest.overlap(crumb.at, crumb.turn, crumb.half)).is_some()
     }
 
     /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it `dt` s on, m; 0 beside it.
     pub(super) fn deep(&self, crumb: &Crumb, (at, turn): (Vec3, Quat), dt: f32) -> f32 {
-        let sides = Mat3::from_quat(turn);
-        let overlap = self.overlap(at - self.went(dt), &sides, crumb.half);
+        let overlap = self.overlap(at - self.went(dt), turn, crumb.half);
         overlap.map_or(0.0, |overlap| overlap.deep)
     }
 
     /// The shortest way out of it for `crumb` but for down, and where that stands in it.
     pub(super) fn stands(&self, crumb: &Crumb) -> Option<(Vec3, Patch)> {
-        let sides = Mat3::from_quat(crumb.turn);
-        let Overlap { deep, out, meets } = self.overlap(crumb.at, &sides, crumb.half)?;
+        let Overlap { deep, out, meets } = self.overlap(crumb.at, crumb.turn, crumb.half)?;
         let (moves, lies) = (
-            (crumb.at, sides, crumb.half),
+            (crumb.at, Mat3::from_quat(crumb.turn), crumb.half),
             (self.at, self.sides, self.half),
         );
         // The side they meet on is one of a box's own; of the other it is the side that faces that most.
