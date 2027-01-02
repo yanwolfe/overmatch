@@ -16,6 +16,8 @@ a public seam and has no crate patch to retire.
 |---|---|---|---:|---|
 | [avian-child-collider-pose-churn.md](avian-child-collider-pose-churn.md) | avian3d 0.8.0 | public scheduling seam | 6 | not sent |
 | [avian-collider-propagation-floor-counts-roots.md](avian-collider-propagation-floor-counts-roots.md) | avian3d 0.8.0 | bug fix | 6 | not sent |
+| [avian-collider-propagation-walks-standing-trees.md](avian-collider-propagation-walks-standing-trees.md) | avian3d 0.8.0 | optimisation, same poses | 43 | not sent; applies over the row above |
+| [avian-summary-ticks.md](avian-summary-ticks.md) | avian3d 0.8.0 | optimisation | 7 | not sent |
 | [avian-collider-of-reinsert.md](avian-collider-of-reinsert.md) | avian3d 0.8.0 | bug fix | 23 | not sent |
 | [avian-mass-recompute-redundant-work.md](avian-mass-recompute-redundant-work.md) | avian3d 0.8.0 | bug fix | 41 | not sent |
 | [avian-pairless-broad-phase.md](avian-pairless-broad-phase.md) | avian3d 0.8.0 | bug fix | 10 | not sent |
@@ -45,16 +47,16 @@ a public seam and has no crate patch to retire.
 | [parry-heightfield-sweep-skips-cells.md](parry-heightfield-sweep-skips-cells.md) | parry3d 0.31.1 | bug fix | 35 | not sent |
 | [parry-support-face-first-four-corners.md](parry-support-face-first-four-corners.md) | parry3d 0.31.1 | bug fix | 231 | not sent; the field types change, a breaking change upstream |
 
-MEASURED index census: 30 current draft rows, 19 targeting Avian.
+MEASURED index census: 32 current draft rows, 21 targeting Avian.
 
 Historical mechanism pointers beside these drafts keep current source citations usable. Their
 investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they are outside this
 proposal queue. Obsolete proposals without a current source or patch-record consumer were removed.
 
 Current complete fork deltas, MEASURED again against the cached published archives with
-`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1270**,
-bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1476**. The avian3d
-figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
+`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1135**,
+bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1341**. The avian3d
+figure was measured again with the summary ticks; the bevy_pbr and lightyear_netcode figures are
 the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.
 The last census is the

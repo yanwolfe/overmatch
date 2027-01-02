@@ -370,6 +370,7 @@ pub type TrimeshBuilderError = parry::shape::TriMeshBuilderError;
 ///
 /// `Collider` is currently not `Reflect`. If you need to reflect it, you can use [`ColliderConstructor`] as a workaround.
 #[derive(Clone, Component, Debug)]
+#[component(summary_tick)] // OVERMATCH PATCH
 #[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 #[require(
     ColliderMarker,

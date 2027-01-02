@@ -68,6 +68,7 @@ pub(crate) mod press;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use crate::avian_ext::written::Written;
 use crate::construction::breakage::Lay;
 use crate::fill::{Crush, Pours};
 use crate::track::contact::Rest;
@@ -196,34 +197,24 @@ fn wake_on_body_lost<E: EventPattern<Event: EntityEvent>>(
 }
 
 /// Every collider of a static body or of none re-posed, reshaped or re-layered since the last step:
-/// every sleeping body it carries wakes (module doc). The parallel pass dispatches every step
-/// whatever it finds (bevy_ecs 0.20.1 `QueryParIter`): MEASURED on the M4 server with nothing
-/// changed, 9 to 13 µs more per tick in the physics schedule's own systems than a serial scan
-/// (one tank parked on a pile and on flat ground); unmeasured on the hosted allocation.
+/// every sleeping body it carries wakes (module doc). Serial: MEASURED on two hosted CPUs beside 30
+/// tanks that drive, 0.01 ms of CPU a tick, and 0.11 as a parallel pass over every collider. A
+/// collapse, which writes the most of them, is unmeasured.
 fn wake_on_static_moved(
-    changed: Query<
-        (Entity, Option<&ColliderOf>),
-        (
-            With<Collider>,
-            Or<(
-                Changed<Position>,
-                Changed<Rotation>,
-                Changed<Collider>,
-                Changed<CollisionLayers>,
-            )>,
-        ),
-    >,
+    written: Written<(Position, Rotation, Collider, CollisionLayers), With<Collider>>,
+    owners: Query<Option<&ColliderOf>>,
     bodies: Query<&RigidBody>,
     carried: Carried,
-    commands: ParallelCommands,
+    mut commands: Commands,
 ) {
-    changed.par_iter().for_each(|(collider, of)| {
+    for collider in written.iter() {
         // A collider with no body is static to the solver, and the belt's sampling reads it as
         // one (`track::contact::rubble::RubbleQuery`); a moving body's colliders move with it.
+        let of = (owners.get(collider)).expect("nothing despawns between the two reads");
         if of.is_none_or(|of| bodies.get(of.body).is_ok_and(RigidBody::is_static)) {
-            commands.command_scope(|mut commands| carried.wake(collider, &mut commands));
+            carried.wake(collider, &mut commands);
         }
-    });
+    }
 }
 
 /// Why a piece leaves the simulation.

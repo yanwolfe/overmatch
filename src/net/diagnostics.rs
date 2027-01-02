@@ -6,14 +6,14 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
+use crate::avian_ext::written::Written;
 use crate::tank::Tank;
 
 /// Refuse corrupt or uninitialized physics state before Avian consumes it.
 ///
 /// A part is checked when its pose was written since the probe's last run (its first run checks
 /// every part): a value checked finite and not written since is the same finite value, so the
-/// expensive checks read only written parts. Bevy's change filter still scans every matching
-/// part's change ticks.
+/// expensive checks read only written parts.
 pub(crate) fn fixed_nan_probe(
     bodies: Query<
         (
@@ -33,15 +33,9 @@ pub(crate) fn fixed_nan_probe(
             Option<&Rotation>,
             Option<&ColliderTransform>,
         ),
-        (
-            With<ColliderOf>,
-            Or<(
-                Changed<Position>,
-                Changed<Rotation>,
-                Changed<ColliderTransform>,
-            )>,
-        ),
+        With<ColliderOf>,
     >,
+    written: Written<(Position, Rotation, ColliderTransform), With<ColliderOf>>,
 ) {
     // Avian placeholder positions are finite; reject them as well as non-finite values.
     let poisoned = |v: Vec3| !v.is_finite() || v == Position::PLACEHOLDER.0;
@@ -60,7 +54,9 @@ pub(crate) fn fixed_nan_probe(
             );
         }
     }
-    for (entity, name, position, rotation, collider_transform) in &parts {
+    for (entity, name, position, rotation, collider_transform) in
+        parts.iter_many(written.iter()).matched()
+    {
         let bad = position.is_some_and(|p| poisoned(p.0))
             || rotation.is_some_and(|r| bad_rotation(r.0))
             || collider_transform

@@ -25,6 +25,8 @@ use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::written::Written;
+
 type ChildPose = (
     &'static ColliderTransform,
     &'static mut Position,
@@ -47,23 +49,16 @@ pub struct ChildColliderPoses<'w, 's> {
         'w,
         's,
         (
-            Query<
+            Written<
                 'w,
                 's,
-                ChildPose,
-                (
-                    Without<RigidBody>,
-                    Or<(
-                        Changed<ColliderTransform>,
-                        Changed<Position>,
-                        Changed<Rotation>,
-                        Changed<ColliderOf>,
-                    )>,
-                ),
+                (ColliderTransform, Position, Rotation, ColliderOf),
+                (With<ColliderOf>, Without<RigidBody>),
             >,
             Query<'w, 's, ChildPose, Without<RigidBody>>,
         ),
     >,
+    written: Local<'s, Vec<Entity>>,
     bodies: Query<'w, 's, (&'static Position, &'static Rotation), With<RigidBody>>,
     moved_bodies: Query<
         'w,
@@ -90,13 +85,17 @@ impl ChildColliderPoses<'_, '_> {
     /// body a [`Reenabled`] names, writing only changed bits.
     pub fn update(&mut self) {
         self.watched.assert_covers(&self.query_filters);
-        for (local, mut position, mut rotation, owner) in &mut self.colliders.p0() {
+        self.written.clear();
+        self.written.extend(self.colliders.p0().iter());
+        let mut children = self.colliders.p1();
+        for &child in &*self.written {
             // A disabled body has no active pose to carry its child to; its re-enable announces it.
-            if let Ok((at, turn)) = self.bodies.get(owner.body) {
+            if let Ok((local, mut position, mut rotation, owner)) = children.get_mut(child)
+                && let Ok((at, turn)) = self.bodies.get(owner.body)
+            {
                 write(local, at, turn, &mut position, &mut rotation);
             }
         }
-        let mut children = self.colliders.p1();
         for (at, turn, colliders) in &self.moved_bodies {
             for collider in colliders {
                 // The body's own collider and disabled colliders are no active child colliders.
