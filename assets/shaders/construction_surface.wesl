@@ -147,6 +147,8 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     // lies many times the face's width outside of it: read there, the colour may be far under 0 and blacken the pixel.
     in.color = vec4(saturate(in.color.rgb), in.color.a);
 }
+    // And so its normal, where its corners' differ, may be many times as long as one.
+    in.world_normal = normalize(in.world_normal);
     let shown = shown_of(in.uv_b.x);
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);

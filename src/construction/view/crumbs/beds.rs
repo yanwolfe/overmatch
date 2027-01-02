@@ -112,7 +112,8 @@ pub(super) struct Crumbs {
     reviewed_s: f32,
     /// Where they are seen from.
     pub(super) eye: Vec3,
-    /// How little the one at rest that would be missed least would be, as [`spared`] has it, when last reviewed.
+    /// How little the one that would be missed least of what stays would be, as [`spared`] has it, when last
+    /// reviewed.
     least: f32,
 }
 
@@ -264,17 +265,17 @@ impl Crumbs {
     }
 
     /// Keeps what is drawn within `budget`. What looks largest from the eye has the near forms, what came
-    /// loose last before all. Of what lies at rest, past what may stay, what would be missed least sinks into
-    /// what it lies on; a bed goes whole, as the fine rubble comes up over it: the nodes of those. It does
-    /// by the nodes that are `bare` already.
+    /// loose last before all. Past what may stay, what would be missed least goes: at rest it sinks into what it
+    /// lies on, and a bed goes whole, as the fine rubble comes up over it: the nodes of those. What still flies or
+    /// has just come loose goes at a later review, and nothing nearer in its place. It does by the nodes that are
+    /// `bare` already.
     pub(super) fn review(&mut self, budget: &Budget, bare: impl Fn(IVec2) -> bool) -> Vec<IVec2> {
-        let (mut old, mut stays) = (Vec::new(), self.count() - self.on(Bed::Melting));
-        self.least = 0.0;
+        let (mut all, mut stays) = (Vec::new(), self.count() - self.on(Bed::Melting));
         for (i, crumb) in self
             .all
             .iter()
             .enumerate()
-            .filter(|(_, crumb)| crumb.rests())
+            .filter(|(_, crumb)| crumb.rests() || matches!(crumb.place, Place::Air(_)))
         {
             let laid = match crumb.place {
                 Place::Laid(laid) => Some(laid.node),
@@ -286,34 +287,37 @@ impl Crumbs {
             }
             let age_s = self.clock_s - crumb.born_s;
             let spared = spared(crumb.at.distance(self.eye), age_s, laid.is_some());
-            if age_s < FRESH_S {
-                self.least = self.least.max(spared);
-            } else {
-                old.push((spared, i));
-            }
+            all.push((spared, i));
         }
         let over = stays.saturating_sub(budget.bits() / 8 * AT_REST);
         let first = |a: &(f32, usize), b: &(f32, usize)| b.0.total_cmp(&a.0);
-        if over < old.len() {
-            old.select_nth_unstable_by(over, first);
+        if over < all.len() {
+            all.select_nth_unstable_by(over, first);
         }
-        let may = over.min(old.len());
-        old[..may].sort_unstable_by(first);
+        let may = over.min(all.len());
+        all[..may].sort_unstable_by(first);
         let mut bared: HashSet<IVec2> = HashSet::default();
-        let (mut gone, mut going) = (0, old.iter());
+        let now = self.clock_s;
+        let (mut gone, mut going) = (0, all.iter());
         while gone < over
             && let Some(&(_, i)) = going.next()
         {
-            let Place::Laid(Laid { node, .. }) = self.all[i].place else {
-                self.melt(i);
-                gone += 1;
-                continue;
-            };
-            if bared.insert(node) {
-                gone += self.bed_of(node).count();
+            let waits = |crumb: &Crumb| !crumb.rests() || now - crumb.born_s < FRESH_S;
+            match self.all[i].place {
+                _ if waits(&self.all[i]) => gone += 1,
+                Place::Laid(Laid { node, .. }) => {
+                    if bared.insert(node) {
+                        let bed = self.bed_of(node).filter(|&i| !waits(&self.all[i]));
+                        gone += bed.count();
+                    }
+                }
+                _ => {
+                    self.melt(i);
+                    gone += 1;
+                }
             }
         }
-        self.least = going.fold(self.least, |least, &(spared, _)| least.max(spared));
+        self.least = going.fold(0.0, |least, &(spared, _)| spared.max(least));
         let mut seen = Vec::new();
         for (i, crumb) in self.all.iter().enumerate() {
             if matches!(crumb.place, Place::Lost) {
@@ -351,7 +355,8 @@ impl Crumbs {
 
     /// Lets what the fine rubble did not cover of the bed by `node` sink, once that has come up there.
     pub(super) fn melt_bed(&mut self, node: IVec2) {
-        for i in self.bed_of(node).collect::<Vec<_>>() {
+        let bed: Vec<usize> = self.bed_of(node).collect();
+        for i in bed {
             self.melt(i);
         }
     }
@@ -401,8 +406,8 @@ mod tests {
     }
 
     /// WHAT LIES FARTHEST SINKS WHILE THERE IS STILL ROOM, AND WHAT CAME LOOSE LAST DOES NOT. Mutants: one
-    /// taken away at once; the nearest molten; one that has just come loose molten; a crumb left filed where
-    /// it lay, which is then moved twice; a review that starts at a full budget.
+    /// taken away at once; the nearest molten; one that has just come loose molten, or a nearer one in its
+    /// place; a crumb left filed where it lay, which is then moved twice; a review that starts at a full budget.
     #[test]
     fn the_farthest_at_rest_melts_and_the_fresh_stays() {
         let budget = matter::budget(RubbleDetail::Low);
@@ -419,7 +424,8 @@ mod tests {
         let melts: Vec<f32> = (crumbs.all.iter().filter(|crumb| melting(crumb)))
             .map(|crumb| crumb.at.x)
             .collect();
-        assert!(!melts.is_empty() && crumbs.count() == all);
+        assert_eq!(melts.len(), all - budget.bits() / 8 * AT_REST - fresh);
+        assert_eq!(crumbs.count(), all);
         let nearest = melts.iter().copied().fold(f32::INFINITY, f32::min);
         for crumb in &crumbs.all {
             let young = crumbs.clock_s - crumb.born_s < FRESH_S;
