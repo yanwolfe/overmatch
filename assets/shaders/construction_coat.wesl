@@ -6,9 +6,10 @@ import super::noise::noise_at;
 // two houses side by side are alike.
 //
 // It comes off where its losses add up to one: in patches, sooner at the building's corners and at its foot,
-// along a ragged line, and sooner on an old wash. Where they are nearly so much the lime is gone from it, in runs
-// down the wall, and the clay shows: of the oldest wash only islands are left. The foot draws up water. Without, a
-// house has its plinth, and rain and wheels have splashed it.
+// along a ragged line, and sooner on an old wash; and about a hole, a good way past the edge of what gave under
+// it. Where they are nearly so much the lime is gone from it, in runs down the wall, and the clay shows: of the
+// oldest wash only islands are left. The foot draws up water. Without, a house has its plinth, and rain and wheels
+// have splashed it.
 //
 // A PATCH NEVER BLENDS. A place shows the coat or what is under it, so the arrays are read once either way.
 
@@ -35,9 +36,17 @@ fn uneven(at: vec2<f32>, size: vec2<f32>, footprint: f32) -> f32 {
 const NO_CORNER: f32 = 1e5;
 
 // The coat `at` a place on its wall, m along it and down from the ground: `end_m` is how far along to either side
-// of the frame's middle the wall turns a corner, `number` the construction's, `wash` what it is limed in and `bare`
-// the colour of what is under it.
-fn coat_at(at: vec2<f32>, end_m: f32, number: u32, wash: Wash, bare: vec3<f32>, footprint: f32) -> Coat {
+// of the frame's middle the wall turns a corner, `number` the construction's, `wash` what it is limed in, `bare` the
+// colour of what is under it, and `struck` how far beside a hole it lies (`HoleHit`).
+fn coat_at(
+    at: vec2<f32>,
+    end_m: f32,
+    number: u32,
+    wash: Wash,
+    bare: vec3<f32>,
+    footprint: f32,
+    struck: f32,
+) -> Coat {
     let height = -at.y;
     let without = end_m < NO_CORNER;
     // The golden ratio's step in three dimensions: numbers near each other lie far apart.
@@ -51,8 +60,11 @@ fn coat_at(at: vec2<f32>, end_m: f32, number: u32, wash: Wash, bare: vec3<f32>, 
     let ragged = uneven(place, vec2(surface.coat_ragged_m), footprint);
     let corner = saturate(1.0 - (end_m - abs(at.x)) / surface.coat_corner_m);
     let foot = saturate(1.0 - height / surface.coat_foot_m);
-    let lost = patches + surface.coat_ragged * ragged + surface.coat_corner * corner + surface.coat_foot * foot
+    let worn = patches + surface.coat_ragged * ragged + surface.coat_corner * corner + surface.coat_foot * foot
         + surface.coat_age * aged;
+    // Broken off short: in a quarter of the bits that wear takes.
+    let chips = uneven(place, vec2(0.25 * surface.coat_ragged_m), footprint);
+    let lost = max(worn, 2.0 - struck + surface.coat_ragged * (ragged + chips));
 
     var coat: Coat;
     coat.gone = lost > 1.0;

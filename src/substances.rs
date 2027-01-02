@@ -161,11 +161,10 @@ pub struct BulkFacts {
     /// The tensile strength across a seam between pre-cut chunks of this substance, Pa: what the
     /// push rule compares the load at a joint with. Across its grain where the row states one
     /// ([`Self::along_grain`], every value along it above this, checked at parse), so it is the
-    /// least tension the row bears. A blast's hoop tension about a cavity and the tension a scab
-    /// parts a face by both open matter on the plane that bears least, on a board's face or a
-    /// trunk's side along the grain, so the fractured-zone and scab laws read it. Error: a scab
-    /// off end grain reads it too, where the matter bears its section's tension. `None` where
-    /// none is sourced: the constructions' laws then refuse the substance as a breakable material
+    /// least tension the row bears. The tension a push parts a back face by opens matter on the plane
+    /// that bears least, on a board's face or a trunk's side along the grain, so the opening law reads
+    /// it. Error: an opening off end grain reads it too, where the matter bears its section's tension.
+    /// `None` where none is sourced: the constructions' laws then refuse the substance as a breakable material
     /// (`construction::fracture::Material::of`).
     pub tensile: Option<f64>,
     /// The seam's mode-I fracture energy `G_f`, J/m²: the energy that opens a square metre of
@@ -181,7 +180,7 @@ pub struct BulkFacts {
     pub shear_fracture_energy: Option<f64>,
     /// Shear modulus G, Pa, for structural seam compliance; required with a breakable seam.
     pub shear_modulus: Option<f32>,
-    /// Sourced inputs for the blast crush and scab laws, required on every breakable row. The
+    /// Sourced inputs for the blast crush and opening laws, required on every breakable row. The
     /// crush law reads them (`construction::fracture::Compaction`).
     pub blast: Option<BlastFacts>,
     /// Its grain, where it has one: across it the matter stiffens by `blast.youngs_modulus` and its
@@ -273,10 +272,9 @@ impl Compliance {
 
 /// Material inputs of the game's environment blast laws. SI units. The crush law (Law 1,
 /// `construction::fracture::Compaction`) reads the compression, its ratio and the fully dense
-/// density; the scab law (Law 2, `construction::fracture::Spall`) reads the modulus and the tensile
-/// ratio, which raises the row's least tension ([`BulkFacts::tensile`]); the fractured-zone law reads
-/// the dynamic compression and the tensile ratio. Sources and the scope of each analogue
-/// live in `assets/materials/materials.ron` and `.agents/scratch/blast-b3-material-sources.md`.
+/// density; the opening law (`construction::fracture::Loosening`) reads the modulus and the tensile
+/// ratio, which raises the row's least tension ([`BulkFacts::tensile`]). Sources and the scope of each
+/// analogue live in `assets/materials/materials.ron` and `.agents/scratch/blast-b3-material-sources.md`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlastFacts {
     /// Quasi-static compressive strength, Pa.
@@ -294,18 +292,6 @@ pub struct BlastFacts {
     /// at least one: a reference-rate datum whose rate its provenance states, as
     /// [`Self::compressive_dif`] is.
     pub tensile_dif: f64,
-}
-
-impl BlastFacts {
-    /// The fractured zone's volume per volume crushed, dimensionless, of a row whose least static
-    /// tension is `least` (Pa, [`BulkFacts::tensile`]). Lamé: a spherical cavity held at `σ_c,d`
-    /// sets the hoop tension `σ_c,d (r_c / r)³ / 2` about it, which falls to `σ_t,d` where
-    /// `(r / r_c)³ = σ_c,d / 2σ_t,d`. A zone holds at least the volume it surrounds, so at least
-    /// one.
-    pub fn fractured_zone(&self, least: f64) -> f64 {
-        let strength = self.compressive_strength * self.compressive_dif;
-        (strength / (2.0 * least * self.tensile_dif)).max(1.0)
-    }
 }
 
 /// What a round's burst block reads of the substance its burst core is made of. SI units.
@@ -835,7 +821,7 @@ impl BlastFile {
         };
         let tensile = tensile.ok_or_else(|| {
             format!(
-                "substance {name:?}: bulk.tensile is missing beside bulk.blast: the scab law \
+                "substance {name:?}: bulk.tensile is missing beside bulk.blast: the opening law \
                  raises the least tension, the seam's, by tensile_dif; author the static tensile \
                  strength with its source"
             )
@@ -886,11 +872,6 @@ impl BlastFile {
             (
                 "bulk.blast.youngs_modulus (bar wave speed)",
                 (facts.youngs_modulus / density).sqrt(),
-            ),
-            (
-                "the fractured zone, bulk.blast.compressive_strength * compressive_dif over twice \
-                 bulk.tensile times bulk.blast.tensile_dif",
-                facts.fractured_zone(tensile),
             ),
         ] {
             let stored = value as f32;
@@ -1752,7 +1733,7 @@ mod tests {
     /// A GRAIN IS STATED WHOLE, POSITIVE, BESIDE A BLAST BLOCK AND A SEAM, AND STRONGER AND STIFFER
     /// ALONG THAN ACROSS (the game's environment destruction model). A seam reads its values
     /// along and across the grain on its two shadows (`construction::fracture::Grained`), the
-    /// joint law divides by both moduli, and the fractured-zone and scab laws read the values
+    /// joint law divides by both moduli, and the opening law reads the values
     /// across as the least the row bears ([`BulkFacts::tensile`]); so a grain missing a fact, a
     /// zero, negative or non-finite one, one beside no blast block or no seam, or a value along at
     /// or below its value across is refused at load naming the row, the field and the repair.
@@ -1909,7 +1890,7 @@ mod tests {
             tensile_dif: Some((3.0, Fixture("fixture"))))),"#;
 
     /// BREAKABLE BLAST INPUTS ARE COMPLETE AND SOURCED BEFORE PLAY (the game's environment
-    /// destruction model). The crush law and the scab law rely on no missing field becoming a
+    /// destruction model). The crush law and the opening law rely on no missing field becoming a
     /// code default, on finite positive inputs in the simulation's f32 units, and on nonzero
     /// pore volume. Admission requires only consumed inputs; source context stays in provenance.
     /// Each omission and invalid value names its file, row, field and repair. Fixture data.

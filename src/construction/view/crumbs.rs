@@ -51,8 +51,9 @@ use self::matter::{Budget, Coat, Matter};
 use self::motion::{BEARING_COS, Bounds, Shoe, Site, Step, Touch, Tread};
 use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
-use crate::construction::breakage::{Breakage, Hole, Piece, Record};
+use crate::construction::breakage::{Breakage, Piece, Record};
 use crate::construction::fracture::{Block, Fate, Side};
+use crate::construction::hole::Hole;
 use crate::fill::{NODE, Rise, Runs, ShownFill, ShownGround};
 use crate::kind::{Kind, KindId};
 use crate::settings::{RubbleDetail, Settings};
@@ -110,14 +111,15 @@ pub(crate) struct BreakShown {
 impl BreakShown {
     /// Read from the record long after it happened, and not seen to happen.
     pub(crate) fn late(&self) -> bool {
-        self.age_ticks * crate::sim_tick::SIM_STEP.dt_f64() > SEEN_S
+        long_ago(self.age_ticks)
     }
 }
 
-#[cfg_attr(
-    not(feature = "audio"),
-    expect(dead_code, reason = "of dust and holes only the sound asks which")
-)]
+/// Whether so many ticks ago is too long for what happened to be seen happening.
+pub(super) fn long_ago(age_ticks: f64) -> bool {
+    age_ticks * crate::sim_tick::SIM_STEP.dt_f64() > SEEN_S
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Broke {
     /// This baked joint of the layout.
@@ -125,9 +127,12 @@ pub(crate) enum Broke {
     /// A press crushed this chunk, its centroid lying at this pose in the world, and the shown surface
     /// rises so.
     Chunk(usize, Isometry3d, Vec<Rise>),
-    /// What struck this chunk left nothing of it.
-    Dust(usize),
-    Hole(usize, Hole),
+    /// What struck this chunk left nothing of it: the velocity its matter left at, m/s in the
+    /// construction's frame.
+    Dust(usize, Vec3),
+    /// This chunk lost a hole: the middle of what that took of it, in the construction's frame, and how
+    /// much, m³. None is told of one cut long ago, of which no more is to be seen than the hole.
+    Hole(usize, Hole, (Vec3, f32)),
 }
 
 /// Matter knocked out of a chunk that is still drawn: the one call for whatever takes bricks out of
@@ -162,7 +167,7 @@ impl Broke {
         match *self {
             Self::Chunk(c, ..) => matter_of(kind, c),
             // A joint opens once, and a round's own dust is its impact's.
-            Self::Joint(_, Gave::PartedLater) | Self::Dust(_) | Self::Hole(..) => None,
+            Self::Joint(_, Gave::PartedLater) | Self::Dust(..) | Self::Hole(..) => None,
             Self::Joint(j, _) => {
                 let joint = &kind.layout.joints[j];
                 let Side::Chunk(b) = joint.b else {
@@ -1606,7 +1611,7 @@ fn drive(
                 dust.write(rubble.crack(site, joint, matter));
             }
             // Its dust has settled, or it has none.
-            Broke::Joint(..) | Broke::Dust(_) | Broke::Hole(..) => {}
+            Broke::Joint(..) | Broke::Dust(..) | Broke::Hole(..) => {}
         }
     }
     for loose in loosened.read() {
@@ -1630,13 +1635,18 @@ fn drive(
     rubble.lay_bare();
 }
 
+/// The sizes that the tone of broken masonry varies in, a metre, and how far each darkens or lightens it.
+pub(crate) fn grains() -> (Vec3, Vec3) {
+    let look = matter::look();
+    (look.grains_per_m, look.grains)
+}
+
 /// Small rubble, on every root that draws. Beside the constructions' own view, which a headless
 /// track fixture mounts without it.
 pub(crate) fn plugin(app: &mut App) {
     matter::look(); // Its data is refused before play.
     app.init_resource::<Rubble>()
         .add_message::<CrumbLanded>()
-        .add_message::<CameLoose>()
         .add_plugins((draw::plugin, heap::plugin))
         .add_systems(
             PostUpdate,
@@ -2326,7 +2336,7 @@ mod tests {
         }
         // A spent chunk opens its every joint, but for one that was open.
         let every: f32 = joints_of(&kind, b).map(mortar).sum();
-        let spent = Event::Dust(b as u16);
+        let spent = Event::Dust(b as u16, [0; 3]);
         for events in [&[spent][..], &[crack, spent], &[crack, separate, spent]] {
             let raised = raised(0.0, events);
             // Summed in another order.

@@ -687,7 +687,7 @@ pub(crate) type NoFarSide = Or<(
 )>;
 
 /// Every collider of the terrain layer that a ball of `radius` touches along `ray` within `max`, each
-/// where it first does, in no order. Aim rays use `aim::aim_distance` instead, which adds the `Armor`
+/// where it first does, in no order. Aim rays use `aim::AimField` instead, which adds the `Armor`
 /// layer so the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
 /// [`VIEW_CAST_MAX_M`]: nothing exists beyond the world diagonal.
 pub(crate) fn terrain_met(

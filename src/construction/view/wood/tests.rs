@@ -616,15 +616,19 @@ fn a_chunk_that_draws_no_wood_shows_no_hole() {
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![Hole {
         from: [-250, 0, 0],
-        to: [250, 0, 0],
-        radius: 60,
+        way: [i16::MAX, 0, 0],
+        long: 500,
+        front: 60,
+        back: 60,
+        speed: 0,
+        burst: false,
     }];
     let whole = Shape::intact(&kind.layout);
     assert_eq!(hole_table(&kind, &whole, &holes), None);
 }
 
-/// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a channel's end
-/// and a dish on the hull reach out to where the chunk's drawn wood ends, an end inside stays, and the
+/// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a round's hole and
+/// a burst's reach out to where the chunk's drawn wood ends, a blind end inside stays, and the
 /// planes the hole's wall is drawn within lie there too, on the standing tree and on a fallen piece: that
 /// of the trunk's torn end at its longest splinter. Toward a chunk drawn with it, across a wall neither
 /// draws, it has no plane to be seen through, and that chunk's holes follow its own, so a round's channel
@@ -635,26 +639,30 @@ fn a_chunk_that_draws_no_wood_shows_no_hole() {
 #[test]
 fn a_hole_in_a_tree_opens_in_its_bark() {
     let kind = stem();
-    let hole = |from, to| Hole {
+    let hole = |from, way: [i16; 3], long, back, burst| Hole {
         from,
-        to,
-        radius: 60,
+        way: way.map(|part| part * i16::MAX),
+        long,
+        front: 60,
+        back,
+        speed: 0,
+        burst,
     };
-    // Millimetres from the chunk's centroid (−0.25, 1, 0) to its hull's sides at x −0.5 and z 0.5, to
+    // Millimetres from the chunk's centroid (−0.25, 1, 0) to its hull's sides at x −0.5 and z ±0.5, to
     // the cut at x 0, and to a round at rest inside. The first goes on through the chunk past the cut,
-    // whose centroid is (0.25, 1, 0).
+    // whose centroid is (0.25, 1, 0). A round's goes on past a face by its radius, 6 cm.
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![
-        hole([-250, 0, 100], [250, 0, 100]),
-        hole([-250, 0, 0], [50, 0, 0]),
-        hole([0, 0, 500], [0, 0, 500]),
+        hole([-250, 0, 100], [1, 0, 0], 500, 60, false),
+        hole([-250, 0, 0], [1, 0, 0], 300, 0, false),
+        hole([0, 0, 500], [0, 0, -1], 1000, 60, true),
     ];
-    holes[1] = vec![hole([-250, 0, 100], [250, 0, 100])];
+    holes[1] = vec![hole([-250, 0, 100], [1, 0, 0], 500, 60, false)];
     let ends = [
-        [Vec3::new(-0.6, 1.0, 0.1), Vec3::new(0.0, 1.0, 0.1)],
+        [Vec3::new(-0.6, 1.0, 0.1), Vec3::new(0.06, 1.0, 0.1)],
         [Vec3::new(-0.6, 1.0, 0.0), Vec3::new(-0.2, 1.0, 0.0)],
-        [Vec3::new(-0.25, 1.0, 0.5), Vec3::new(-0.25, 1.0, 0.6)],
-        [Vec3::new(0.0, 1.0, 0.1), Vec3::new(0.6, 1.0, 0.1)],
+        [Vec3::new(-0.25, 1.0, 0.6), Vec3::new(-0.25, 1.0, -0.6)],
+        [Vec3::new(-0.06, 1.0, 0.1), Vec3::new(0.6, 1.0, 0.1)],
     ];
     let [lo, hi] = DRAWN[0];
     let origin = Vec3::new(0.7, 1.1, -0.4);
@@ -678,10 +686,13 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
         let table = table.expect("a chunk with holes");
         let [first, count, sides] = [table[0].x, table[0].y, table[0].z].map(|n| n as usize);
         assert_eq!(count, ends.len());
-        let (records, planes) = table[first..][..2 * count + sides].split_at(2 * count);
-        for (record, end) in records.iter().zip(ends.iter().flatten()) {
-            let at = record.truncate() + origin;
-            assert!(at.abs_diff_eq(*end, 1e-5), "{at}, not {end}");
+        let cut = &table[first + super::super::laid(&kind, 0, origin).len()..];
+        let (records, planes) = cut[..3 * count + sides].split_at(3 * count);
+        for (records, [start, end]) in records.chunks(3).zip(ends) {
+            let at = records[0].truncate() + origin;
+            let to = at + records[1].truncate() * records[1].w;
+            assert!(at.abs_diff_eq(*start, 1e-5), "{at}, not {start}");
+            assert!(to.abs_diff_eq(*end, 1e-5), "{to}, not {end}");
         }
         assert_eq!(planes.len(), 6 - hidden.len(), "a box's, less those hidden");
         for plane in planes {
