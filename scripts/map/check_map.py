@@ -37,13 +37,13 @@ APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
 PAD_M = 0.02
 # How a thing holds to the ground, by the row of `attachments.ron` its foot has: a bed of mortar, the soil
-# round a post, a tree's or a bush's roots, or nothing but its weight.
+# round a post or a bush's stem, a tree's roots, or nothing but its weight.
 HOLDS = {
     "resting": "loose",
     "mortared": "laid",
     "dug_in_mud": "dug",
     "staked_in_mud": "dug",
-    "grown_in_mud": "grown",
+    "grown_in_mud": "dug",
     "broadleaf_root_plate": "grown",
 }
 # StandIn for a law of a foot by its depth: the game holds one alike however deep it stands. This share of the

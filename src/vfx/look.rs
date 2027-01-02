@@ -314,6 +314,7 @@ look_table! { pub(crate) ConstructionCoat {
     damp_apart: f32 => fraction,
     damp_roughness: f32 => fraction,
     age: f32 => nonnegative,
+    bared: f32 => nonnegative,
     plinth_m: f32 => positive,
     plinth_apart: f32 => fraction,
     plinth_waver_m: f32 => nonnegative,
@@ -323,11 +324,20 @@ look_table! { pub(crate) ConstructionCoat {
     clumps: f32 => nonnegative,
     soil_linear: Vec3 => fraction_vec3,
     damp_linear: Vec3 => fraction_vec3,
-    plinth_linear: Vec3 => fraction_vec3,
     splash_linear: Vec3 => fraction_vec3,
 }}
 pub(crate) fn construction_coat() -> &'static ConstructionCoat {
     &load().construction_coat
+}
+
+look_table! { pub(crate) ConstructionMends {
+    every_m: (f32, f32) => positive_pair,
+    share: f32 => fraction,
+    least: f32 => positive_fraction,
+    ragged_m: f32 => nonnegative,
+}}
+pub(crate) fn construction_mends() -> &'static ConstructionMends {
+    &load().construction_mends
 }
 
 look_table! { pub(crate) ConstructionJoinery {
@@ -350,6 +360,14 @@ look_table! { pub(crate) ConstructionJoinery {
     leaf_m: f32 => positive,
     ajar: f32 => fraction,
     ajar_deg: (f32, f32) => sampled_pair,
+    shutter_m: f32 => positive,
+    shut: f32 => fraction,
+    open_deg: (f32, f32) => sampled_pair,
+    boards: u32 => count,
+    board_wide_m: f32 => positive,
+    board_m: f32 => positive,
+    board_past_m: f32 => nonnegative,
+    board_askew_deg: f32 => nonnegative,
 }}
 pub(crate) fn construction_joinery() -> &'static ConstructionJoinery {
     &load().construction_joinery
@@ -389,6 +407,7 @@ pub(super) struct VfxLook {
     construction_wood: ConstructionWood,
     construction_pressed: ConstructionPressed,
     construction_coat: ConstructionCoat,
+    construction_mends: ConstructionMends,
     construction_joinery: ConstructionJoinery,
     wires: WiresLook,
     rubble_dust: RubbleDustLook,
