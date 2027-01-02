@@ -649,11 +649,11 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 ///
 /// The budgets are walked on one thread. A body's budgets share its `limit_scratch` (a body
 /// pressing several blocks holds a budget for each, `breakage::bounded`), so a split is by body;
-/// and a call is small. MEASURED hosted, 2027-01-02, on one core, seven calls a step: 69 µs while
-/// three town houses come down in ticks of some 35 ms (means: 412 budgets, 2,407 points; the worst
-/// second 91 µs), under 5 µs once they lie and for a tank inside a house. Split over the host's two
-/// cores the most is some 35 µs a core (DERIVED), a size of region the idle-core design gives as
-/// not paying for its wake there, 16 to 50 µs (DERIVED,
+/// and a call is small. MEASURED hosted, 2027-01-02, on one core, each of a step's seven calls: 69 µs
+/// while three town houses come down in ticks of some 35 ms (means: 412 budgets, 2,407 points; the
+/// worst second 91 µs), under 5 µs once they lie and for a tank inside a house. Split over the host's
+/// two cores a call is some 35 µs a core, 46 in the worst second (DERIVED), a size of region the
+/// idle-core design gives as not paying for its wake there, 16 to 50 µs (DERIVED,
 /// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,

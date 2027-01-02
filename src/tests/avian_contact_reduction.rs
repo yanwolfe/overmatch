@@ -1059,7 +1059,7 @@ fn body_at(app: &mut App, at: Vec3, reducible: bool, extra: Vec3) -> Entity {
 
 /// A body of a 4×4 grid of 1 m box hulls standing on the floor, its hulls' seams offset from the
 /// floor's so every box meets several. `hooked` spawns its hulls with the contact hook, as the
-/// game's belts and standing walls do.
+/// game's belts do.
 fn slab_at(app: &mut App, at: Vec3, reducible: bool, extra: Vec3, hooked: bool) -> Entity {
     let root = body_at(app, at, reducible, extra);
     for x in 0..4 {

@@ -40,8 +40,8 @@
 //! in would leave its presses at its strength (`fracture::sections::Sections::share`), or what its
 //! rubble bears. Its sections are asked only once it is pressed past that, so the first step past
 //! it meets the rubble's bound and takes its work even where they hold more; the next asks them.
-//! Asked in every step, they cost 10 ms of a tick while three houses come down, and the pieces lay
-//! still some 10 s later (MEASURED, hosted).
+//! Asked in every step, they keep the pieces of three fallen houses awake some 10 s longer
+//! (MEASURED, hosted), at about 10 ms a tick (DERIVED: the two forms ran on different machines).
 //!
 //! **StandIns**: a yielding or crushed chunk keeps its shape while it is a body, over a gap too,
 //! and bears over its whole outline however small the bed that presses it; no floor holds rubble,

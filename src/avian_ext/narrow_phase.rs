@@ -176,6 +176,8 @@ fn keep(
     if landing.is_empty() {
         return;
     }
+    // One thread: a flag and a hash a pair, for some 50 landings a tick while three houses come
+    // down and under five once they lie (MEASURED, hosted).
     for pair in graph.active_pairs_mut() {
         if pair.recycling_cache.is_some() && landing.contains(&between(pair)) {
             pair.recycling_cache = None;

@@ -174,9 +174,9 @@ The tick with three houses down at once was never measured for main and the fina
 
 An awake piece costs 36 µs where main's costs 112 (the form before, same machine).
 
-The bar of section 3 holds: the fall leaves 6 % rubble where a third was the limit, the tank gets out on the side line, nothing is seen sinking into anything. Section 1 had one start for the fall and section 3 "at most 66 chunks" for the law; these stand in their place.
+The bar of section 3 holds: the fall leaves 6 % rubble where a third was the limit, the tank gets out on the side line, no piece ends inside another (the count at the run's end). Section 1 had one start for the fall and section 3 "at most 66 chunks" for the law; these stand in their place.
 
-**A flat piece on the ground does not stand rigid either.** A slab 2 m wide and 0.2 m thick, flat on the ground under a plate of 1.1 to 3 times what its rubble bears, is crushed within 6 to 10 steps (MEASURED, a test rig): the solver puts the plate's weight on two or three of its corners, another two each step, and that bends the slab past what its sections hold. So one rule has no test: that the sections are asked in every step past the bearing. A law that asks them only after a step in which the bound fell short passes them all.
+**A flat piece on the ground does not stand rigid either.** A slab 2 m wide and 0.2 m thick, flat on the ground under a plate of 1.1 to 3 times what its rubble bears, is crushed within 6 to 10 steps (MEASURED, a test rig): the solver puts the plate's weight on two or three of its corners, another two each step, and that bends the slab past what its sections hold. So one rule has no test through the solver: that the sections are asked in every step past the bearing. A law that asks them only after a step in which the bound fell short passes them all.
 
 ### How deep a track goes in
 
