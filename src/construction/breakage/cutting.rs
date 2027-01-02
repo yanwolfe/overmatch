@@ -472,7 +472,7 @@ impl Owner<'_> {
             burst: true,
         };
         Some(Opened {
-            seeds: within(&face, &cut, back),
+            seeds: pushed(&face, &cut, back),
             cut,
             crushed: 0.0,
         })
@@ -480,7 +480,7 @@ impl Owner<'_> {
 }
 
 /// The chunks `face` was pushed on within `wide` of the axis of `cut`.
-fn within(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
+fn pushed(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
     let near = |hit: &&Push| hit.at.distance(cut.from) <= wide;
     let chunks: BTreeSet<usize> = (face.hits.iter().filter(near))
         .map(|hit| hit.chunk)
@@ -490,7 +490,7 @@ fn within(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
 
 /// What a burst crushes of a `face` whose back holds, `foot` the burst's own place on it: a pit as wide
 /// as the even disc whose half falls in the same circle as half of what was crushed, and no deeper than
-/// wide (ASSUMED).
+/// wide (ASSUMED). What was crushed farther out wears the face where it lies.
 fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
     let crushed: f32 = face.hits.iter().map(|hit| hit.crushed).sum();
     if crushed <= 0.0 {
@@ -508,6 +508,8 @@ fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
         })
         .expect("what was crushed holds its own half");
     let wide = (SQRT_2 * off(half)).max((crushed / PI).cbrt());
+    let within = |hit: &&Push| off(hit) <= wide;
+    let crushed: f32 = (face.hits.iter().filter(within).map(|hit| hit.crushed)).sum();
     let deep = crushed / (PI * wide * wide);
     if deep < LEAST_PIT_M {
         return None;
@@ -521,7 +523,7 @@ fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
         burst: true,
     };
     Some(Opened {
-        seeds: within(&face, &cut, wide),
+        seeds: pushed(&face, &cut, wide),
         cut,
         crushed,
     })

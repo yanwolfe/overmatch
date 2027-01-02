@@ -143,9 +143,10 @@ fn a_cell_an_opening_empties_tells_how_it_left() {
 }
 
 /// A FACE WHOSE BACK HOLDS LOSES WHAT A BURST CRUSHED OF IT, AND NO MORE: a pit of that volume, seen and
-/// passed through, closed by the wall behind; spread too thin for one, it cuts nothing. A burst on a tree
-/// or a thick wall shows by it alone. Mutants: nothing cut where nothing leaves the back; a pit through
-/// the wall; a whole wall scoured by a far burst.
+/// passed through, closed by the wall behind; spread too thin for one, it cuts nothing and wears the
+/// chunks instead. A burst on a tree or a thick wall shows by it alone. Mutants: nothing cut where nothing
+/// leaves the back; a pit through the wall; a whole wall scoured by a far burst; a pit's matter worn off
+/// its chunk a second time.
 /// Fixture: 2 l crushed by a ring of fragments too light to push a unit out, about a blast too weak to.
 #[test]
 fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
@@ -171,11 +172,17 @@ fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
         taken.bursts[0].field = 0..FRAGMENTS;
         let pool = |live: &Live| live.state.pool.iter().sum::<f32>();
         let before = pool(&wall.live);
-        let cuts = cut(&kind, &mut wall.live, None, &taken, &mut []);
-        let lost = before - pool(&wall.live);
+        let mut loads = Load::field(&taken.field, |c| layout.materials[c].crush);
+        let cuts = cut(&kind, &mut wall.live, None, &taken, &mut loads);
+        let cut_out = before - pool(&wall.live);
+        let worn: f32 = loads.iter().map(|load| load.crushed).sum();
         assert_eq!(!cuts.holes.is_empty(), pits, "a ring of {ring} m");
         assert!(cuts.dusted.is_empty() && cuts.holes.iter().all(|(_, hole)| hole.back == 0));
-        let expected = if pits { CRUSHED } else { 0.0 };
-        assert!((lost - expected).abs() < 0.05 * CRUSHED, "{lost} m³");
+        let expected = if pits { (CRUSHED, 0.0) } else { (0.0, CRUSHED) };
+        assert!(
+            (cut_out - expected.0).abs() < 0.05 * CRUSHED,
+            "{cut_out} m³"
+        );
+        assert!((worn - expected.1).abs() < 0.05 * CRUSHED, "{worn} m³");
     }
 }

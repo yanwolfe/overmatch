@@ -2034,7 +2034,7 @@ fn a_burst_s_casing_lands_as_wide_as_its_filler_stands_off() {
     for (&(_, at, energy, blow), way) in stops.iter().zip(&ways) {
         assert!((at.distance(tip) - OFF).abs() < 1e-3, "{at} about {tip}");
         assert_eq!(energy, 2.0);
-        assert!(blow.distance(way * 3.0) < 1e-5);
+        assert!(blow.distance(*way * 3.0) < 1e-5);
     }
     app.world_mut().spawn((
         RigidBody::Static,
@@ -3015,7 +3015,7 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
     let hits: Vec<_> = queue.0[0]
         .rays
         .iter()
-        .map(|ray| (c, ray.end, ray.energy, ray.blow))
+        .map(|ray| (c, ray.end, ray.energy, Vec3::ZERO))
         .collect();
     let crushed: f64 = fracture::Load::field(&hits, |_| crush)
         .iter()
