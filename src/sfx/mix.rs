@@ -3,11 +3,10 @@
 use std::sync::LazyLock;
 
 use bevy::prelude::FloatExt;
-use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
 use super::breaking::law::BreakingMix;
-use super::graph::placed;
+use super::hearing::{PlacedNode, placed};
 use super::output::RATE;
 use super::shell_burst::ShellBurstMix;
 use super::synth::FASTEST;
@@ -22,6 +21,8 @@ use crate::substances::SubstanceRegistry;
 #[serde(deny_unknown_fields)]
 pub(super) struct Mix {
     pub air_dulls_hz_m: Sourced<Positive>,
+    /// How far under the crown of a head its ears are.
+    pub ears_under_crown_m: Sourced<Positive>,
     /// 0 is both ears alike, 1 a sound at the side heard in one ear only.
     pub panning: Sourced<Share>,
     pub limiter_release_s: Sourced<Positive>,
@@ -135,27 +136,26 @@ pub(super) struct Singing {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Gear {
-    /// From outside, and from inside.
-    pub level: (Amount, Amount),
+    pub level: Amount,
     /// The teeth a second from which on it is as loud as that.
     pub whole_hz: Positive,
     /// What is left of it with no load on its teeth.
     pub unloaded: Share,
 }
 
-/// The cooling fans, whose level is that at the governed revs, from outside and from inside. The
-/// pair of `grows` is of their deep half and of the high one, which is `high` as loud.
+/// The cooling fans, whose level is that at the governed revs. The pair of `grows` is of their deep
+/// half and of the high one, which is `high` as loud.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Blowing {
-    pub level: (Amount, Amount),
+    pub level: Amount,
     pub high: Amount,
     pub grows: (Positive, Positive),
 }
 
 impl EngineMix {
     /// An engine, the gearbox behind it and the tracks beside it, in the world.
-    pub(super) fn placed(&self) -> SpatialBasicNode {
+    pub(super) fn placed(&self) -> PlacedNode {
         placed(self.near_m.0.0, self.far_falls.0.0)
     }
 }
@@ -633,6 +633,10 @@ pub(super) struct Seat {
     pub gear_change: (Finite, Positive),
     pub loader: (Finite, Positive),
     pub exhaust: (Finite, Positive),
+    pub fans: (Finite, Positive),
+    /// The gear that sings.
+    pub sings: (Finite, Positive),
+    /// The engine itself, as its crew hears it.
     pub engine: (Finite, Positive),
     pub weight: (Finite, Positive),
     pub links: (Finite, Positive),
@@ -650,7 +654,7 @@ pub(super) struct Seat {
 
 impl GunMix {
     /// A gun, and what is done at it, in the world.
-    pub(super) fn placed(&self) -> SpatialBasicNode {
+    pub(super) fn placed(&self) -> PlacedNode {
         placed(self.near_m.0.0, self.far_falls.0.0)
     }
 }

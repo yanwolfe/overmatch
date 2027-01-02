@@ -18,11 +18,11 @@ use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy_seedling::prelude::SpatialListener3D;
 
 use super::clips::Which;
-use super::graph::{Layer, placed, seated};
+use super::graph::{Layer, seated};
 use super::gun::Hands;
+use super::hearing::{Ears, placed};
 use super::mix::mix;
 use crate::Layer as Collides;
 use crate::construction::ConstructionKind;
@@ -842,7 +842,7 @@ fn hear(
     mut breaks: MessageReader<BreakShown>,
     mut crumbs: MessageReader<CrumbLanded>,
     drawn: Drawn,
-    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
+    ears: Ears,
     view: Res<SightMode>,
     mut hands: Hands,
     mut beds: Told,
@@ -871,9 +871,7 @@ fn hear(
     let Some(last) = steps.last() else {
         return;
     };
-    let ears = (ears.single())
-        .expect("the player's camera wears the one pair of ears")
-        .translation();
+    let ears = ears.at();
     for step in &steps {
         if last.tick.wrapping_sub(step.tick) > SEEN_TICKS {
             continue;

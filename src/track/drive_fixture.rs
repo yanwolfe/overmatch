@@ -199,6 +199,7 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
                 silenced: Sourced(false),
                 nodes: vec!["Exhaust".to_owned()],
             },
+            fans: vec!["Fan".to_owned()],
             rated_rpm: Sourced(1800.0),
             torque_curve: Sourced(vec![
                 (600.0, 1650.0),

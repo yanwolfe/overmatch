@@ -1196,11 +1196,7 @@ fn views(
         .as_ref()
         .expect("resolve_rig_nodes admits a tank with its Gunner's station");
     let commander = &spec.commander;
-    let eyes = Vec3::new(
-        -commander.eyes.left_m.0,
-        commander.eyes.up_m.0,
-        -commander.eyes.ahead_m.0,
-    );
+    let eyes = commander.eyes.beside_node();
     assert!(
         eyes.is_finite() && pivot.y + eyes.y > roof,
         "{file}: commander.eyes: {eyes} beside the turret's node at {pivot} is not over the tank's roof, \

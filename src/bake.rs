@@ -53,7 +53,7 @@ static L2_ROLE_COHERENCE: Check = Check {
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
           a compartment's bound is air alone, and the middle of every crew box lies in one of the crew's; \
           every declared component is a ballistic node, and a roadwheel station and a breech block \
-          are one or hold a declared hard volume beneath them; an exhaust has a place of its own",
+          are one or hold a declared hard volume beneath them; what is heard has a place of its own",
 };
 static L2_WITNESS_ROLE: Check = Check {
     id: "L2.WITNESS_ROLE",
@@ -1909,9 +1909,9 @@ fn declared_roles_resolve(
             // Armour is drawn geometry that casts its own shadow; a node that is both would be
             // silenced and stood in for by itself.
             NodeRole::ShadowProxy if ballistic => Some("it is declared armour".to_string()),
-            // The engine is heard from its origin.
-            NodeRole::Exhaust if node.root_position == Vec3::ZERO => {
-                Some("its origin is the model's, not at the exhaust".to_string())
+            // It is heard from its origin.
+            NodeRole::Heard if node.root_position == Vec3::ZERO => {
+                Some("its origin is the model's, not at the part".to_string())
             }
             _ => None,
         };
@@ -2335,7 +2335,7 @@ mod tests {
             lens: (left_m: (0.3, Fixture("lens")), up_m: (0.1, Fixture("lens")), ahead_m: (0.2, Fixture("lens"))),
             instrument: "tzf_9b",
         ),
-        requires: [],
+        requires: [Commander],
     )"#;
 
     /// [`sound_vehicle`] with a gun on a sight that traverses apart from the turret's assembly.
@@ -2411,6 +2411,9 @@ mod tests {
             Node::new("Fixture_Transmission")
                 .child_of("Hull")
                 .holding(solid(SUBSTANCE, [0.0, 15.0, 0.0])),
+            Node::new("Fixture_Breech")
+                .child_of("Hull")
+                .holding(solid(SUBSTANCE, [0.0, 18.0, 0.0])),
             // The game's damage model: fixture construction seats the two-crew floor.
             Node::new("Fixture_SeatA")
                 .child_of("Hull")
@@ -2943,6 +2946,7 @@ mod tests {
                 ("servos", "Sight"),
                 ("gunner.yaw", "Turret_Yaw"),
                 ("servos", "Turret_Yaw"),
+                ("volumes", "Fixture_Breech"),
                 ("volumes", "Fixture_Engine"),
                 ("volumes", "Fixture_SeatA"),
                 ("volumes", "Fixture_SeatB"),
@@ -2964,6 +2968,7 @@ mod tests {
                     "track.powertrain.transmission.engine.exhaust.nodes",
                     "Exhaust"
                 ),
+                ("track.powertrain.transmission.engine.fans", "Fan"),
                 ("weapons[\"Main\"].fire_mode.places", "Turret_Yaw"),
             ]
         );
@@ -3442,16 +3447,19 @@ mod tests {
     }
 
     /// L2.ROLE_COHERENCE — an exporter that applies transforms leaves every origin at the model's,
-    /// and the engine would sound from the tank's middle. The mutant takes any node for an exhaust.
+    /// and the engine would sound from the tank's middle. The mutant takes any node for an exhaust or
+    /// a fan.
     #[test]
-    fn an_exhaust_without_a_place_of_its_own_is_refused() {
+    fn what_is_heard_without_a_place_of_its_own_is_refused() {
         let (nodes, spec) = sound_vehicle();
-        let at_the_hull = spec.replace("nodes: [\"Exhaust\"]", "nodes: [\"Hull\"]");
-        assert_ne!(at_the_hull, spec);
-        let findings = verify("exhaust-at-the-hull", &nodes, &at_the_hull);
-        let report = render(&findings);
-        assert_eq!(refusals(&findings), ["L2.ROLE_COHERENCE"], "{report}");
-        assert_eq!(findings[0].subject.name, "Hull");
+        for part in ["[\"Exhaust\"]", "[\"Fan\"]"] {
+            let at_the_hull = spec.replace(part, "[\"Hull\"]");
+            assert_ne!(at_the_hull, spec);
+            let findings = verify("heard-at-the-hull", &nodes, &at_the_hull);
+            let report = render(&findings);
+            assert_eq!(refusals(&findings), ["L2.ROLE_COHERENCE"], "{report}");
+            assert_eq!(findings[0].subject.name, "Hull");
+        }
     }
 
     /// L2.UNDECLARED_SUBSTANCE — a part drawn in armour or as a crew box and left out of the sheet

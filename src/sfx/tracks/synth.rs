@@ -1,40 +1,42 @@
 //! The node that makes one tank's running gear from how far its belts have run and how far it has
 //! rolled. The design is `.agents/docs/design/sound.md`, "The tracks".
 
-use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
 use bevy::prelude::{Component, FloatExt};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
-use firewheel::dsp::volume::db_to_amp;
 use firewheel::event::ProcEvents;
 use firewheel::node::{
     AudioNode, AudioNodeInfo, AudioNodeProcessor, ConstructProcessorContext, EmptyConfig,
     NodeError, ProcBuffers, ProcExtra, ProcInfo, ProcessStatus,
 };
 
-use super::super::mix::{Mix, TracksMix, mix};
+use super::super::mix::{TracksMix, mix};
 use super::super::synth::{
     Clip, FASTEST, InSteps, Loop, Note, READ, STEP, TOLD_FOLLOWS_S, gives, goes, play, rate,
 };
 use crate::checked::{Amount, Positive, Share};
-use crate::sight::SightMode;
 use crate::vfx::ViewRng;
 
-/// What the node gives, by port: the links in the left ear and in the right, the ground, the bumps,
-/// and the hull shaking. Of a tank that is not the player's own the first two are one sound of
-/// everything outside, and the others silent.
-const PORTS: usize = 5;
-const LINKS: [usize; 2] = [0, 1];
-const GROUND: usize = 2;
-const BUMPS: usize = 3;
-const SHAKE: usize = 4;
+/// What the node gives, by port, each heard from a place of its own ([`super::super::hearing`]): of the
+/// left track and of the right its links where the belt comes down, at the foremost road wheel or in
+/// reverse at the last; its dry pins; the ground under it; and bumps, between the same two wheels. And
+/// the hull shaking, which is silent of a tank that is not the player's own.
+pub(in crate::sfx) const PORTS: usize = 13;
+pub(in crate::sfx) const LINKS: [[usize; 2]; 2] = [[0, 1], [2, 3]];
+pub(in crate::sfx) const SQUEAKS: [usize; 2] = [4, 5];
+pub(in crate::sfx) const GROUND: [usize; 2] = [6, 7];
+pub(in crate::sfx) const BUMPS: [[usize; 2]; 2] = [[8, 9], [10, 11]];
+pub(in crate::sfx) const SHAKE: usize = 12;
 
 /// Resolution: pieces at once, a bound on what a step costs. Past it a piece is not begun; some 70
 /// sound at a tank's top speed (MEASURED on dirt).
 const PIECES: usize = 96;
 /// Resolution: bumps under the wheels at once. The next one waits to be met until one has gone.
 const UNDER: usize = 8;
+/// Resolution: a share of a sound this small, 40 dB under the other, costs a piece and is not heard.
+const HARDLY: f32 = 0.01;
 /// Resolution: m/s. Slower than this nothing is heard to move, and the node rests.
 pub(in crate::sfx) const STILL: f32 = 0.01;
 /// Resolution: s. What is no longer heard goes over this long, and comes back as slowly: at once, it
@@ -149,7 +151,7 @@ impl AudioNode for TracksNode {
         _config: &Self::Configuration,
         _cx: ConstructProcessorContext,
     ) -> Result<impl AudioNodeProcessor, NodeError> {
-        Ok(Tracks::new(self.clone(), mix()))
+        Ok(Tracks::new(self.clone(), &mix().tracks))
     }
 }
 
@@ -186,6 +188,10 @@ impl Pieces {
 
     fn which(&mut self, takes: usize) -> usize {
         (self.rng.next_f32() * takes as f32) as usize
+    }
+
+    fn side(&mut self) -> usize {
+        self.which(2)
     }
 
     fn any(&mut self, of: Of) -> Clip {
@@ -236,8 +242,9 @@ struct Belt {
     links: Vec<Link>,
 }
 
-/// A bump that the wheels run over one after another.
+/// A bump that the wheels of one side run over one after another.
 struct Bump {
+    side: usize,
     /// How far the tank had rolled when its foremost wheel met it.
     met_m: f64,
     size: f32,
@@ -264,8 +271,6 @@ impl Moves {
 struct Tracks {
     node: TracksNode,
     law: &'static TracksMix,
-    /// Another's ground and bumps leave by the links' bus: their seats' levels against the links'.
-    beside_links: [f32; 2],
     pieces: Pieces,
     belts: [Belt; 2],
     /// How much of it is let through: all of it, 1, while it is heard.
@@ -276,15 +281,14 @@ struct Tracks {
     belts_move: Moves,
     hull_moves: Moves,
     bumps: Vec<Bump>,
-    dirt: Loop,
-    mud: Loop,
+    /// Under either track, dirt and mud.
+    beds: [[Loop; 2]; 2],
     rumble: Loop,
     hull: [Note; 2],
 }
 
 impl Tracks {
-    fn new(node: TracksNode, mix: &'static Mix) -> Self {
-        let law = &mix.tracks;
+    fn new(node: TracksNode, law: &'static TracksMix) -> Self {
         let (make, links) = (&node.make, &law.links.0);
         let mut rng = ViewRng::seeded(make.seed);
         let belts = node.belts.map(|mps| Belt {
@@ -301,11 +305,8 @@ impl Tracks {
                 })
                 .collect(),
         });
-        let outside = mix.seats.of(SightMode::ThirdPerson);
         let mut tracks = Self {
             law,
-            beside_links: [outside.ground, outside.bumps]
-                .map(|(level_db, _)| db_to_amp(level_db.0 - outside.links.0.0)),
             belts,
             fade: if node.heard { 1.0 } else { 0.0 },
             rolls: node.rolls,
@@ -314,8 +315,7 @@ impl Tracks {
             belts_move: Moves(false),
             hull_moves: Moves(false),
             bumps: Vec::with_capacity(UNDER),
-            dirt: Loop::default(),
-            mud: Loop::default(),
+            beds: Default::default(),
             rumble: Loop::default(),
             hull: [0, 1].map(|n| {
                 let ((hz, rings), level) = (law.hull_notes.0[n], law.hull_note_levels.0[n]);
@@ -345,8 +345,11 @@ impl Tracks {
         self.hull_moves.turned(self.rolls, self.law);
         self.pieces.sounding.clear();
         self.bumps.clear();
-        for bed in [&mut self.dirt, &mut self.mud, &mut self.rumble] {
-            *bed = Loop::default();
+        self.rumble = Loop::default();
+        let recorded = &self.node.make.recorded;
+        // Two readings of one recording half of its length apart are two sounds to the ear.
+        for (beds, apart) in self.beds.iter_mut().zip([0.0, 0.5]) {
+            *beds = [&recorded.dirt, &recorded.mud].map(|clip| Loop::from(clip, apart));
         }
         // Of one that stands nothing sounds that could click: it pulls away as loud as any.
         if self.node.heard && !self.belts_move.0 && !self.hull_moves.0 {
@@ -399,7 +402,7 @@ impl Tracks {
         let (mps, strength) = (belt.mps.abs(), belt.links[link].strength);
         let (links, clunks, heavier) = (&law.links.0, &law.clunks.0, &law.heavier.0);
         let (pace, strays) = (law.pace.0.at(mps), law.strays.0.0);
-        let port = LINKS[side];
+        let port = LINKS[side][usize::from(belt.mps < 0.0)];
         let kg = make.shoes_kg[link % make.shoes_kg.len()];
         let voice = (heavier.as_recorded_kg.0 / kg).powf(heavier.deepens.0);
 
@@ -457,7 +460,7 @@ impl Tracks {
         let takes = &pieces.recorded.squeaks;
         let squeak = Piece {
             clip: takes[link % takes.len()].clone(),
-            port: LINKS[side],
+            port: SQUEAKS[side],
             waits: waits + late,
             at: 0.0,
             speed: deep.0.lerp(high.0, highest) * rises * pieces.stray(squeaks.wanders.0),
@@ -470,11 +473,12 @@ impl Tracks {
     fn pull_away_or_stop(&mut self) {
         let stops = &self.law.stops.0;
         if self.belts_move.turned(self.fastest_belt(), self.law) {
-            let port = LINKS[usize::from(self.pieces.chance(0.5))];
+            let port = SQUEAKS[self.pieces.side()];
             self.once(|recorded| &recorded.squeaks, port, stops.squeak);
         }
         if self.hull_moves.turned(self.rolls, self.law) && !self.hull_moves.0 {
-            self.once(|recorded| &recorded.bumps, BUMPS, stops.settling);
+            let port = BUMPS[self.pieces.side()][0];
+            self.once(|recorded| &recorded.bumps, port, stops.settling);
             self.pieces.kicks[0] += self.law.kicks.0.settling.0;
         }
     }
@@ -505,6 +509,7 @@ impl Tracks {
         if self.bumps.len() < UNDER && pieces.chance(ground.bumps_a_metre * rolled) {
             let take = pieces.which(pieces.recorded.bumps.len());
             self.bumps.push(Bump {
+                side: pieces.side(),
                 met_m: self.rolled_m,
                 size: ground.bump_size
                     * size(&mut pieces.rng, bumps.least, bumps.rarer)
@@ -521,14 +526,22 @@ impl Tracks {
                 && self.rolled_m - bump.met_m >= f64::from(*behind)
             {
                 let first = bump.past == 0;
-                pieces.begin(Piece {
-                    clip: pieces.recorded.bumps[(bump.take + bump.past) % takes].clone(),
-                    port: BUMPS,
-                    waits: 0,
-                    at: 0.0,
-                    speed: bump.speed,
-                    level: bump.size * if first { 1.0 } else { bumps.later_wheels.0 },
-                });
+                // A wheel between the two ends is heard from both, by how near each is.
+                let back = behind / wheels[wheels.len() - 1] * FRAC_PI_2;
+                for (port, share) in BUMPS[bump.side].into_iter().zip([back.cos(), back.sin()]) {
+                    if share > HARDLY {
+                        pieces.begin(Piece {
+                            clip: pieces.recorded.bumps[(bump.take + bump.past) % takes].clone(),
+                            port,
+                            waits: 0,
+                            at: 0.0,
+                            speed: bump.speed,
+                            level: bump.size
+                                * share
+                                * if first { 1.0 } else { bumps.later_wheels.0 },
+                        });
+                    }
+                }
                 bump.past += 1;
                 if first {
                     pieces.kicks[0] += bump.size * kicks.first_wheel.0;
@@ -542,7 +555,7 @@ impl Tracks {
         if pieces.chance(ground.clods_a_metre * rolled) {
             let falls = Piece {
                 clip: pieces.any(|recorded| &recorded.clods),
-                port: GROUND,
+                port: GROUND[pieces.side()],
                 waits: pieces.rng.range(0.0, clods.late_s.0 * rate()) as usize,
                 at: 0.0,
                 speed: pieces.stray(clods.wanders.0),
@@ -552,18 +565,19 @@ impl Tracks {
         }
     }
 
-    /// The ground's own sound, which swells with each link of the left belt.
+    /// The ground's own sound under either track, which swells with each link of its belt.
     fn lie_on(&mut self, frames: usize, ground: &Ground) {
         let beds = &self.law.beds.0;
-        let turned = self.belts[0].laid.rem_euclid(1.0) as f32;
-        let swell = 1.0 - beds.swells.0 * (turned * TAU).cos();
-        let level = beds.level.at(self.rolls, &self.law.pace.0) * swell;
-        let speed = beds.speed.0.0 + beds.speed.1.0 * self.rolls;
-        let speed = speed.min(FASTEST as f32);
-        let out = &mut self.pieces.out[GROUND][..frames];
-        let recorded = &self.pieces.recorded;
-        (self.dirt).add(&recorded.dirt, speed, level * ground.dirt, out);
-        (self.mud).add(&recorded.mud, speed, level * ground.mud, out);
+        let level = beds.level.at(self.rolls, &self.law.pace.0);
+        let speed = (beds.speed.0.0 + beds.speed.1.0 * self.rolls).min(FASTEST as f32);
+        let recorded = &self.node.make.recorded;
+        for ((belt, [dirt, mud]), port) in self.belts.iter().zip(&mut self.beds).zip(GROUND) {
+            let turned = belt.laid.rem_euclid(1.0) as f32;
+            let level = level * (1.0 - beds.swells.0 * (turned * TAU).cos());
+            let out = &mut self.pieces.out[port][..frames];
+            dirt.add(&recorded.dirt, speed, level * ground.dirt, out);
+            mud.add(&recorded.mud, speed, level * ground.mud, out);
+        }
     }
 
     fn shake(&mut self, frames: usize, ground: &Ground) {
@@ -620,18 +634,14 @@ impl InSteps<PORTS> for Tracks {
         self.roll(frames, &ground);
         self.lie_on(frames, &ground);
         self.pieces.sound(frames);
+        // What both tracks do is as loud together as what one thing does.
+        for port in (LINKS.into_iter().flatten()).chain(SQUEAKS).chain(GROUND) {
+            for sample in &mut self.pieces.out[port][..frames] {
+                *sample *= FRAC_1_SQRT_2;
+            }
+        }
         if self.node.own {
             self.shake(frames, &ground);
-        } else {
-            let [of_ground, of_bumps] = self.beside_links;
-            let [left, right, ground, bumps, _] = &mut self.pieces.out;
-            for (((left, right), ground), bump) in left.iter_mut().zip(right).zip(ground).zip(bumps)
-            {
-                // As loud together as one in each ear.
-                let links = (*left + *right) * FRAC_1_SQRT_2;
-                *left = links + *ground * of_ground + *bump * of_bumps;
-                (*right, *ground, *bump) = (*left, 0.0, 0.0);
-            }
         }
         self.let_through(frames);
         self.pieces.out
@@ -741,7 +751,7 @@ mod tests {
             own,
             heard: true,
         };
-        Tracks::new(node, mix())
+        Tracks::new(node, &mix().tracks)
     }
 
     /// What `port` gives over `seconds`.
@@ -763,15 +773,19 @@ mod tests {
     }
 
     /// A player hears how fast a belt runs by its links alone, on whichever side and whichever way.
-    /// Mutants: links by the ground that passes, one speed for both belts, none laid backwards.
+    /// They come down ahead of the wheels, and in reverse behind them. Mutants: links by the ground that
+    /// passes, one speed for both belts, none laid backwards, or laid ahead all the same.
     #[test]
     fn a_belt_lays_its_links_as_it_runs() {
         let belts = [4.0, -2.0];
-        for side in [0, 1] {
-            let mut tracks = tracks(belts, 1.0, true, |recorded| recorded.links = click());
-            let laid = clicks(&heard(&mut tracks, side, 3.0)).len() as f32;
+        for (side, end) in [(0, 0), (1, 1)] {
+            let laid = [end, 1 - end].map(|end| {
+                let mut tracks = tracks(belts, 1.0, true, |recorded| recorded.links = click());
+                clicks(&heard(&mut tracks, LINKS[side][end], 3.0)).len() as f32
+            });
             let ran = 3.0 * belts[side].abs() / PITCH_M;
-            assert!((laid - ran).abs() <= 1.0, "{laid} of {ran}");
+            assert!((laid[0] - ran).abs() <= 1.0, "{laid:?} of {ran}");
+            assert_eq!(laid[1], 0.0);
         }
     }
 
@@ -784,7 +798,7 @@ mod tests {
             pin.greased = if link == 3 { 0.0 } else { 1.0 };
         }
         let round_s = LINKS_ROUND as f32 * PITCH_M / mps;
-        let at = clicks(&heard(&mut tracks, LINKS[0], 4.5 * round_s));
+        let at = clicks(&heard(&mut tracks, SQUEAKS[0], 4.5 * round_s));
         assert!((4..=5).contains(&at.len()), "{at:?}");
         let late_s = mix().tracks.squeaks.0.late_s.0;
         for two in at.windows(2) {
@@ -796,20 +810,40 @@ mod tests {
     }
 
     /// The wheels go over a bump one after another, as far apart as they stand: so a player hears how
-    /// long a tank is and how fast it goes. Mutants: all of them at once, spaced by the belts' speed,
-    /// the last one left out.
+    /// long a tank is and how fast it goes. One side meets it, and it goes by from the foremost wheel to
+    /// the last. Mutants: all of them at once, spaced by the belts' speed, the last one left out, a bump
+    /// under both tracks, one that stays at the front.
     #[test]
     fn a_bump_is_met_by_each_wheel_in_turn() {
         let mps = 5.0;
         let mut tracks = tracks([0.0; 2], mps, true, |recorded| recorded.bumps = click());
         (tracks.weights, tracks.node.weights) = (BUMPY, BUMPY);
         // The foremost wheel meets one in this step.
-        tracks.step(STEP);
+        let first = tracks.step(STEP);
         (tracks.weights, tracks.node.weights) = (SMOOTH, SMOOTH);
-        let at = clicks(&heard(&mut tracks, BUMPS, 1.0));
+        let sounds = |port: usize| loudest(&first[port]) > 0.0;
+        let side = BUMPS.iter().position(|[front, _]| sounds(*front));
+        let side = side.expect("the foremost wheel of one side");
+        assert!(!sounds(BUMPS[side][1]) && !BUMPS[1 - side].iter().any(|port| sounds(*port)));
+        let mut later = [(); PORTS].map(|()| Vec::new());
+        for _ in 0..rate() as usize / STEP {
+            for (port, step) in later.iter_mut().zip(tracks.step(STEP)) {
+                port.extend(step);
+            }
+        }
+        let [front, back] = BUMPS[side].map(|port| clicks(&later[port]));
+        assert!(
+            BUMPS[1 - side]
+                .iter()
+                .all(|port| clicks(&later[*port]).is_empty())
+        );
+        // The last wheel is heard from its own place alone.
+        assert_eq!(
+            (front.len(), back.len()),
+            (WHEELS_M.len() - 2, WHEELS_M.len() - 1)
+        );
         let step_s = STEP as f32 / rate();
-        assert_eq!(at.len(), WHEELS_M.len() - 1, "{at:?}");
-        for (at, wheel) in at.iter().zip(&WHEELS_M[1..]) {
+        for (at, wheel) in back.iter().zip(&WHEELS_M[1..]) {
             assert!((at - wheel / mps).abs() <= 2.0 * step_s, "{at}, {wheel}");
         }
     }
@@ -825,7 +859,7 @@ mod tests {
             for link in &mut tracks.belts[0].links {
                 link.strength = 1.0;
             }
-            let sound = heard(&mut tracks, LINKS[0], 8.0 * PITCH_M / mps);
+            let sound = heard(&mut tracks, LINKS[0][0], 8.0 * PITCH_M / mps);
             (sound.windows(2))
                 .filter(|two| two[0] == 0.0 && two[1] != 0.0)
                 .map(|two| two[1])
@@ -844,14 +878,19 @@ mod tests {
         assert!(laid(1.1 * law.clunks.0.heard.1.0, [10.0, 5.0]).is_empty());
     }
 
-    /// Each ground has its own sound, and lumps fall off while the tank rolls. Mutants: mud heard on
-    /// dirt, clods from standing tracks.
+    /// Each ground has its own sound under either track, and lumps fall off while the tank rolls.
+    /// Mutants: mud heard on dirt, clods from standing tracks, one track that lies on nothing.
     #[test]
     fn the_ground_sounds_by_what_it_is_made_of() {
         let level = |weights, rolls, heard_of: fn(&mut Recorded)| {
             let mut tracks = tracks([3.0; 2], rolls, true, heard_of);
             (tracks.weights, tracks.node.weights) = (weights, weights);
-            loudest(&heard(&mut tracks, GROUND, 0.5))
+            let mut loud = [0.0_f32; 2];
+            for _ in 0..(0.5 * rate()) as usize / STEP {
+                let ports = tracks.step(STEP);
+                loud = [0, 1].map(|side| loud[side].max(loudest(&ports[GROUND[side]])));
+            }
+            loud
         };
         let dirt: fn(&mut Recorded) = |recorded| recorded.dirt = clip(vec![1.0; 100]);
         let mud: fn(&mut Recorded) = |recorded| recorded.mud = clip(vec![1.0; 100]);
@@ -865,7 +904,8 @@ mod tests {
             (BUMPY, 0.0, clods, false),
         ] {
             let level = level(weights, rolls, heard_of);
-            assert_eq!(level > 0.0, sounds, "{weights:?} at {rolls} m/s: {level}");
+            let heard = level.map(|level| level > 0.0);
+            assert_eq!(heard, [sounds; 2], "{weights:?} at {rolls} m/s: {level:?}");
         }
     }
 
@@ -906,8 +946,9 @@ mod tests {
                     break;
                 }
                 let ports = tracks.step(STEP);
-                links = links.max(loudest(&ports[LINKS[0]]));
-                bumps = bumps.max(loudest(&ports[BUMPS]));
+                links = links.max(loudest(&ports[LINKS[0][0]]));
+                bumps = (BUMPS.iter().flatten())
+                    .fold(bumps, |bumps, port| bumps.max(loudest(&ports[*port])));
             }
             let rests_at = tracks.rests().then_some(tracks.fade);
             (links > 0.0, bumps > 0.0, rests_at)
@@ -942,11 +983,14 @@ mod tests {
         };
         let mut tracks = tracks([3.0; 2], 0.0, true, sounds);
         (tracks.weights, tracks.node.weights) = (BUMPY, BUMPY);
-        let sound = [LINKS[0], GROUND, BUMPS].map(|port| {
-            let sound = heard(&mut tracks, port, 0.5);
-            sound.iter().any(|sample| *sample != 0.0)
-        });
-        assert_eq!(sound, [true, false, false]);
+        let mut sounds = [false; PORTS];
+        for _ in 0..(0.5 * rate()) as usize / STEP {
+            for (sounds, port) in sounds.iter_mut().zip(tracks.step(STEP)) {
+                *sounds |= loudest(&port) > 0.0;
+            }
+        }
+        let ground = (GROUND.iter()).chain(BUMPS.iter().flatten());
+        assert!(sounds[LINKS[0][0]] && !ground.into_iter().any(|port| sounds[*port]));
     }
 
     /// A tank that has stopped gives nothing and costs nothing, once it has settled; one that pulls
@@ -963,7 +1007,7 @@ mod tests {
             (tracks.node.belts, tracks.node.rolls) = ([mps; 2], mps);
             // Asked first, as its block asks: told of nothing, it is never stepped again.
             let wakes = !tracks.rests();
-            heard(tracks, GROUND, 3.0);
+            heard(tracks, GROUND[0], 3.0);
             [wakes, tracks.rests()]
         };
         assert_eq!(goes(&mut tracks, 3.0), [true, false]);
@@ -971,31 +1015,24 @@ mod tests {
         assert_eq!(goes(&mut tracks, 3.0), [true, false]);
     }
 
-    /// Of another's tank everything outside is one sound, and what only its crew hear is not made.
-    /// Mutants: its ground lost, a belt lost or in one ear only.
+    /// Each track is heard by itself, as loud as the other, and what only the crew feel is not made of
+    /// another's tank. Mutants: the belts swapped, one heard from both sides, another's tank that shakes.
     #[test]
-    fn anothers_tracks_are_one_sound() {
+    fn each_track_is_heard_by_itself() {
         let links: fn(&mut Recorded) = |recorded| recorded.links = click();
-        let ground: fn(&mut Recorded) = |recorded| recorded.dirt = clip(vec![1.0; 100]);
-        for (belts, rolls, heard_of) in [
-            ([3.0, 0.0], 0.0, links),
-            ([0.0, 3.0], 0.0, links),
-            ([0.0, 0.0], 3.0, ground),
-        ] {
-            let mut tracks = tracks(belts, rolls, false, heard_of);
-            let mut sounds = false;
+        for (own, side) in [(true, 0), (true, 1), (false, 0), (false, 1)] {
+            let mut belts = [0.0; 2];
+            belts[side] = 3.0;
+            let mut tracks = tracks(belts, 0.0, own, links);
+            let mut sounds = [false; PORTS];
             for _ in 0..500 {
-                let ports = tracks.step(STEP);
-                sounds |= ports[0].iter().any(|sample| *sample != 0.0);
-                assert_eq!(ports[0], ports[1]);
-                assert!(
-                    ports[GROUND..]
-                        .iter()
-                        .flatten()
-                        .all(|sample| *sample == 0.0)
-                );
+                for (sounds, port) in sounds.iter_mut().zip(tracks.step(STEP)) {
+                    *sounds |= loudest(&port) > 0.0;
+                }
             }
-            assert!(sounds, "{belts:?}, {rolls}");
+            let mut ought = [false; PORTS];
+            (ought[LINKS[side][0]], ought[SHAKE]) = (true, own);
+            assert_eq!(sounds, ought, "{own}, {side}");
         }
     }
 }

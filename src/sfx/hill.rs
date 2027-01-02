@@ -2,9 +2,9 @@
 //! is `.agents/docs/design/sound.md`, "The place around you".
 
 use bevy::prelude::*;
-use bevy_seedling::prelude::{SpatialBasicNode, Volume};
-use firewheel::dsp::distance_attenuation::MUFFLE_CUTOFF_HZ_MAX;
 
+use super::graph::OPEN_HZ;
+use super::hearing::PlacedNode;
 use super::mix::mix;
 use crate::terrain_grid::HeightGrid;
 
@@ -25,7 +25,7 @@ impl Hill {
     /// None in the way.
     const NONE: Self = Self {
         takes_db: 0.0,
-        highest_hz: MUFFLE_CUTOFF_HZ_MAX,
+        highest_hz: OPEN_HZ,
     };
 
     pub(super) fn between(ground: &HeightGrid, from: Vec3, to: Vec3) -> Self {
@@ -44,18 +44,14 @@ impl Hill {
         let highest_hz = MEETS_AT_HZ[1] / (high / low - 1.0).sqrt();
         Self {
             takes_db: 10.0 * low.log10(),
-            highest_hz: highest_hz.min(MUFFLE_CUTOFF_HZ_MAX),
+            highest_hz: highest_hz.min(OPEN_HZ),
         }
     }
 
     /// A sound as `placed`, from behind this. A voice taken from a sound that has not ended glides
     /// here from the last one's, as it does to its new place.
-    pub(super) fn dulls(self, placed: SpatialBasicNode) -> SpatialBasicNode {
-        SpatialBasicNode {
-            volume: Volume::Decibels(placed.volume.decibels() - self.takes_db),
-            muffle_cutoff_hz: placed.muffle_cutoff_hz.min(self.highest_hz),
-            ..placed
-        }
+    pub(super) fn dulls(self, placed: PlacedNode) -> PlacedNode {
+        placed.losing(self.takes_db, self.highest_hz)
     }
 }
 
@@ -89,9 +85,10 @@ fn detour_m(ground: &HeightGrid, from: Vec3, to: Vec3) -> Option<f32> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use bevy_seedling::prelude::{SamplePlayer, sample_effects};
+    use bevy_seedling::prelude::{SamplePlayer, Volume, sample_effects};
 
-    use super::super::graph::{Layer, placed};
+    use super::super::graph::Layer;
+    use super::super::hearing::placed;
     use super::super::studio::{Studio, peak};
     use super::*;
     use crate::terrain_grid::TerrainExtent;

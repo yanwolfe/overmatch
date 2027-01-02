@@ -99,22 +99,37 @@ pub(crate) mod tests {
             })
     }
 
-    /// The parts of a tank of this `kind` that stands at `at`, its turret ahead, and of each only where it
-    /// is drawn.
+    /// The parts of a tank of this `kind` that stands at `at`, its turret ahead, and its rig of them; of
+    /// each only where it is drawn.
     #[cfg(feature = "audio")]
-    pub(crate) fn drawn(world: &mut World, kind: &Kind, at: Vec3) -> SimParts {
+    pub(crate) fn drawn(world: &mut World, kind: &Kind, at: Vec3) -> (SimParts, crate::tank::Rig) {
+        use bevy::ecs::entity::EntityHashMap;
+
+        use crate::tank::Rig;
+
         let mut elsewhere = World::new();
         let tank = kind.spawn(&mut elsewhere.commands(), Transform::IDENTITY);
         elsewhere.flush();
         let geometry = kind.body().geometry();
-        let names = elsewhere.get::<SimParts>(tank).unwrap().0.keys();
-        let parts = names.map(|name| {
+        let mut here = EntityHashMap::default();
+        let parts = (elsewhere.get::<SimParts>(tank).unwrap().0.iter()).map(|(name, there)| {
             let part = &geometry.nodes[geometry.by_name[name]];
             let rest = Transform::from_translation(at + part.root_position);
             let stands = GlobalTransform::from(rest.with_rotation(part.root_rotation));
-            (name.clone(), world.spawn(stands).id())
+            let drawn = world.spawn(stands).id();
+            here.insert(*there, drawn);
+            (name.clone(), drawn)
         });
-        SimParts(parts.collect())
+        let parts = SimParts(parts.collect());
+        let rig = elsewhere.get::<Rig>(tank).unwrap();
+        let rig = Rig {
+            hull: here[&rig.hull],
+            turret: here[&rig.turret],
+            gunner_yaw: here[&rig.gunner_yaw],
+            gun: here[&rig.gun],
+            muzzle: here[&rig.muzzle],
+        };
+        (parts, rig)
     }
 
     /// The middle of a seat of this `kind` as the tank stands at rest, and how far to its right the last of

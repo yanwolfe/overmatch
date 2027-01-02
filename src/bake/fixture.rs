@@ -169,7 +169,7 @@ impl Drop for Asset {
 ///
 /// `id` names the directory and both files, so the door's mechanical `<id>.glb` →
 /// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists, the arms
-/// of its two roadwheels, its exhaust and its [`AIR`] are in every model, so a test states only the nodes its own law is about.
+/// of its two roadwheels, its exhaust, its fan and its [`AIR`] are in every model, so a test states only the nodes its own law is about.
 pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -185,6 +185,7 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
         Node::new("Arm_0"),
         Node::new("Arm_1"),
         Node::new("Exhaust").at([0.0, 1.0, 3.0]),
+        Node::new("Fan").at([0.0, 1.5, 2.0]),
         Node::new("Shoe"),
         Node::new("Shoe_Start").child_of("Shoe"),
         Node::new("Shoe_End").child_of("Shoe"),
@@ -246,6 +247,7 @@ pub(super) fn spec_with(
         .chain([
             "\"Fixture_Engine\": (hp: 10, function: Engine, supply: Whole)".to_owned(),
             "\"Fixture_Transmission\": (hp: 10, function: Transmission, supply: Held)".to_owned(),
+            "\"Fixture_Breech\": (hp: 10, function: Breech, supply: Held)".to_owned(),
             "\"Fixture_SeatA\": (crew: Commander)".to_owned(),
             "\"Fixture_SeatB\": (crew: BowGunner)".to_owned(),
         ])
@@ -259,7 +261,7 @@ TankSheet(versions: [1], varies: {{}}, shared: (
     mass: 2.0,
     // Fixture: contains the synthetic solids deliberately spread apart for role checks.
     inertia_extents: (20.0, 40.0, 20.0),
-    turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\"))),
+    turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\")), traverse_gear: (left_m: (0.5, Fixture(\"gear\")), up_m: (0.1, Fixture(\"gear\")), ahead_m: (0.2, Fixture(\"gear\")))),
     gunner: None,
     commander: (field_deg: (60.0, Fixture(\"view\")), eyes: (left_m: (0.3, Fixture(\"eyes\")), up_m: (1.5, Fixture(\"eyes\")), ahead_m: (-0.2, Fixture(\"eyes\"))), requires: []),
     hull_keeps_out_db: (20.0, Fixture(\"a hull\")),
@@ -282,6 +284,7 @@ TankSheet(versions: [1], varies: {{}}, shared: (
                     cylinders: (1, Fixture(\"fixture cylinders\")),
                     fuel: (Petrol, Fixture(\"fixture fuel\")),
                     exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture(\"fixture pipes\")), silenced: (false, Fixture(\"fixture pipes\")), nodes: [\"Exhaust\"]),
+                    fans: [\"Fan\"],
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture(\"fixture curve\")),
                     drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),
                     inertia_kgm2: (4.0, Fixture(\"fixture crank\")),

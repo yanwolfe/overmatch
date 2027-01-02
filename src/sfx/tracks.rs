@@ -4,12 +4,13 @@
 
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
-use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
+use bevy_seedling::prelude::AudioSample;
 use firewheel::collector::ArcGc;
 
 use super::clips::{Clips, Takes, to_gather};
-use super::graph::{Desk, GOES_ALONG, Stands, stand};
+use super::hearing::{self, Aboard, Ears, GOES_ALONG, Stands, stand};
 use super::mix::mix;
+use super::places::{self, Heard, Source};
 use crate::ground_field::GroundField;
 use crate::ground_types::GroundTypes;
 use crate::kind::Kind;
@@ -21,7 +22,7 @@ use crate::vfx::ViewRng;
 
 pub(super) mod synth;
 
-use synth::{Ground, Make, Recorded, TracksNode};
+use synth::{BUMPS, GROUND, Ground, LINKS, Make, Recorded, SQUEAKS, TracksNode};
 
 /// Resolution: running gears at once, the loudest around the player, a bound on what they cost: at
 /// top speed 5 to 6 % of the sound thread's time (MEASURED on hosted machines), and for as long as
@@ -33,7 +34,9 @@ pub(super) fn plugin(app: &mut App) {
         Update,
         (
             gather.run_if(to_gather::<Bank>),
-            (fit, follow).chain().run_if(resource_exists::<Bank>),
+            (fit.after(hearing::fit), follow)
+                .chain()
+                .run_if(resource_exists::<Bank>),
         )
             .chain(),
     );
@@ -80,15 +83,44 @@ fn gather(clips: Res<Clips>, samples: Res<Assets<AudioSample>>, mut commands: Co
     });
 }
 
-/// Gives every tank that has come into the match its running gear's nodes. One whose place or speeds
-/// the server has not told yet waits for them.
+/// Where each port of a running gear's node is heard from: what the ground does, on the ground that a
+/// tank at rest stands on.
+pub(super) fn heard(kind: &Kind) -> [Heard; synth::PORTS] {
+    let rig = kind.running_gear().geometry();
+    let from = |from, seat| Heard {
+        from,
+        seat,
+        beside: |seat| seat.links,
+        in_the_room: false,
+    };
+    // All but the last are set below.
+    let mut heard = [from(Source::AllRound, |seat| seat.shake); synth::PORTS];
+    let sprockets = places::sprockets(kind);
+    for side in Side::ALL {
+        let (stations, n) = (rig.stations.get(side), side.index());
+        let under = |z| Vec3::new(*rig.pin_planes.get(side), -rig.hull_rest_y, z);
+        let ends = [stations[0].centre.z, stations[stations.len() - 1].centre.z];
+        for (end, z) in ends.into_iter().enumerate() {
+            heard[LINKS[n][end]] = from(Source::Hull(under(z)), |seat| seat.links);
+            heard[BUMPS[n][end]] = Heard {
+                in_the_room: true,
+                ..from(Source::Hull(under(z)), |seat| seat.bumps)
+            };
+        }
+        let middle = under(0.5 * (ends[0] + ends[1]));
+        heard[GROUND[n]] = from(Source::Hull(middle), |seat| seat.ground);
+        heard[SQUEAKS[n]] = from(Source::Hull(sprockets[n]), |seat| seat.links);
+    }
+    heard
+}
+
+/// Gives every tank that has come into the match its running gear's node. One whose speeds the server
+/// has not told yet waits for them.
 fn fit(
     bank: Res<Bank>,
-    desk: Res<Desk>,
     tanks: Query<
-        (Entity, &Kind),
+        (Entity, &Kind, &Aboard),
         (
-            With<GlobalTransform>,
             With<TrackDrive>,
             With<LinearVelocity>,
             Without<Stands<TracksNode>>,
@@ -97,7 +129,7 @@ fn fit(
     mut rng: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
-    for (tank, kind) in &tanks {
+    for (tank, kind, aboard) in &tanks {
         let rig = kind.running_gear().geometry();
         let make = Make {
             recorded: bank.recorded.clone(),
@@ -119,13 +151,7 @@ fn fit(
             own: false,
             heard: false,
         };
-        let place = SpatialBasicNode {
-            downmix: false,
-            ..mix().engine.placed()
-        };
-        // The middle of the tank, whose tracks are as far to one side as to the other.
-        let place = (place, Vec3::ZERO);
-        stand(node, tank, place, &desk.tracks, &mut commands);
+        stand(node, (tank, aboard), &mut commands);
     }
 }
 
@@ -141,7 +167,7 @@ fn behind_the_first(stations: &[RoadStation]) -> Vec<f32> {
 /// The [`LOUDEST`] running gears sound as their tanks move, by the view's own clock.
 fn follow(
     field: Res<GroundField>,
-    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
+    ears: Ears,
     tanks: Query<(
         &TrackDrive,
         &LinearVelocity,
@@ -151,7 +177,7 @@ fn follow(
     )>,
     mut nodes: Query<&mut TracksNode>,
 ) {
-    let mut loudness = Vec::new();
+    let (ears, mut loudness) = (ears.at(), Vec::new());
     for (drive, hull, at, stands, own) in &tanks {
         let mut node = nodes.get_mut(stands.node).expect(GOES_ALONG);
         let [left, right] = drive.sides.map(|side| side.speed);
@@ -163,8 +189,7 @@ fn follow(
         node.weights = field.weights_at(at.translation().xz()).to_array();
         node.own = own;
         // Near enough: the mix's levels grow about as the speed, and fall about as the distance.
-        let ears = (ears.single()).expect("the player's camera wears the one pair of ears");
-        let off_m = at.translation().distance(ears.translation());
+        let off_m = at.translation().distance(ears);
         let fastest = left.abs().max(right.abs()).max(node.rolls);
         let loud = fastest / off_m.max(mix().engine.near_m.0.0);
         loudness.push((if own { f32::INFINITY } else { loud }, stands.node));
@@ -179,7 +204,7 @@ fn follow(
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
-    use super::super::studio::{Studio, numbered, peak, peaks};
+    use super::super::studio::{Studio, built, numbered, peak, peaks};
     use super::super::synth::{Clip, clip};
     use super::synth::fixture::recorded;
     use super::*;
@@ -222,6 +247,7 @@ mod tests {
                 Transform::from_translation(at),
             ))
             .id();
+        built(world, tank);
         drive(studio, tank, [5.0; 2]);
         tank
     }

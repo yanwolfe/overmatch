@@ -10,7 +10,7 @@ use bevy::time::TimeSystems;
 use bevy_seedling::node::DiffTimestamp;
 use bevy_seedling::prelude::{
     Audio, AudioContext, AudioEvents, AudioSample, AudioTime, DurationSeconds, PlaybackSettings,
-    SamplePlayer, SpatialBasicNode, SpatialListener3D, Volume, sample_effects,
+    SamplePlayer, Volume, sample_effects,
 };
 use firewheel::dsp::volume::{amp_to_db, db_to_amp};
 use firewheel::nodes::sampler::PlayFrom;
@@ -18,9 +18,11 @@ use firewheel::nodes::sampler::PlayFrom;
 use super::burst::{Action, Burst, behind_s};
 use super::clips::{Clips, Which};
 use super::ear::{Struck, peak_db};
-use super::graph::{Layer, OPEN_HZ, around, dulled, own, placed, starting_at};
+use super::graph::{Layer, OPEN_HZ, dulled, starting_at};
+use super::hearing::{Ears, PlacedNode, around, placed};
 use super::hill::Hill;
 use super::mix::{GunMix, Piece, mix};
+use super::places::{self, Loader};
 use crate::ballistics::{FireShell, FireShellOrigin, Projectile, STALE_FIRE_S, ShotSource};
 use crate::flow::{Flow, FlowScoped};
 use crate::kind::Kind;
@@ -29,7 +31,8 @@ use crate::sim_tick::SIM_STEP;
 use crate::spec::{FireCycle, FireMechanism};
 use crate::tank::loading::OF_ITS_CYCLE;
 use crate::tank::{
-    Controlled, Muzzle, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex, controlled_one,
+    Controlled, Muzzle, SimParts, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex,
+    controlled_one,
 };
 use crate::terrain_grid::HeightGrid;
 use crate::vfx::ViewRng;
@@ -94,16 +97,14 @@ pub(super) struct Voice {
 /// Where the player hears from, and what they sit in.
 #[derive(SystemParam)]
 pub(super) struct Player<'w, 's> {
-    ears: Query<'w, 's, &'static GlobalTransform, With<SpatialListener3D>>,
+    ears: Ears<'w, 's>,
     tank: Query<'w, 's, (Entity, &'static Kind, &'static GlobalTransform), With<Controlled>>,
     pub(super) view: Res<'w, SightMode>,
 }
 
 impl Player<'_, '_> {
     pub(super) fn ears(&self) -> Vec3 {
-        (self.ears.single())
-            .expect("the player's camera wears the one pair of ears")
-            .translation()
+        self.ears.at()
     }
 
     fn fired(&self, source: &ShotSource) -> bool {
@@ -172,6 +173,13 @@ impl Way {
     }
 }
 
+/// A place on a tank: a part of it, and where in that part's frame, m.
+#[derive(Clone, Copy)]
+pub(super) struct Spot {
+    pub(super) on: Entity,
+    pub(super) at: Vec3,
+}
+
 /// What plays the takes, and the chance in each.
 #[derive(SystemParam)]
 pub(super) struct Hands<'w, 's> {
@@ -227,10 +235,16 @@ impl Hands<'_, '_> {
         self.start(voice, (), place);
     }
 
-    /// A sound made inside the player's own `tank`, which goes along with it: heard from outside, it
-    /// falls with distance as `placed` says.
-    pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity, placed: SpatialBasicNode) {
-        self.start(voice, ChildOf(tank), (Transform::IDENTITY, own(placed)));
+    /// A sound made at a `spot` of a tank, which goes along with it, and falls with distance as `placed`
+    /// says.
+    pub(super) fn play_at(&mut self, voice: Voice, spot: Spot, placed: PlacedNode) {
+        let at = Transform::from_translation(spot.at);
+        self.start(voice, ChildOf(spot.on), (at, sample_effects![placed]));
+    }
+
+    /// What goes through the whole of the player's own `tank`, and ends with it.
+    fn play_through(&mut self, voice: Voice, tank: Entity) {
+        self.start(voice, ChildOf(tank), sample_effects![around()]);
     }
 
     /// A sound that waits has its entity from now on, so that the end of the match, or of the tank
@@ -391,18 +405,77 @@ fn shares(size: f32, [small, middle, big]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-type Muzzles<'w, 's> =
-    Query<'w, 's, (&'static Weapon, &'static WeaponIndex, &'static TankRoot), With<Muzzle>>;
+const BUILT: &str = "a tank is spawned with its parts";
 
-/// How many machine guns its tank has before the one that `source` names.
-fn before(weapons: &Muzzles, source: ShotSource) -> usize {
-    (weapons.iter())
-        .filter(|(weapon, slot, tank)| {
-            tank.0 == source.tank
-                && slot.0 < source.weapon
-                && weapon.fire_cycle.mechanism() == FireMechanism::Automatic
-        })
-        .count()
+/// Every gun of a battle, and the parts of every tank.
+#[derive(SystemParam)]
+pub(super) struct Armament<'w, 's> {
+    guns: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Weapon,
+            &'static WeaponIndex,
+            &'static TankRoot,
+        ),
+        With<Muzzle>,
+    >,
+    tanks: Query<'w, 's, (&'static Kind, &'static SimParts)>,
+}
+
+impl Armament<'_, '_> {
+    /// How many machine guns its tank has before the one that `source` names.
+    fn before(&self, source: ShotSource) -> usize {
+        (self.guns.iter())
+            .filter(|(_, weapon, slot, tank)| {
+                tank.0 == source.tank
+                    && slot.0 < source.weapon
+                    && weapon.fire_cycle.mechanism() == FireMechanism::Automatic
+            })
+            .count()
+    }
+
+    /// The gun at `slot` of a `tank` that has one there, at its muzzle.
+    fn gun(&self, tank: Entity, slot: usize) -> (Entity, &Weapon) {
+        (self.guns.iter())
+            .find(|(.., at, root)| at.0 == slot && root.0 == tank)
+            .map(|(muzzle, weapon, ..)| (muzzle, weapon))
+            .expect("a tank holds the weapon it fires and serves")
+    }
+
+    /// Where the gun at `slot` is opened and fed: at the part that is its breech; a machine gun, whose
+    /// action no part names, where its bore begins. It runs back and turns as its gun does, and goes with
+    /// a turret that is launched.
+    pub(super) fn breech(&self, tank: Entity, slot: usize) -> Spot {
+        let (muzzle, weapon) = self.gun(tank, slot);
+        match weapon.fire_cycle.mechanism() {
+            FireMechanism::Single => {
+                let (kind, parts) = (self.tanks.get(tank)).expect(BUILT);
+                let (name, at) = places::breech(kind);
+                let on = parts.0[name];
+                Spot { on, at }
+            }
+            FireMechanism::Automatic => Spot {
+                on: muzzle,
+                at: Vec3::Z * weapon.bore_length,
+            },
+        }
+    }
+
+    /// Whoever loads the gun at `slot`, and the floor they stand on, where its cases come to lie. Both are
+    /// the breech of one that loads itself.
+    pub(super) fn loader(&self, tank: Entity, slot: usize) -> [Spot; 2] {
+        let (_, weapon) = self.gun(tank, slot);
+        let (kind, parts) = (self.tanks.get(tank)).expect(BUILT);
+        Loader::of(kind, &weapon.name).map_or_else(
+            || [self.breech(tank, slot); 2],
+            |loader| {
+                let on = parts.0[loader.part];
+                [loader.middle, loader.feet].map(|at| Spot { on, at })
+            },
+        )
+    }
 }
 
 fn on_shot(
@@ -410,7 +483,7 @@ fn on_shot(
     steps: Res<Time<Fixed>>,
     player: Player,
     ground: Res<HeightGrid>,
-    weapons: Muzzles,
+    armament: Armament,
     gates: Query<&WeaponGate>,
     mut hands: Hands,
 ) {
@@ -459,7 +532,7 @@ fn on_shot(
         // gun's walk on top.
         FireMechanism::Automatic => {
             let source = fire.shooter.expect("only a gun on a tank fires bursts");
-            let walked_s = behind_s(source.tank, before(&weapons, source), left_s);
+            let walked_s = behind_s(source.tank, armament.before(source), left_s);
             way_s.max(AHEAD_S) - left_s_ago + walked_s
         }
     };
@@ -483,10 +556,8 @@ fn on_shot(
         return;
     };
 
-    let (weapon, ..) = (weapons.iter())
-        .find(|(_, slot, tank)| slot.0 == source.weapon && tank.0 == source.tank)
-        .expect("the player's own tank holds the weapon it fired");
-    let (_, kind, tank) = (player.tank.get(source.tank)).expect("it fired this shot");
+    let (_, weapon) = armament.gun(source.tank, source.weapon);
+    let (_, kind, _) = (player.tank.get(source.tank)).expect("it fired this shot");
     let aboard: Vec<_> = match &weapon.fire_cycle {
         FireCycle::Single(_) => {
             let hull = hands.voice(Layer::Hull, |clips| &mut clips.hull, law.hull.0, gun.size);
@@ -517,20 +588,23 @@ fn on_shot(
         match voice.layer {
             Layer::OwnEdge | Layer::OwnShot | Layer::OwnRound => {
                 let muzzle = Transform::from_translation(fire.origin);
-                hands.play(voice, (muzzle, own(law.placed())));
+                hands.play(voice, (muzzle, sample_effects![law.placed()]));
             }
             // The land about the player answers from all sides, and a far gun's from over there.
             Layer::OwnLand => hands.play(voice, sample_effects![around()]),
-            _ => hands.play_aboard(voice, source.tank, law.placed()),
+            Layer::Hull => hands.play_through(voice, source.tank),
+            Layer::Case => {
+                let [_, floor] = armament.loader(source.tank, source.weapon);
+                hands.play_at(voice, floor, law.placed());
+            }
+            _ => {
+                let breech = armament.breech(source.tank, source.weapon);
+                hands.play_at(voice, breech, law.placed());
+            }
         }
     }
     // Neither this nor the sound waits for its way to the camera: a finger notices.
-    let strike = struck(match *player.view {
-        SightMode::ThirdPerson => player.ears(),
-        // The crew sit about the middle of their tank.
-        SightMode::Gunner => tank.translation(),
-    });
-    hands.commands.trigger(strike);
+    hands.commands.trigger(struck(player.ears()));
 }
 
 /// A round on its way to pass the player's ears, and where it was heading a frame ago.
@@ -629,16 +703,18 @@ impl Crack {
 pub(super) mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use bevy_seedling::prelude::EffectOf;
+    use bevy_seedling::prelude::{EffectOf, SpatialListener3D};
 
     use super::super::ear::{Ear, peak_db};
     use super::super::hill;
     use super::super::output::{BLOCK, RATE};
-    use super::super::studio::{Studio, peak, peaks};
+    use super::super::studio::{Studio, built, peak, peaks};
     use super::*;
     use crate::ballistics::march_tests::{FIXTURE_88, fixture_round};
     use crate::battle_mode::Lineup;
+    use crate::damage::FunctionRole;
     use crate::guns::{MuzzleBlast, MuzzleShape};
+    use crate::tank::Rig;
     use crate::track::sim::TankTransmission;
 
     pub(in crate::sfx) type Fits = fn(&Weapon) -> bool;
@@ -655,7 +731,7 @@ pub(super) mod tests {
             .find(fits)
     }
 
-    /// A tank at the origin with that one gun, the player's own if `own`.
+    /// A tank at the origin with that one gun, at its muzzle, the player's own if `own`.
     pub(in crate::sfx) fn stand(
         studio: &mut Studio,
         own: bool,
@@ -664,11 +740,14 @@ pub(super) mod tests {
     ) -> Entity {
         let world = studio.app.world_mut();
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
-        let tank = (world.spawn((kind, gearbox, GlobalTransform::IDENTITY))).id();
+        let muzzle = kind.sheet().weapons[&weapon.name].muzzle.clone();
+        let tank = (world.spawn((kind, gearbox, Transform::IDENTITY))).id();
+        built(world, tank);
+        let muzzle = world.get::<SimParts>(tank).unwrap().0[&muzzle];
+        (world.entity_mut(muzzle)).insert((Muzzle, WeaponIndex(0), TankRoot(tank), weapon));
         if own {
             world.entity_mut(tank).insert(Controlled);
         }
-        world.spawn((Muzzle, WeaponIndex(0), TankRoot(tank), weapon));
         tank
     }
 
@@ -711,6 +790,14 @@ pub(super) mod tests {
         change(&mut shot);
         studio.app.world_mut().trigger(shot);
         weapon
+    }
+
+    /// Between the ears of whoever is at the sight of a tank of this `kind` that stands at the origin.
+    fn gunners_ears(kind: &Kind) -> Vec3 {
+        let (seat, ears) = places::head(kind).expect("a shipped tank has a sight");
+        let model = kind.body().geometry();
+        let seat = &model.nodes[model.by_name[seat]];
+        seat.root_position + seat.root_rotation * ears
     }
 
     /// The same of a cannon. The seconds until its barrel is home.
@@ -789,7 +876,7 @@ pub(super) mod tests {
     }
 
     /// The own shot strikes the player's ears at once: from outside at the camera, and through the
-    /// hull in the middle of the tank while they sit in it. Another's strikes when its sound arrives.
+    /// hull at the gunner's head while they sit in it. Another's strikes when its sound arrives.
     /// Mutants: the two views swapped, a hull that keeps nothing out, ears struck with a far gun's
     /// flash.
     #[test]
@@ -802,26 +889,29 @@ pub(super) mod tests {
             shape: MuzzleShape::Plain,
         };
         let (muzzle, camera) = (Vec3::NEG_Z * 5.0, Vec3::Z * 8.0);
-        let own = |view, ears: Vec3| {
+        let own = |view| {
             let mut studio = Studio::sounding(0);
             studio.app.insert_resource(view);
             let world = studio.app.world_mut();
             let mut listeners = world.query_filtered::<&mut Transform, With<SpatialListener3D>>();
             listeners.single_mut(world).unwrap().translation = camera;
             studio.roll(0.05);
-            fire(&mut studio, true, muzzle, |shot| shot.blast = blast);
+            let (tank, weapon) = tank(&mut studio, true, CANNON);
+            studio.roll(0.05);
+            let mut shot = shot(tank, &weapon, muzzle);
+            shot.blast = blast;
+            studio.app.world_mut().trigger(shot);
             studio.roll(0.01);
-            let mut kinds = (studio.app.world_mut()).query_filtered::<&Kind, With<Controlled>>();
-            let kind = kinds.single(studio.app.world()).unwrap();
-            let hull_db = match view {
-                SightMode::ThirdPerson => 0.0,
-                SightMode::Gunner => kind.sheet().hull_keeps_out_db.0,
+            let kind = studio.app.world().get::<Kind>(tank).unwrap();
+            let (hull_db, ears) = match view {
+                SightMode::ThirdPerson => (0.0, camera),
+                SightMode::Gunner => (kind.sheet().hull_keeps_out_db.0, gunners_ears(kind)),
             };
             let peak = peak_db(blast, Dir3::NEG_Z, ears - muzzle, hull_db);
             (lost(&studio), peak)
         };
-        let (out, out_db) = own(SightMode::ThirdPerson, camera);
-        let (inside, inside_db) = own(SightMode::Gunner, Vec3::ZERO);
+        let (out, out_db) = own(SightMode::ThirdPerson);
+        let (inside, inside_db) = own(SightMode::Gunner);
         // Loudness as heard halves with every 10 dB.
         let as_loud = ((inside_db - out_db) / 10.0).exp2();
         assert!(
@@ -849,11 +939,11 @@ pub(super) mod tests {
             fire(&mut studio, false, Vec3::X * 20.0, |_| {});
             studio.roll(0.1);
             let world = studio.app.world_mut();
-            (world.query::<(&SpatialBasicNode, &EffectOf)>())
+            (world.query::<(&PlacedNode, &EffectOf)>())
                 .iter(world)
                 .filter_map(|(placed, of)| {
                     let layer = world.get::<Layer>(of.0)?;
-                    Some((*layer, (placed.volume.decibels(), placed.muffle_cutoff_hz)))
+                    Some((*layer, (placed.level_db, placed.highest_hz)))
                 })
                 .collect::<HashMap<_, _>>()
         };
@@ -869,8 +959,8 @@ pub(super) mod tests {
         assert_eq!(open[&Layer::Land], hidden[&Layer::Land]);
     }
 
-    /// The player's own gun is heard at once: in the tank alike in both ears, and from outside from
-    /// its muzzle. Its breech opens when the barrel they see is home, and its case lands after.
+    /// The player's own gun is heard at once, and from its muzzle, in the tank as from outside. Its breech
+    /// opens when the barrel they see is home, and its case lands after.
     /// Of another's none of that is heard, and its shot comes the way of the world outside.
     #[test]
     fn the_breech_and_the_case_are_the_own_guns_alone() {
@@ -888,19 +978,14 @@ pub(super) mod tests {
         );
         assert!(breech.iter().all(|layer| own.contains(layer)), "{own:?}");
 
-        let ears = |view| {
-            let mut studio = Studio::sounding(100);
+        for view in [SightMode::ThirdPerson, SightMode::Gunner] {
+            // The shot alone: its breech and its hull are elsewhere.
+            let mut studio = Studio::hearing(|clips| &mut clips.crack, 0.1);
             studio.app.insert_resource(view);
             fire(&mut studio, true, Vec3::NEG_X * 5.0, |_| {});
-            peaks(&studio.roll(0.2))
-        };
-        let [left, right] = ears(SightMode::ThirdPerson);
-        assert!(left > 1.1 * right, "{left}, {right}");
-        let [left, right] = ears(SightMode::Gunner);
-        assert!(
-            left > 0.0 && (left / right - 1.0).abs() < 1e-3,
-            "{left}, {right}"
-        );
+            let [left, right] = peaks(&studio.roll(0.2));
+            assert!(left > 1.1 * right && right > 0.0, "{left}, {right}");
+        }
 
         let pieces: [(Which, f32); 2] = [
             (|clips| &mut clips.breech_open, 0.0),
@@ -918,6 +1003,54 @@ pub(super) mod tests {
             // The limiter looks 5 ms ahead, by which every sound is late.
             let late_s = heard_s - home_s - after_home_s;
             assert!((0.0..0.01).contains(&late_s), "{late_s}");
+        }
+    }
+
+    /// WHAT IS DONE AT THE GUN IS HEARD FROM THERE: its breech runs out and opens where the breech then is,
+    /// its turret turned aside, and the case falls to the floor the loader stands on. Mutants: the
+    /// tank's middle, or the muzzle, for any of them; a breech that stays as its turret turns.
+    #[test]
+    fn what_is_done_at_a_gun_is_heard_from_there() {
+        for kind in Lineup::of_every_shipped_kind().kinds() {
+            let Some(weapon) = gun(kind, CANNON) else {
+                continue;
+            };
+            let loader = (kind.sheet().weapons[&weapon.name].loader()).expect("its crew load it");
+            let seat = kind.sheet().seat(loader).unwrap().to_owned();
+            let breech = (kind.sheet().of_function(FunctionRole::Breech)).next();
+            let breech = breech.unwrap().to_owned();
+            let mut studio = Studio::sounding(0);
+            let home_s = weapon.recoil.as_ref().unwrap().home_s;
+            let tank = stand(&mut studio, true, kind.share(), weapon.clone());
+            let world = studio.app.world_mut();
+            let turret = world.get::<Rig>(tank).unwrap().turret;
+            let mut turret = world.get_mut::<Transform>(turret).unwrap();
+            turret.rotate_y(1.0);
+            (studio.app.world_mut()).trigger(shot(tank, &weapon, Vec3::NEG_Z * 5.0));
+            studio.roll(home_s + mix().gun.case_lands_after_s.0.0 + 0.1);
+
+            let world = studio.app.world_mut();
+            let middle = |world: &World, part: &str| {
+                let model = kind.body().geometry();
+                let stands = world.get::<SimParts>(tank).unwrap().0[part];
+                let stands = world.get::<GlobalTransform>(stands).unwrap();
+                stands.transform_point(model.nodes[model.by_name[part]].middle())
+            };
+            let (breech, loader) = (middle(world, &breech), middle(world, &seat));
+            let heard: HashMap<_, _> = (world.query::<(&Layer, &GlobalTransform)>())
+                .iter(world)
+                .map(|(layer, at)| (*layer, at.translation()))
+                .collect();
+            for layer in [Layer::RunOut, Layer::Breech] {
+                let off_m = heard[&layer].distance(breech);
+                assert!(off_m < 1e-3, "{}: {layer:?}: {off_m}", kind.id());
+            }
+            let from_loader = heard[&Layer::Case] - loader;
+            assert!(
+                from_loader.xz().length() < 0.2 && from_loader.y < -0.5,
+                "{}: {from_loader}",
+                kind.id()
+            );
         }
     }
 

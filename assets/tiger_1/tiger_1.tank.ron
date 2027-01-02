@@ -17,6 +17,11 @@ TankSheet(
             node: "Turret_Yaw",
             mass: (8_840.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
             inertia_extents: ((2.1, 0.8, 3.9), Derived("the box whose moments the same solids have about their own middle")),
+            traverse_gear: (
+                left_m: (0.84, Measured("the middle of the traverse gear drawn in the model's inside, motor and handwheel")),
+                up_m: (0.20, Measured("as left_m")),
+                ahead_m: (-0.12, Measured("as left_m")),
+            ),
         ),
         gunner: (
             yaw: "Turret_Yaw",
@@ -111,6 +116,7 @@ TankSheet(
                             silenced: (true, Measured("D 656/21+ (February 1943), chassis part p. 75: silencers outside the hull")),
                             nodes: ["Exhaust_Cap_L", "Exhaust_Cap_R"],
                         ),
+                        fans: ["Hull_Fan_Cover_L", "Hull_Fan_Cover_R"],
                         torque_curve: ([(800.0, 1207.0), (2100.0, 1718.0), (2500.0, 1566.0), (3000.0, 1522.0)], Unknown("no HL210 torque figure read; a full-load curve would settle it. 650 PS at 3000 rpm makes the last point; the others are the HL230's curve times 650/700, the two engines' power at that speed. The 800 rpm point is a guess at 0.70 of the peak, held flat below it; tiger-transmission-data.md, HL210 torque curve")),
                         drag_fraction: (0.25, Unknown("HL210 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
                         inertia_kgm2: (4.0, Unknown("HL210 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),

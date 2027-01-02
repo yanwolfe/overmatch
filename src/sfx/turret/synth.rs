@@ -14,8 +14,8 @@ use super::super::mix::{TurretMix, mix};
 use super::super::synth::{Clip, InSteps, Loop, STEP, TOLD_FOLLOWS_S, gives, goes};
 use crate::tank::Motor;
 
-/// What the node gives, by port: the drive and the teeth, the same in either ear, and the ring.
-const PORTS: usize = 3;
+/// What the node gives, by port: the drive with the teeth, and the ring.
+pub(in crate::sfx) const PORTS: usize = 2;
 /// Resolution: degrees/s. What it follows it never quite reaches: under this the turret stands.
 const STILL_DEG_S: f32 = 0.001;
 
@@ -105,8 +105,8 @@ impl InSteps<PORTS> for Turret {
         let recorded = &*make.recorded;
 
         let mut ports = [[0.0; STEP]; PORTS];
-        let [left, right, ring] = &mut ports;
-        let out = &mut left[..frames];
+        let [drive, ring] = &mut ports;
+        let out = &mut drive[..frames];
         match make.motor {
             Some(Motor::Electric) => {
                 let (speed, level) = law.electric.0.at(deg_s);
@@ -126,7 +126,6 @@ impl InSteps<PORTS> for Turret {
         }
         let (speed, level) = law.teeth.0.at(deg_s);
         self.teeth.add(&recorded.teeth, speed, level, out);
-        *right = *left;
         let (speed, level) = law.ring.0.at(deg_s);
         (self.ring).add(&recorded.ring, speed, level, &mut ring[..frames]);
         ports
@@ -240,15 +239,15 @@ mod tests {
         for motor in [None, Some(Motor::Electric), Some(Motor::OnTheCrank)] {
             for rpm in [0.0, IDLE_RPM] {
                 for (of, its) in [electric, oil, pump] {
-                    let [left, right, under] = loud(motor, of, (10.0, rpm));
+                    let [drive, under] = loud(motor, of, (10.0, rpm));
                     let runs = its == Motor::Electric || rpm > 0.0;
-                    assert_eq!(left > 0.0, motor == Some(its) && runs, "{motor:?}, {rpm}");
-                    assert_eq!((left, under), (right, 0.0));
+                    assert_eq!(drive > 0.0, motor == Some(its) && runs, "{motor:?}, {rpm}");
+                    assert_eq!(under, 0.0);
                 }
-                let [left, right, under] = loud(motor, teeth, (10.0, rpm));
-                assert!(left > 0.0 && left == right && under == 0.0);
-                let [left, right, under] = loud(motor, ring, (10.0, rpm));
-                assert!(left == 0.0 && right == 0.0 && under > 0.0);
+                let [drive, under] = loud(motor, teeth, (10.0, rpm));
+                assert!(drive > 0.0 && under == 0.0);
+                let [drive, under] = loud(motor, ring, (10.0, rpm));
+                assert!(drive == 0.0 && under > 0.0);
             }
         }
     }

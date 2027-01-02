@@ -71,6 +71,11 @@ TankSheet(
             node: "Turret_Yaw",
             mass: (5_915.0, Derived("US analysis: 13,040 lb stripped with its gun; crew and rounds excluded")),
             inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,910 kg")),
+            traverse_gear: (
+                left_m: (0.64, Measured("the middle of the traverse gear drawn in the model's inside, motor and handwheel")),
+                up_m: (0.13, Measured("as left_m")),
+                ahead_m: (0.37, Measured("as left_m")),
+            ),
         ),
         gunner: (
             yaw: "Turret_Yaw",
@@ -135,6 +140,7 @@ TankSheet(
                             silenced: (false, Unknown("no manual page read: two short bare pipes through the stern plate, as in photographs; a parts list would settle it")),
                             nodes: ["Exhaust_Pipe_L", "Exhaust_Pipe_R"],
                         ),
+                        fans: ["Hull_Deck_Fan_Cover"],
                         torque_curve: ([(1150.0, 2157.0), (1800.0, 1951.0)], Derived("1949 manual p. 20: 220 kg m at 1,100 to 1,200 rpm; 500 metric hp at 1,800 rpm. No point below the peak was read, so the peak holds to idle")),
                         drag_fraction: (0.25, Unknown("no motoring curve read; the other vehicle's share of peak torque. A motoring curve would settle it")),
                         inertia_kgm2: (4.0, Unknown("the US analysis weighs main clutch and flywheel at 486 lb and gives no radius; the flywheel's radius would settle it")),

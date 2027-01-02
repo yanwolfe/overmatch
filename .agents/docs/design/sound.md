@@ -8,7 +8,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 1. Sounds are layered from real recordings. What plays, how often and how hard comes from the game's state.
 2. Nothing slides in pitch except what turns. Pitching a whole recording with the revs made the "whoosh" the owner rejected.
 3. No two takes in a row are the same. Sequences (loading) are put together afresh each time.
-4. The ears are where the player looks from, and each view has its own loudness and dullness per layer. In the gunner's sight the tank is around them, hatch shut: breech and turret come forward, engine and rain go dull. From outside, what the own tank does is heard from where it does it: the shot from the muzzle, the engine from the exhausts its sheet names, the tracks and the crew's work from the tank. Only what comes from nowhere in particular stays all around: the engine's deepest notes, its murmur as the crew hear it, the ground, the bumps and the shaking hull. The owner's words: "i would imagine the ears being where the camera actually is, and the sound originating from it's respective locations".
+4. The ears are where the player looks from, and each view has its own loudness and dullness per layer. In the gunner's sight they are in the gunner's head, hatch shut: breech and turret come forward, engine and rain go dull. Each part of a sound is heard from where it is made, in either view and for any tank ("Where a sound is made", below). The owner's words: "i would imagine the ears being where the camera actually is, and the sound originating from it's respective locations".
 5. Loud things make quiet things quieter for a while. The quiet after the engine stops is part of the design.
 6. Tank and gun facts are data; laws are generic; tastes sit in `assets/sfx.ron`.
 
@@ -42,7 +42,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 ## The engine
 
 - **One node for each tank reads the recordings from where the crank stands** (`src/sfx/engine/synth.rs`), so no loop starts over and none is pitched as a whole. The library's sampler cannot hold two loops at one place of the crank. Load changes how sharply each cylinder bangs and how open the highs are, and at low revs how loud it all is; no filter slides.
-- **The player's two ears read a loop half its length apart**, which makes their engine wide. So a loop must be level along its length, and its bass the same in every cycle: whatever drifts along it swings from ear to ear, once a loop, for as long as the revs stand still. The Tiger's fastest loop drifted by 9 dB, and in a long turn on the spot its engine swung by 2.8 dB each way every three seconds; cut level, by 0.3 (MEASURED in the game's mixer, with made-up sound as loud along its length as the recordings). With one bass for all cycles, an engine's loops are also shifted along the crank's cycle to where that bass adds to the cylinders' bangs; elsewhere it cancels them between 100 and 200 Hz.
+- **The two exhausts read a loop half its length apart**, which makes them two. So a loop must be level along its length, and its bass the same in every cycle: whatever drifts along it swings from one side to the other, once a loop, for as long as the revs stand still. The Tiger's fastest loop drifted by 9 dB, and in a long turn on the spot its engine swung by 2.8 dB each way every three seconds; cut level, by 0.3 (MEASURED in the game's mixer, with made-up sound as loud along its length as the recordings). With one bass for all cycles, an engine's loops are also shifted along the crank's cycle to where that bass adds to the cylinders' bangs; elsewhere it cancels them between 100 and 200 Hz.
 - **An engine turned fast stays loud when its throttle shuts**, and sinks with its revs. By load alone, every change of gear is a hole in the sound: 10 to 16 dB within a quarter of a second (DERIVED, with the law run outside the game, above 100 Hz), where recorded tanks fall by 3 dB at most and lose the rest with their revs, over a second or two (MEASURED: a Tiger II by its engine, a T-34 from inside, a Panzer IV's exhaust, of which only the hiss goes at once). The price is less between coasting and pulling. At high revs a shut throttle takes 2 to 5 dB, a light one 1 to 4 and top speed 1 to 2 (DERIVED).
 - Load leaves the governor out of its whole: with it, a tank that holds its top speed would sound flat out. It is measured against a healthy engine, so in the game's damage model a reduced engine, or a short-handed Drive task, sounds duller, and at low revs weaker. Matching revs, turning on the spot and catching the idle burn too, and are heard. MEASURED in scripted drives of both tanks: 0.14 to 0.17 idling, 1 pulling, about 0.7 at top speed, 0 for as long as the tank drags its engine along or changes gear.
 - Revs and load reach a client once a tick at most, up to 97 rpm apart (MEASURED). They are blended on the view cursor, as the hull and the belts are, so a tank is heard straining where it is seen climbing.
@@ -50,7 +50,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at, and whether they have a silencer, is on its sheet, unmeasured for both tanks.
 - **One wheel of the drive sings by its teeth** (`sings` on the tank sheet). A Tiger II's gears whine with the crank in every gear and a T-34's howl with the road (MEASURED: against the crank's angle the one's lines stay level, the other's jump with each gear). So the T-34 holds its note while its engine drops through a change. On the owner's page the whine was "very dominant": inside and under load the Tiger's stood 4 dB over the sound a third of an octave around its note, the T-34-85's 10. Now it is 0 and 2, and the Tiger's comes 3 dB forward as the throttle shuts (DERIVED, with the law run outside the game).
 - **The cooling fans** grow louder with the revs, their high half more steeply than their deep one. The recording is an air conditioner's, for no tank's fan was found alone.
-- **Only the player's own engine has the full form:** two exhausts, the engine from inside, the weight under it. Another's is one channel with every bang in it, for from outside its two pipes are one point. Share of a block of sound on the slowest of three hosted machines (Windows): 0.76 % for the own, 0.34 % for another's, so about 11 % for a battle of 32 (DERIVED: MEASURED there without the gear and the fans, which add 5 and 9 %, MEASURED on one). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
+- **Only the player's own engine has the full form:** the engine from inside, and the weight under it. Another's is its exhausts, its fans and its gear, each bank from its own pipe as the player's are. Share of a block of sound on the slowest of three hosted machines (Windows): 0.76 % for the own, 0.34 % for another's, so about 11 % for a battle of 32 (DERIVED: MEASURED there without the gear and the fans, which add 5 and 9 %, MEASURED on one). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
 - A bigger engine sounds fuller: its loudness follows its peak torque. All of them are heard as a V whose cylinders fire into two pipes in turn; another construction needs a field on the sheet.
 - A tank brings its node when it spawns. MEASURED: forty added under a steady tone left the tone the same to the sample.
 - The silence after an engine stops needs a way to stop it. In the game's damage model it stops only when it, or the Driver, is out of action.
@@ -65,7 +65,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - A shoe's mass makes it sound deeper, and of a belt's shoes the lighter knock softer: the T-34-85's plain ones between its horned ones.
 - Pins squeak as on a dry night, for no rain falls in the game; on the owner's page, in rain, less than a third as many did.
 - The game's grounds are natural, so the page's paved road, where links clunk most, has none here.
-- Another's tank is one sound with no shake in it, as with engines.
+- Another's tank has no shake in it.
 - **The eight loudest are heard**, by speed and nearness, the player's own always among them; the others fade out and cost nothing. At 14 m/s the eight take 5 to 6 % of the sound thread's time (MEASURED on hosted machines of all three systems); a battle's thirty took over a fifth. One more sound for the drowned ones together is the next step if a big attack sounds thin.
 
 ## The turret
@@ -134,6 +134,42 @@ Proposed. On Hreblyn about 1 spot in 200 has six trees or more within 30 m, and 
 2. The nearest three or four walls each send back an echo of their own, from their side, as late as their distance says. A house that falls stops answering, with no extra rule.
 
 Its cost: about 16 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
+
+## Where a sound is made
+
+The owner: "yes, into the game - and making sure that composed sounds all originate from their correct locations?" So every part of a tank's sound is heard from the part of the tank that makes it, for the player's own and everybody else's. The places come from the tank's sheet and its model (`src/sfx/places.rs`), never from code: a sheet that lacks one is refused, naming the field. What the crew hear is heard from the head of whoever `gunner.requires` names, which turns with the camera.
+
+| What | Heard until now from | Is made at | Which entry says so |
+|---|---|---|---|
+| Engine: each bank's bangs | the middle of the pipes | its own pipe, the left bank's the left one | `engine.exhaust.nodes` |
+| Engine: itself, as its crew hear it | all around | the engine's middle | the volume whose function is `Engine` |
+| Engine: the weight under it | all around | nowhere: under 250 Hz no ear places it in a hull | |
+| Cooling fans | the middle of the pipes | each outlet | `engine.fans` (new) |
+| The gear that sings | the middle of the pipes | the gearbox, if it turns with the crank; each sprocket by its own belt, if with the road | `sings`; the volume whose function is `Transmission`; `track.sprocket.nodes` |
+| A gear change | all around | the gearbox | the same volume |
+| Links | the tank's origin, both tracks as one | on the ground under the first road wheel of each side, and in reverse under the last | `roadwheels`, `track.pin_plane_x` |
+| Squeaks | the same | each side's sprocket, where a pin bends the most under load | `track.sprocket.nodes` |
+| The ground's own sound, clods | all around | under the middle of each track | the road wheels |
+| Bumps | all around | on the ground under the wheel that meets one, first and last | the road wheels |
+| The hull's shake | all around | nowhere: all of it shakes | |
+| Turret: motor, pump, teeth, knocks | the tank's origin, in both channels | the gear that turns it, wherever the turret is | `turret.traverse_gear` (new) |
+| Turret: the ring, its weight | all around | nowhere: it runs round the whole ring | |
+| Elevation | there is no such sound (#658) | the gun's elevating gear | |
+| A shot, a brake's slap, a machine gun's round | the muzzle | the same, one point | the shot |
+| The land's answer | around the player | the same: both channels as recorded | |
+| The hull's answer to the own shot | around the player | the same: the whole hull rings | |
+| Running out, the breech opening and shut | all around | the breech, which goes with its gun | the volume whose function is `Breech` |
+| The empty case | all around | the floor at the loader's feet | the seat of whom the gun's `load` names |
+| A machine gun's bolt, feed and cases; its belt or drum changed | all around | where its bore begins | its muzzle and `bore_length` |
+| The loader at work | all around | the loader | the seat of whom the gun's `load` names |
+| A hit, a burst, what breaks, earth coming down | where it is | the same | |
+| A passing round | where its crack left it | the same | |
+
+- **A place has one channel**, its recording's first. Of two channels that were made apart the sum is thinner than either: by 3.5 to 4.3 dB for the empty case, and by 10 in one band; of the others by less than 0.6 (MEASURED on the recordings). What comes from nowhere keeps both.
+- **Two new entries on the sheet**, for the model has no part that says it is one: the traverse gear's middle, and the parts that the cooling air leaves by. Nothing else was missing.
+- A gun's `bore_length` does not lead back to its breech: on either tank it ends 0.7 m from it (MEASURED on the models), so the breech is its own volume, and a sheet with a gun fed by shells and no such part is refused.
+- A turret that was launched takes what is on it along, in the game's damage model; a tank out of action is heard from where its parts are then.
+- Two tracks heard apart are two sounds of half the power each, so nothing is louder for it but what leans to one side.
 
 ## Inside the turret: loading
 

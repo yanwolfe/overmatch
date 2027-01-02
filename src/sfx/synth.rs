@@ -113,6 +113,14 @@ pub(super) struct Loop {
 }
 
 impl Loop {
+    /// From `share` of the way round `clip` on.
+    pub(super) fn from(clip: &Clip, share: f64) -> Self {
+        Self {
+            at: share * clip.len_frames() as f64,
+            level: 0.0,
+        }
+    }
+
     /// Adds `clip` to `out`, on its way to `level`.
     pub(super) fn add(&mut self, clip: &Clip, speed: f32, level: f32, out: &mut [f32]) {
         let was = std::mem::replace(&mut self.level, level);

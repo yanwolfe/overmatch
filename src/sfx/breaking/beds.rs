@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_seedling::prelude::{AudioSample, Connect, SpatialBasicNode, SpatialListener3D};
+use bevy_seedling::prelude::{AudioSample, Connect};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
 use firewheel::dsp::volume::db_to_amp;
@@ -18,7 +18,8 @@ use firewheel::node::{
 };
 
 use super::super::clips::{Clips, to_gather};
-use super::super::graph::{Desk, OPEN_HZ, placed};
+use super::super::graph::{Desk, OPEN_HZ};
+use super::super::hearing::{Ears, PlacedNode, placed};
 use super::super::mix::mix;
 use super::super::synth::{Clip, InSteps, Loop, STEP, TOLD_FOLLOWS_S, gives, goes, passes};
 use super::TICK_S;
@@ -202,7 +203,7 @@ pub(in crate::sfx) fn fit(
             starts: true,
             silent_s: 0.0,
         };
-        (commands.spawn((node, slot))).connect_with(place, &[(0, 0), (0, 1)]);
+        (commands.spawn((node, slot))).connect_with(place, &[(0, 0)]);
     }
     commands.insert_resource(Fitted);
 }
@@ -212,16 +213,13 @@ fn follow(
     time: Res<Time>,
     view: Res<SightMode>,
     sites: Res<Sites>,
-    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
+    ears: Ears,
     mut slots: Query<(&mut BedsNode, &mut Slot)>,
-    mut places: Query<(&mut Transform, &mut SpatialBasicNode)>,
+    mut places: Query<(&mut Transform, &mut PlacedNode)>,
 ) {
     let (law, now_s) = (mix(), time.elapsed_secs());
-    let ears = (ears.single()).expect("the player's camera wears the one pair of ears");
-    let off_m = |at: Vec3| {
-        let off_m = at.distance(ears.translation());
-        off_m.max(law.breaking.near_m.0.0)
-    };
+    let ears = ears.at();
+    let off_m = |at: Vec3| at.distance(ears).max(law.breaking.near_m.0.0);
     let mut arrives: Vec<(f32, Entity, Step)> = (sites.of.iter())
         .filter(|_| now_s - sites.told_s < LASTS_S)
         .filter_map(|(&site, steps)| {
@@ -268,7 +266,7 @@ fn follow(
             1.0 - (-time.delta_secs() / MOVES_S).exp()
         };
         at.translation = at.translation.lerp(step.at, moves);
-        place.muffle_cutoff_hz = (law.air_dulls_hz_m.0.0 / off_m(at.translation)).min(OPEN_HZ);
+        place.highest_hz = (law.air_dulls_hz_m.0.0 / off_m(at.translation)).min(OPEN_HZ);
     }
 }
 

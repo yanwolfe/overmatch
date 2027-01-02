@@ -1,0 +1,848 @@
+//! What arrives at the player's two ears, and from which side: a [`PlacedNode`] for each sound that
+//! has a place in the world, and a [`TankNode`] for all that one tank makes as long as it lives.
+//! [`Ears`] says where the ears are. The design is `.agents/docs/design/sound.md`, "The place around
+//! you".
+
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+use std::marker::PhantomData;
+use std::ops::Range;
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy_seedling::SeedlingSystems;
+use bevy_seedling::prelude::{Connect, EffectOf, SpatialListener3D};
+use firewheel::channel_config::{ChannelConfig, ChannelCount};
+use firewheel::collector::ArcGc;
+use firewheel::diff::{Diff, Patch};
+use firewheel::dsp::filter::svf::{SvfCoeff, SvfState};
+use firewheel::dsp::volume::db_to_amp;
+use firewheel::event::ProcEvents;
+use firewheel::node::{
+    AudioNode, AudioNodeInfo, AudioNodeProcessor, ConstructProcessorContext, EmptyConfig,
+    NodeError, ProcBuffers, ProcExtra, ProcInfo, ProcessStatus,
+};
+
+use super::engine::{self, synth::EngineNode};
+use super::graph::{Desk, OPEN_HZ};
+use super::mix::mix;
+use super::output::EARS;
+use super::places::{self, Heard, Source};
+use super::synth::{goes, passes, rate};
+use super::tracks::{self, synth::TracksNode};
+use super::turret::{self, synth::TurretNode};
+use crate::kind::Kind;
+use crate::sight::SightMode;
+use crate::tank::{Controlled, Rig, SimParts, controlled_one};
+
+/// Resolution: how fast what an ear gets of a sound follows what it is told, s: a picture's step
+/// taken at once would click.
+const GLIDES_S: f32 = 0.015;
+/// Resolution: under this, 120 dB below full scale, what a filter still gives is silence.
+const SILENT: f32 = 1e-6;
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_systems(Update, fit)
+        // Between the library's own two steps, as it places its own nodes: a sound has its place in
+        // the picture it starts in.
+        .add_systems(
+            Last,
+            (place_sounds, place_tanks)
+                .after(SeedlingSystems::Pool)
+                .before(SeedlingSystems::Queue),
+        );
+}
+
+/// Where the player hears from: at the camera, and in the sight from the head of whoever is at it,
+/// which faces as the sight does.
+#[derive(SystemParam)]
+pub(super) struct Ears<'w, 's> {
+    camera: Query<'w, 's, &'static GlobalTransform, With<SpatialListener3D>>,
+    view: Res<'w, SightMode>,
+    own: Query<'w, 's, &'static Aboard, With<Controlled>>,
+    parts: Query<'w, 's, &'static GlobalTransform>,
+}
+
+impl Ears<'_, '_> {
+    fn stand(&self) -> (Vec3, Quat) {
+        let camera =
+            (self.camera.single()).expect("the player's camera wears the one pair of ears");
+        let (_, faces, at) = camera.to_scale_rotation_translation();
+        let head = match *self.view {
+            SightMode::ThirdPerson => None,
+            // Between two lives nobody is at it.
+            SightMode::Gunner => controlled_one(self.own.single()).and_then(|aboard| aboard.head),
+        };
+        // A turret that came off its tank has them in it for as long as it is there.
+        let head = head.and_then(|(seat, at)| Some((self.parts.get(seat).ok()?, at)));
+        (
+            head.map_or(at, |(seat, at)| seat.transform_point(at)),
+            faces,
+        )
+    }
+
+    pub(super) fn at(&self) -> Vec3 {
+        self.stand().0
+    }
+}
+
+/// Follows what it is told from block to block, and begins with the first it is told.
+#[derive(Default, Clone, Copy)]
+struct Glides(Option<f32>);
+
+impl Glides {
+    /// Where it was before these `frames`, and where it is after them.
+    fn to(&mut self, told: f32, frames: usize) -> [f32; 2] {
+        let was = self.0.unwrap_or(told);
+        let now = was.lerp(told, goes(frames, GLIDES_S));
+        self.0 = Some(now);
+        [was, now]
+    }
+}
+
+/// Each of `samples` with what a level that goes from one of `levels` to the other is there.
+fn along(samples: &[f32], [from, to]: [f32; 2]) -> impl Iterator<Item = (f32, f32)> {
+    let grows = (to - from) / samples.len() as f32;
+    (samples.iter().enumerate()).map(move |(n, sample)| (*sample, from + grows * n as f32))
+}
+
+/// How much of a sound each ear has, by the side it comes `from`, in the ears' frame: as loud
+/// together from any.
+pub(super) fn leans(from: Vec3) -> [f32; EARS] {
+    let side = from.xz().normalize_or_zero().x * mix().panning.0.0;
+    let turn = (1.0 + side) * FRAC_PI_4;
+    [turn.cos(), turn.sin()]
+}
+
+/// One sound between the two ears.
+#[derive(Default)]
+struct Between([Glides; EARS]);
+
+impl Between {
+    /// Adds `sound` to what the `ears` have; one that comes from nowhere is whole in both.
+    fn hear(&mut self, sound: &[f32], from: Option<Vec3>, ears: &mut [&mut [f32]; EARS]) {
+        let told = from.map_or([1.0; EARS], leans);
+        for ((glides, told), ear) in self.0.iter_mut().zip(told).zip(ears) {
+            let levels = glides.to(told, sound.len());
+            for (out, (sample, level)) in ear.iter_mut().zip(along(sound, levels)) {
+                *out += sample * level;
+            }
+        }
+    }
+}
+
+/// How loud a sound is `from_m` away that grows no louder within `near_m` and falls as distance to
+/// the power `falls`.
+fn fallen(from_m: f32, near_m: f32, falls: f32) -> f32 {
+    (from_m / near_m).max(1.0).powf(-falls)
+}
+
+/// One sound in the world, heard from its place. The place is that of its own entity, or of the
+/// sound it is an effect of.
+#[derive(Component, Diff, Patch, Clone, Copy, Debug, PartialEq)]
+pub(super) struct PlacedNode {
+    /// From the ears to it, in their frame, m.
+    from: Vec3,
+    pub level_db: f32,
+    /// What lies over this note is taken from it.
+    pub highest_hz: f32,
+    near_m: f32,
+    falls: f32,
+    /// It has no place: both channels of its recording as they were made, one for each ear.
+    around: bool,
+}
+
+impl PlacedNode {
+    /// The same, `db` softer and with nothing over `highest_hz`.
+    pub(super) fn losing(self, db: f32, highest_hz: f32) -> Self {
+        Self {
+            level_db: self.level_db - db,
+            highest_hz: self.highest_hz.min(highest_hz),
+            ..self
+        }
+    }
+}
+
+/// Around the player, wherever they are and face.
+pub(super) fn around() -> PlacedNode {
+    PlacedNode {
+        from: Vec3::ZERO,
+        level_db: 0.0,
+        highest_hz: OPEN_HZ,
+        near_m: 1.0,
+        falls: 0.0,
+        around: true,
+    }
+}
+
+/// From a place in the world, falling as distance to the power `falls` from `near_m` on. A recording
+/// in two channels is heard by its first alone: one place has one sound, and the sum of two that were
+/// made apart is thinner than either.
+pub(super) fn placed(near_m: f32, falls: f32) -> PlacedNode {
+    PlacedNode {
+        near_m,
+        falls,
+        around: false,
+        ..around()
+    }
+}
+
+/// What a pool gives a sound that brings none of its own.
+impl Default for PlacedNode {
+    fn default() -> Self {
+        around()
+    }
+}
+
+fn place_sounds(
+    ears: Ears,
+    mut sounds: Query<(&mut PlacedNode, AnyOf<(&GlobalTransform, &EffectOf)>)>,
+    places: Query<&GlobalTransform>,
+) {
+    let (ears, faces) = ears.stand();
+    for (mut sound, (own, of)) in &mut sounds {
+        if sound.around {
+            continue;
+        }
+        let at = own.or_else(|| places.get(of?.0).ok());
+        let at = at
+            .expect("a sound that is placed stands somewhere")
+            .translation();
+        sound.from = faces.inverse() * (at - ears);
+    }
+}
+
+fn hears(name: &'static str, inputs: u32, outputs: u32) -> AudioNodeInfo {
+    let channels = |many| ChannelCount::new(many).expect("no more than the library's 64");
+    AudioNodeInfo::new()
+        .debug_name(name)
+        .channel_config(ChannelConfig {
+            num_inputs: channels(inputs),
+            num_outputs: channels(outputs),
+        })
+}
+
+impl AudioNode for PlacedNode {
+    type Configuration = EmptyConfig;
+
+    fn info(&self, _config: &Self::Configuration) -> Result<AudioNodeInfo, NodeError> {
+        Ok(hears("placed", EARS as u32, EARS as u32))
+    }
+
+    fn construct_processor(
+        &self,
+        _config: &Self::Configuration,
+        cx: ConstructProcessorContext,
+    ) -> Result<impl AudioNodeProcessor, NodeError> {
+        let alone = vec![0.0; cx.stream_info.max_block_frames.get() as usize];
+        Ok(Placed {
+            node: *self,
+            voice: None,
+            alone,
+        })
+    }
+}
+
+/// What a sound has of its own from block to block. The next one that is heard through the same node
+/// has nothing of it.
+#[derive(Default)]
+struct Voice {
+    level: Glides,
+    highest: Glides,
+    lows: [f32; EARS],
+    between: Between,
+}
+
+struct Placed {
+    node: PlacedNode,
+    /// None while nothing sounds.
+    voice: Option<Voice>,
+    alone: Vec<f32>,
+}
+
+/// A one-pole filter at `hz` over `samples`, whose last it gave was `low`.
+fn lows_of(samples: &mut [f32], low: &mut f32, hz: f32) {
+    if hz >= OPEN_HZ {
+        *low = samples.last().copied().unwrap_or_default();
+        return;
+    }
+    let through = passes(hz);
+    for sample in samples {
+        *low += through * (*sample - *low);
+        *sample = *low;
+    }
+}
+
+impl AudioNodeProcessor for Placed {
+    fn events(&mut self, _info: &ProcInfo, events: &mut ProcEvents, _extra: &mut ProcExtra) {
+        for patch in events.drain_patches::<PlacedNode>() {
+            self.node.apply(patch);
+        }
+    }
+
+    fn process(
+        &mut self,
+        info: &ProcInfo,
+        buffers: ProcBuffers,
+        _extra: &mut ProcExtra,
+    ) -> ProcessStatus {
+        let (node, frames) = (self.node, info.frames);
+        let sounds = (buffers.inputs.iter()).any(|channel| channel.iter().any(|x| *x != 0.0));
+        if !sounds && self.voice.is_none() {
+            return ProcessStatus::ClearAllOutputs;
+        }
+        let voice = self.voice.get_or_insert_default();
+        let fallen = if node.around {
+            1.0
+        } else {
+            fallen(node.from.length(), node.near_m, node.falls)
+        };
+        let levels = (voice.level).to(db_to_amp(node.level_db) * fallen, frames);
+        let [_, highest] = voice.highest.to(node.highest_hz.ln(), frames);
+        let highest_hz = highest.exp();
+        let [left, right] = buffers.outputs else {
+            unreachable!("`info` says two outputs");
+        };
+        let mut ears = [&mut left[..], &mut right[..]];
+        if node.around {
+            for ((channel, ear), low) in buffers.inputs.iter().zip(ears).zip(&mut voice.lows) {
+                ear.copy_from_slice(channel);
+                lows_of(ear, low, highest_hz);
+                let [from, to] = levels;
+                let grows = (to - from) / frames as f32;
+                for (n, sample) in ear.iter_mut().enumerate() {
+                    *sample *= (from + grows * n as f32) * FRAC_1_SQRT_2;
+                }
+            }
+        } else {
+            let alone = &mut self.alone[..frames];
+            for (out, (sample, level)) in alone.iter_mut().zip(along(buffers.inputs[0], levels)) {
+                *out = sample * level;
+            }
+            lows_of(alone, &mut voice.lows[0], highest_hz);
+            ears.iter_mut().for_each(|ear| ear.fill(0.0));
+            voice.between.hear(alone, Some(node.from), &mut ears);
+        }
+        if !sounds && voice.lows.iter().all(|low| low.abs() < SILENT) {
+            self.voice = None;
+        }
+        ProcessStatus::OutputsModified
+    }
+}
+
+/// What makes some of the sounds of a tank for as long as it lives, each at a port.
+pub(super) trait Makes: Component {
+    /// The inputs of its tank's [`TankNode`] that its ports go to.
+    const INPUTS: Range<usize>;
+}
+
+impl Makes for EngineNode {
+    const INPUTS: Range<usize> = 0..engine::synth::PORTS;
+}
+
+impl Makes for TracksNode {
+    const INPUTS: Range<usize> = after(EngineNode::INPUTS, tracks::synth::PORTS);
+}
+
+impl Makes for TurretNode {
+    const INPUTS: Range<usize> = after(TracksNode::INPUTS, turret::synth::PORTS);
+}
+
+const fn after(others: Range<usize>, ports: usize) -> Range<usize> {
+    others.end..others.end + ports
+}
+
+const PARTS: usize = TurretNode::INPUTS.end;
+
+/// On a tank: how what sounds in it is heard.
+#[derive(Component)]
+pub(super) struct Aboard {
+    node: Entity,
+    /// The seat of who is at its sight, and the place between their ears in its frame.
+    head: Option<(Entity, Vec3)>,
+    /// In the turret's frame.
+    traverse_gear: Vec3,
+}
+
+/// On a tank: an `N`, which makes some of its sounds.
+#[derive(Component)]
+pub(super) struct Stands<N: Makes> {
+    pub node: Entity,
+    of: PhantomData<fn(N)>,
+}
+
+pub(super) const GOES_ALONG: &str = "what makes or hears a tank's sounds goes when it goes";
+
+/// Gives every tank that has come into the match what hears it. One whose place the server has not
+/// told yet waits for it.
+pub(super) fn fit(
+    desk: Res<Desk>,
+    tanks: Query<(Entity, &Kind, &SimParts), (With<GlobalTransform>, Without<Aboard>)>,
+    mut commands: Commands,
+) {
+    for (tank, kind, parts) in &tanks {
+        let node = commands.spawn(TankNode::of(kind)).id();
+        (commands.entity(node))
+            .connect_with(desk.world, &[(0, 0), (1, 1)])
+            .connect_with(desk.room, &[(2, 0), (2, 1)]);
+        let aboard = Aboard {
+            node,
+            head: places::head(kind).map(|(seat, at)| (parts.0[seat], at)),
+            traverse_gear: places::traverse_gear(kind),
+        };
+        commands.entity(tank).insert(aboard).add_child(node);
+    }
+}
+
+/// Puts `node` on `tank`, whose sounds `aboard` hears.
+pub(super) fn stand<N: Makes>(node: N, (tank, aboard): (Entity, &Aboard), commands: &mut Commands) {
+    let ways: Vec<_> = (0..).zip(N::INPUTS.map(|input| input as u32)).collect();
+    let node = commands.spawn(node).id();
+    commands.entity(node).connect_with(aboard.node, &ways);
+    let of = PhantomData;
+    (commands.entity(tank))
+        .insert(Stands::<N> { node, of })
+        .add_child(node);
+}
+
+fn place_tanks(
+    ears: Ears,
+    view: Res<SightMode>,
+    tanks: Query<(&GlobalTransform, &Aboard, &Rig, Has<Controlled>)>,
+    parts: Query<&GlobalTransform>,
+    mut nodes: Query<&mut TankNode>,
+) {
+    let (ears, faces) = ears.stand();
+    let hears = |at: Vec3| faces.inverse() * (at - ears);
+    for (hull, aboard, rig, own) in &tanks {
+        let mut node = nodes.get_mut(aboard.node).expect(GOES_ALONG);
+        let (_, turned, at) = hull.to_scale_rotation_translation();
+        let turned = faces.inverse() * turned;
+        (node.at, node.right, node.up) = (hears(at), turned * Vec3::X, turned * Vec3::Y);
+        (node.own, node.inside) = (own, *view == SightMode::Gunner);
+        // Wherever the turret is, on its tank or off it.
+        let turret = (parts.get(rig.turret)).expect("a launched turret goes when its tank goes");
+        node.traverse_gear = hears(turret.transform_point(aboard.traverse_gear));
+    }
+}
+
+/// All the sounds that a tank makes as long as it lives, each from its own place on it.
+#[derive(Component, Diff, Patch, Clone)]
+pub(super) struct TankNode {
+    /// Of each input.
+    #[diff(skip)]
+    parts: ArcGc<Vec<Heard>>,
+    /// The hull's origin in the ears' frame, m, and where its right and its top are.
+    at: Vec3,
+    right: Vec3,
+    up: Vec3,
+    /// In the ears' frame, m.
+    traverse_gear: Vec3,
+    /// The player sits in this tank.
+    own: bool,
+    /// The player sits in a tank.
+    inside: bool,
+}
+
+impl TankNode {
+    /// At the ears, until [`place_tanks`] tells it better in the same picture.
+    fn of(kind: &Kind) -> Self {
+        let parts = (engine::heard(kind).into_iter())
+            .chain(tracks::heard(kind))
+            .chain(turret::heard());
+        Self {
+            parts: ArcGc::new(parts.collect()),
+            at: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            traverse_gear: Vec3::ZERO,
+            own: false,
+            inside: false,
+        }
+    }
+
+    /// From the ears to it, in their frame, m. `None` of what comes from nowhere.
+    fn place(&self, from: Source) -> Option<Vec3> {
+        match from {
+            Source::Hull(at) => {
+                let back = self.right.cross(self.up);
+                Some(self.at + self.right * at.x + self.up * at.y + back * at.z)
+            }
+            Source::TraverseGear => Some(self.traverse_gear),
+            Source::AllRound => None,
+        }
+    }
+}
+
+impl AudioNode for TankNode {
+    type Configuration = EmptyConfig;
+
+    fn info(&self, _config: &Self::Configuration) -> Result<AudioNodeInfo, NodeError> {
+        // Either ear, and what the hull answers.
+        Ok(hears("tank", PARTS as u32, EARS as u32 + 1))
+    }
+
+    fn construct_processor(
+        &self,
+        _config: &Self::Configuration,
+        cx: ConstructProcessorContext,
+    ) -> Result<impl AudioNodeProcessor, NodeError> {
+        let most = cx.stream_info.max_block_frames.get() as usize;
+        Ok(Tank::new(self.clone(), most))
+    }
+}
+
+/// A part that sounds, from block to block.
+struct Sounding {
+    level: Glides,
+    highest: Glides,
+    /// The seat's filter, and the note it was made for, Hz.
+    seat: SvfState,
+    seat_lets: (f32, SvfCoeff),
+    air: f32,
+    between: Between,
+}
+
+impl Default for Sounding {
+    fn default() -> Self {
+        Self {
+            level: Glides::default(),
+            highest: Glides::default(),
+            seat: SvfState::default(),
+            seat_lets: (0.0, lets(OPEN_HZ)),
+            air: 0.0,
+            between: Between::default(),
+        }
+    }
+}
+
+fn lets(hz: f32) -> SvfCoeff {
+    SvfCoeff::lowpass_ord2(hz, mix().filters_ring.0.0, rate().recip())
+}
+
+struct Tank {
+    node: TankNode,
+    /// None of one that is silent.
+    parts: [Option<Sounding>; PARTS],
+    alone: Vec<f32>,
+}
+
+impl Tank {
+    fn new(node: TankNode, most_frames: usize) -> Self {
+        Self {
+            node,
+            parts: [(); PARTS].map(|()| None),
+            alone: vec![0.0; most_frames],
+        }
+    }
+
+    /// Adds every part to what the `ears` have and to what the hull answers. Whether any sounded.
+    fn hear(&mut self, inputs: &[&[f32]], ears: &mut [&mut [f32]; EARS], room: &mut [f32]) -> bool {
+        let (law, air_dulls) = (&mix().engine, mix().air_dulls_hz_m.0.0);
+        let mut any = false;
+        for (n, sound) in inputs.iter().enumerate() {
+            let sounds = sound.iter().any(|sample| *sample != 0.0);
+            if !sounds && self.parts[n].is_none() {
+                continue;
+            }
+            any = true;
+            let heard = self.node.parts[n];
+            let from = self.node.place(heard.from);
+            let frames = sound.len();
+            let part = self.parts[n].get_or_insert_default();
+            let (db, hz) = heard.let_through(self.node.own, self.node.inside);
+            let from_m = from.map_or(0.0, Vec3::length);
+            let level = db_to_amp(db) * fallen(from_m, law.near_m.0.0, law.far_falls.0.0);
+            let levels = part.level.to(level, frames);
+            let [_, highest] = part.highest.to(hz.ln(), frames);
+            // Settled, it is as good as where it goes.
+            if (highest - part.seat_lets.0.ln()).abs() > 1e-3 {
+                part.seat_lets = (highest.exp(), lets(highest.exp()));
+            }
+            let alone = &mut self.alone[..frames];
+            let mut loudest: f32 = 0.0;
+            for (n, (sample, level)) in along(sound, levels).enumerate() {
+                if heard.in_the_room {
+                    room[n] += sample * level * FRAC_1_SQRT_2;
+                }
+                alone[n] = part.seat.process(sample * level, &part.seat_lets.1);
+                loudest = loudest.max(alone[n].abs());
+            }
+            lows_of(alone, &mut part.air, air_dulls / from_m.max(1.0));
+            part.between.hear(alone, from, ears);
+            if !sounds && loudest.max(part.air.abs()) < SILENT {
+                self.parts[n] = None;
+            }
+        }
+        any
+    }
+}
+
+impl AudioNodeProcessor for Tank {
+    fn events(&mut self, _info: &ProcInfo, events: &mut ProcEvents, _extra: &mut ProcExtra) {
+        for patch in events.drain_patches::<TankNode>() {
+            self.node.apply(patch);
+        }
+    }
+
+    fn process(
+        &mut self,
+        _info: &ProcInfo,
+        buffers: ProcBuffers,
+        _extra: &mut ProcExtra,
+    ) -> ProcessStatus {
+        let [left, right, room] = buffers.outputs else {
+            unreachable!("`info` says three outputs");
+        };
+        for out in [&mut *left, &mut *right, &mut *room] {
+            out.fill(0.0);
+        }
+        let mut ears = [&mut left[..], &mut right[..]];
+        if self.hear(buffers.inputs, &mut ears, room) {
+            ProcessStatus::OutputsModified
+        } else {
+            ProcessStatus::ClearAllOutputs
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use bevy_seedling::prelude::{AudioSample, SamplePlayer, sample_effects};
+
+    use super::super::graph::Layer;
+    use super::super::output::{BLOCK, RATE};
+    use super::super::studio::{Studio, built, peak, peaks};
+    use super::*;
+    use crate::damage::FunctionRole;
+    use crate::kind::shipped_kinds;
+    use crate::track::side::Side;
+    use crate::track::sim::TankTransmission;
+
+    const ENGINE: usize = EngineNode::INPUTS.start;
+    const TRACKS: usize = TracksNode::INPUTS.start;
+    const TURRET: usize = TurretNode::INPUTS.start;
+
+    /// Fixture: a note that every seat lets through.
+    fn tone() -> Vec<f32> {
+        (0..BLOCK * 20)
+            .map(|n| (n as f32 * 60.0 * TAU / rate()).sin())
+            .collect()
+    }
+
+    /// How loud each ear has a tone at `input` alone, of a tank whose ears have it as `node` says.
+    fn heard(node: TankNode, input: usize) -> [f32; EARS] {
+        let (tone, silence) = (tone(), [0.0; BLOCK]);
+        let mut tank = Tank::new(node, BLOCK);
+        let mut power = [0.0; EARS];
+        for block in tone.chunks(BLOCK) {
+            let mut inputs = [&silence[..]; PARTS];
+            inputs[input] = block;
+            let [mut left, mut right, mut room] = [[0.0; BLOCK]; 3];
+            tank.hear(&inputs, &mut [&mut left, &mut right], &mut room);
+            for (power, ear) in power.iter_mut().zip([left, right]) {
+                *power += ear.iter().map(|x| x * x).sum::<f32>();
+            }
+        }
+        power.map(f32::sqrt)
+    }
+
+    /// Where the parts of a tank that make a sound stand on it, by input: read from its sheet and its
+    /// model.
+    fn due(kind: &Kind) -> Vec<(usize, Vec3)> {
+        let (sheet, model) = (kind.sheet(), kind.body().geometry());
+        let node = |name: &str| &model.nodes[model.by_name[name]];
+        let at = |name: &str| node(name).root_position;
+        let middle = |role| {
+            let part = node(sheet.of_function(role).next().unwrap());
+            part.root_position + part.root_rotation * part.middle()
+        };
+        let sides = |names: &[String]| {
+            let mut sides: Vec<Vec3> = names.iter().map(|name| at(name)).collect();
+            sides.sort_by(|one, other| one.x.total_cmp(&other.x));
+            sides
+        };
+        let drive = &sheet.track.powertrain.transmission;
+        let sprockets = &sheet.track.sprocket.nodes;
+        let sprockets = [at(&sprockets.left), at(&sprockets.right)];
+        let mut due = vec![(ENGINE + engine::synth::ITSELF, middle(FunctionRole::Engine))];
+        for (ports, names) in [
+            (engine::synth::EXHAUSTS, &drive.engine.exhaust.nodes),
+            (engine::synth::FANS, &drive.engine.fans),
+        ] {
+            due.extend((ports.map(|port| ENGINE + port).into_iter()).zip(sides(names)));
+        }
+        let songs = match drive.sings.0 {
+            crate::spec::Sings::WithCrank(_) => [middle(FunctionRole::Transmission); 2],
+            crate::spec::Sings::WithSprocket(_) => sprockets,
+        };
+        let rig = kind.running_gear().geometry();
+        for side in Side::ALL {
+            let n = side.index();
+            due.push((ENGINE + engine::synth::SONGS[n], songs[n]));
+            due.push((TRACKS + tracks::synth::SQUEAKS[n], sprockets[n]));
+            let x = *rig.pin_planes.get(side);
+            assert_eq!(x < 0.0, n == 0, "the left track is on the left");
+            let wheels = rig.stations.get(side).iter().map(|wheel| wheel.centre.z);
+            let (front, rear) = (
+                wheels.clone().fold(f32::INFINITY, f32::min),
+                wheels.fold(f32::NEG_INFINITY, f32::max),
+            );
+            let on_the_ground = |z| Vec3::new(x, -rig.hull_rest_y, z);
+            for (end, z) in [front, rear].into_iter().enumerate() {
+                due.push((TRACKS + tracks::synth::LINKS[n][end], on_the_ground(z)));
+                due.push((TRACKS + tracks::synth::BUMPS[n][end], on_the_ground(z)));
+            }
+            let middle = on_the_ground(0.5 * (front + rear));
+            due.push((TRACKS + tracks::synth::GROUND[n], middle));
+        }
+        due
+    }
+
+    /// EVERY SOUND THAT A TANK MAKES IS HEARD FROM THE PART THAT MAKES IT, from wherever the player
+    /// listens and whichever way the tank faces: the left bank from the left pipe, a squeak from its
+    /// own sprocket. What comes from nowhere is alike in both ears. Mutants: left and right swapped for
+    /// any of them, all of them in the tank's middle, a tank that does not turn.
+    #[test]
+    fn each_sound_of_a_tank_is_heard_from_its_own_part() {
+        // Fixture: about the tank and in it, and no two in line with any part.
+        let ears = [
+            Vec3::new(3.1, 1.0, -4.3),
+            Vec3::new(-2.6, 2.0, 0.7),
+            Vec3::new(0.2, 1.5, -0.4),
+        ];
+        for kind in shipped_kinds() {
+            let due = due(kind);
+            for (at, turn) in ears.into_iter().zip([0.0, 0.8, -2.0]) {
+                let turned = Quat::from_rotation_y(turn);
+                let node = TankNode {
+                    at: turned * -at,
+                    right: turned * Vec3::X,
+                    up: turned * Vec3::Y,
+                    own: true,
+                    ..TankNode::of(kind)
+                };
+                for &(input, place) in &due {
+                    let [left, right] = heard(node.clone(), input);
+                    let leans = (right.atan2(left) / FRAC_PI_4 - 1.0) / mix().panning.0.0;
+                    let ought = (turned * (place - at)).xz().normalize().x;
+                    assert!(
+                        (leans - ought).abs() < 0.01,
+                        "{}: input {input} from {at}: {leans}, not {ought}",
+                        kind.id()
+                    );
+                }
+                for input in [
+                    ENGINE + engine::synth::WEIGHT,
+                    TRACKS + tracks::synth::SHAKE,
+                    TURRET + 1,
+                ] {
+                    let [left, right] = heard(node.clone(), input);
+                    assert!(left == right && left > 0.0, "{input}: {left}, {right}");
+                }
+            }
+        }
+    }
+
+    /// A TANK IS WHERE IT STANDS, FROM WHERE THE PLAYER STANDS AND FACES, and what turns its turret is
+    /// where the turret is, aside or off its tank. In the sight the player's ears are in the head of
+    /// whoever is at it, and face as the camera does. Mutants: a tank told upside down or by the
+    /// world's own directions, a turret's drive that stays with the hull, ears that stay at the camera.
+    #[test]
+    fn a_tank_is_heard_from_where_it_stands() {
+        for kind in shipped_kinds() {
+            let mut studio = Studio::new(0);
+            let world = studio.app.world_mut();
+            let stands = Transform::from_xyz(30.0, 4.0, -12.0).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                1.1,
+                0.2,
+                -0.1,
+            ));
+            let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
+            let tank = (world.spawn((kind.share(), gearbox, stands, Controlled))).id();
+            built(world, tank);
+            let turret = world.get::<Rig>(tank).unwrap().turret;
+            (world.get_mut::<Transform>(turret).unwrap()).rotate_y(0.7);
+            let camera =
+                Transform::from_xyz(20.0, 9.0, -3.0).looking_at(stands.translation, Dir3::Y);
+            let mut wearer = world.query_filtered::<&mut Transform, With<SpatialListener3D>>();
+            *wearer.single_mut(world).unwrap() = camera;
+            for view in [SightMode::ThirdPerson, SightMode::Gunner] {
+                studio.app.insert_resource(view);
+                studio.app.update();
+                let world = studio.app.world();
+                let ears = match view {
+                    SightMode::ThirdPerson => camera.translation,
+                    SightMode::Gunner => {
+                        let (seat, ears) = places::head(kind).unwrap();
+                        let seat = world.get::<SimParts>(tank).unwrap().0[seat];
+                        (world.get::<GlobalTransform>(seat).unwrap()).transform_point(ears)
+                    }
+                };
+                let from = |at: Vec3| camera.rotation.inverse() * (at - ears);
+                let node = world.get::<Aboard>(tank).unwrap().node;
+                let node = world.get::<TankNode>(node).unwrap();
+                let on_it = Vec3::new(1.0, 2.0, 3.0);
+                let heard = node.place(Source::Hull(on_it)).unwrap();
+                let ought = from(stands.transform_point(on_it));
+                assert!(heard.distance(ought) < 1e-3, "{heard}, not {ought}");
+                let gear = kind.sheet().turret.traverse_gear.beside_node();
+                let turret = world.get::<GlobalTransform>(turret).unwrap();
+                let ought = from(turret.transform_point(gear));
+                let heard = node.place(Source::TraverseGear).unwrap();
+                assert!(heard.distance(ought) < 1e-3, "{heard}, not {ought}");
+            }
+        }
+    }
+
+    /// A part that has fallen silent costs nothing, and the tank's node sleeps with the last of them.
+    /// A mutant that keeps a part whose filters have run out.
+    #[test]
+    fn a_silent_part_is_forgotten() {
+        let kind = shipped_kinds().next().unwrap();
+        let mut tank = Tank::new(TankNode::of(kind), BLOCK);
+        let (tone, silence) = (tone(), [0.0; BLOCK]);
+        let mut sounds = |sound: &[f32]| {
+            let mut inputs = [&silence[..]; PARTS];
+            inputs[0] = sound;
+            let [mut left, mut right, mut room] = [[0.0; BLOCK]; 3];
+            tank.hear(&inputs, &mut [&mut left, &mut right], &mut room)
+        };
+        assert!(!sounds(&silence) && sounds(&tone[..BLOCK]));
+        // Fixture: a tenth of a second, in which the lowest seat's filter has long rung out.
+        let blocks = RATE.get() as usize / 10 / BLOCK;
+        assert!((0..blocks).any(|_| !sounds(&silence)));
+    }
+
+    /// A RECORDING IN TWO CHANNELS IS ONE SOUND AT ITS PLACE, its first, and whole around the player.
+    /// Mutants: the sum of two channels, which is thinner than either.
+    #[test]
+    fn a_place_has_one_channel() {
+        let mut studio = Studio::new(100);
+        let rate = RATE.get() as usize;
+        let second = vec![
+            vec![0.0; rate],
+            tone().into_iter().cycle().take(rate).collect(),
+        ];
+        let clip = (studio.app.world_mut().resource_mut::<Assets<AudioSample>>())
+            .add(AudioSample::new(second, RATE));
+        let mut heard = |place: PlacedNode| {
+            let sound = (
+                Layer::Breech,
+                SamplePlayer::new(clip.clone()),
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                sample_effects![place],
+            );
+            let sound = studio.app.world_mut().spawn(sound).id();
+            let heard = peaks(&studio.roll(0.3));
+            studio.app.world_mut().despawn(sound);
+            studio.roll(0.5);
+            heard
+        };
+        assert!(peak(&[heard(placed(1.0, 1.0))]) < 1e-4);
+        let [left, right] = heard(around());
+        assert!(left < 1e-4 && right > 0.01, "{left}, {right}");
+    }
+}

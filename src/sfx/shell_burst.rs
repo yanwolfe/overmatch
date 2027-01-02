@@ -319,14 +319,13 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use bevy::ecs::system::RunSystemOnce;
-    use bevy_seedling::prelude::{
-        AudioSample, EffectOf, PlaybackSettings, SamplePlayer, SpatialBasicNode,
-    };
+    use bevy_seedling::prelude::{AudioSample, EffectOf, PlaybackSettings, SamplePlayer};
 
     use super::super::breaking::beds::fit;
     use super::super::clips::Clips;
     use super::super::ear::Ear;
     use super::super::gun::tests::{CANNON, shot, tank};
+    use super::super::hearing::PlacedNode;
     use super::super::hill::tests::ground;
     use super::super::studio::{Studio, peak, peaks};
     use super::*;
@@ -395,8 +394,9 @@ mod tests {
         let world = studio.app.world_mut();
         let kind = world.get::<Kind>(tank).unwrap().share();
         let (seat, side_m) = seat_and_side(&kind);
-        let parts = drawn(world, &kind, at - seat);
-        let stands = GlobalTransform::from_translation(at - seat);
+        let (parts, _) = drawn(world, &kind, at - seat);
+        let stands = Transform::from_translation(at - seat);
+        let stands = (stands, GlobalTransform::from(stands));
         world.entity_mut(tank).insert((Tank, parts, stands));
         side_m
     }
@@ -565,7 +565,7 @@ mod tests {
             studio.app.insert_resource(SightMode::Gunner);
             let (tank, _) = tank(&mut studio, true, CANNON);
             let world = studio.app.world_mut();
-            (world.entity_mut(tank)).insert(GlobalTransform::from_translation(root));
+            (world.entity_mut(tank)).insert(Transform::from_translation(root));
             // Fixture: so small that nothing rounds its sound off.
             world.trigger(burst(Vec3::X * 2.0, 1e-3 * BLAST_J, steel(Vec3::X)));
             peak(&studio.roll(0.2))
@@ -587,10 +587,10 @@ mod tests {
             studio.roll(0.1);
             let world = studio.app.world_mut();
             let of = |world: &mut World, layer: Layer| {
-                let mut placed = world.query::<(&SpatialBasicNode, &EffectOf)>();
+                let mut placed = world.query::<(&PlacedNode, &EffectOf)>();
                 (placed.iter(world))
                     .find(|(_, of)| world.get(of.0) == Some(&layer))
-                    .map(|(placed, _)| placed.volume.decibels())
+                    .map(|(placed, _)| placed.level_db)
                     .unwrap()
             };
             // The land answers from both sides of a hill.

@@ -5,7 +5,8 @@
 //! compositions only: the dedicated server is built without the sound engine.
 //!
 //! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and
-//! the player's camera wears the [`listener`]. [`gun`] is the law of a shot's sound, [`burst`] that
+//! the player's camera wears the [`listener`]. [`hearing`] is what the two ears have of a sound, and
+//! [`places`] where on a tank each is made. [`gun`] is the law of a shot's sound, [`burst`] that
 //! of a machine gun's round, [`hill`] what the ground between leaves of either, [`engine`] the law
 //! of an engine's, [`tracks`] that of a running gear's, [`turret`] that of the player's turret,
 //! [`loader`] that of the loader's work, [`breaking`] that of walls and trees as they break and
@@ -30,10 +31,12 @@ mod ear;
 mod engine;
 mod graph;
 mod gun;
+mod hearing;
 mod hill;
 mod loader;
 mod mix;
 mod output;
+mod places;
 mod rounding;
 mod shell_burst;
 #[cfg(test)]
@@ -46,7 +49,8 @@ use clips::Clips;
 use graph::Hand;
 use mix::mix;
 
-/// The ears: every placed sound is heard from where the wearer stands and faces.
+/// The ears: every placed sound is heard from where the wearer stands and faces, and in the sight from
+/// the gunner's head ([`hearing::Ears`]).
 pub(crate) fn listener() -> impl Bundle {
     SpatialListener3D
 }
@@ -70,6 +74,7 @@ pub fn plugin(app: &mut App) {
 fn sounds(app: &mut App) {
     app.add_plugins((
         graph::plugin,
+        hearing::plugin,
         ear::plugin,
         gun::plugin,
         engine::plugin,

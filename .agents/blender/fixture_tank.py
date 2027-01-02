@@ -68,7 +68,7 @@ TankSheet(versions: [1], varies: {}, shared: (
     display_name: "Testbed",
     mass: 1000.0,
     inertia_extents: (2.0, 1.0, 3.0),
-    turret: (node: "Turret_Yaw", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube"))),
+    turret: (node: "Turret_Yaw", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube")), traverse_gear: (left_m: (0.3, Derived("nominal turret design: the gear on its left")), up_m: (0.0, Derived("nominal turret design: the gear at the ring")), ahead_m: (0.0, Derived("nominal turret design: the gear beside the axis")))),
     gunner: (
         yaw: "Turret_Yaw",
         pitch: "Gun_Pitch",
@@ -80,7 +80,7 @@ TankSheet(versions: [1], varies: {}, shared: (
             ),
             instrument: "tzf_9b",
         ),
-        requires: [],
+        requires: [Commander],
     ),
     commander: (
         field_deg: (60.0, Taste("nominal view; nobody plays this sheet")),
@@ -113,6 +113,7 @@ TankSheet(versions: [1], varies: {}, shared: (
                     cylinders: (1, Derived("nominal engine design: one cylinder")),
                     fuel: (Petrol, Derived("nominal engine design: petrol")),
                     exhaust: (notes_hz: ((40.0, 80.0, 160.0), Derived("nominal engine design: a pipe that rings at 40 Hz and its octaves")), silenced: (false, Derived("nominal engine design: an open pipe")), nodes: ["Engine"]),
+                    fans: ["Engine"],
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Derived("nominal engine design: 1200 N m at the governor, less on either side")),
                     drag_fraction: (0.25, Derived("nominal engine design: motoring takes a quarter of peak torque mid-band")),
                     // Synthetic crank admission uses the delivered torque slope, including fuel cut.
@@ -177,6 +178,7 @@ TankSheet(versions: [1], varies: {}, shared: (
         "Commander": (crew: Commander),
         "Engine": (hp: 80, function: Engine, supply: Whole),
         "Transmission": (hp: 80, function: Transmission, supply: Held),
+        "Breech": (hp: 80, function: Breech, supply: Held),
     },
     compartments: {"Crew_Compartment": Crew},
     colliders: [(node: "Hull_Collider", substance: "RHA")],
@@ -256,6 +258,7 @@ WORDS = """\
         "Commander": (name: "Commander", line: "Fixture", sure: 1, how: "Fixture", layers: [Crew], pieces: [["Commander_Inside"]]),
         "Engine": (name: "Engine", line: "Fixture", sure: 1, how: "Fixture", layers: [Drive], pieces: [["Engine_Inside"]]),
         "Transmission": (name: "Transmission", line: "Fixture", sure: 1, how: "Fixture", layers: [Drive], pieces: [["Transmission_Inside"]]),
+        "Breech": (name: "Breech", line: "Fixture", sure: 1, how: "Fixture", layers: [Gun], pieces: [["Breech_Inside"]]),
     },
     cards: {},
 )
@@ -409,7 +412,7 @@ def build(directory, library, defect):
             # Each arm's pivot stands half a metre behind its axle and level with it.
             place(scene, "Arm_{}_{}".format(side, end), None, (across, along - 0.5, 0.0))
         place(scene, "Idler_" + side, None, (across, -2.2, 0.5))
-    for name, along, matter in (("Transmission", 2.5, "MildSteel"), ("Driver", 1.25, "Flesh"),
+    for name, along, matter in (("Breech", 3.75, "MildSteel"), ("Transmission", 2.5, "MildSteel"), ("Driver", 1.25, "Flesh"),
                                 ("Commander", -1.25, "Flesh"), ("Engine", -2.5, "MildSteel")):
         place(scene, name, cube(name), (0.0, along, 1.0), link(library, matter))
     # The shoe the sheet lists, on its two pin markers, with the box that says how far its faces lie

@@ -1,19 +1,16 @@
-//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], and an engine's,
-//! a running gear's or a turret's through a bus for each of its ports, where the seat takes its
-//! share. The guns go on by the gun's bus, the rest of the world by the world's. The ear ([`Ear`])
+//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], where the seat
+//! takes its share; of what a tank makes as long as it lives its own node takes it
+//! ([`super::hearing`]). The guns go on by the gun's bus, the rest of the world by the world's. The ear ([`Ear`])
 //! turns both down after a loud shot, the limiter keeps the sum under full scale, and the player's
 //! volume comes last. A click and the ringing pass the ear by.
 //!
 //! The pools stand from `Startup` on. One made by its own first sound would lose that sound's
 //! effects.
 
-use std::marker::PhantomData;
-
 use bevy::prelude::*;
 use bevy_seedling::SeedlingCorePlugin;
 use bevy_seedling::context::AudioContextConfig;
 use bevy_seedling::prelude::*;
-use firewheel::dsp::distance_attenuation::{DistanceAttenuation, DistanceModel};
 use firewheel::nodes::convolution::{ConvolutionNode, ConvolutionNodeConfig};
 use firewheel::nodes::svf::{DEFAULT_Q, SvfStereoNode as Filter};
 
@@ -21,6 +18,7 @@ use super::breaking::beds::BedsNode;
 use super::clips::Clips;
 use super::ear::{Ear, Ringing};
 use super::engine::synth::EngineNode;
+use super::hearing::{PlacedNode, TankNode};
 use super::mix::{BySeat, Seat, mix};
 use super::output::RATE;
 use super::rounding::RoundingNode;
@@ -30,7 +28,6 @@ use crate::checked::{Finite, Positive};
 use crate::settings::Settings;
 use crate::sight::SightMode;
 use crate::state::AppState;
-use crate::tank::Controlled;
 
 /// The player's own hand: heard the same in both ears, wherever the camera is.
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -100,7 +97,7 @@ layers! {
 }
 
 /// What a seat lets through of one sound: dB, and the highest note in Hz.
-type Through = fn(&Seat) -> (Finite, Positive);
+pub(super) type Through = fn(&Seat) -> (Finite, Positive);
 
 /// Resolution: clicks at once. A finger does not get ahead of eight.
 const HAND: usize = 8;
@@ -135,17 +132,12 @@ pub(super) const OPEN_HZ: f32 = 20_000.0;
 pub(super) struct Desk {
     /// The volume and the filter of each sound that loses something on its way to the seat.
     seated: Vec<(Through, Entity, Entity)>,
-    /// Of every engine: its exhausts, itself from inside, the weight under it.
-    pub(super) engines: [Entity; 3],
-    /// Of every running gear: its links, the ground, the bumps, the hull shaking.
-    pub(super) tracks: [Entity; 4],
-    /// Of the player's turret: what drives it with its teeth, and its ring.
-    pub(super) turret: [Entity; 2],
     /// Where the beds of what breaks go in.
     pub(super) breaking: Entity,
-    room: Entity,
+    /// What the hull around the player answers.
+    pub(super) room: Entity,
     /// What the ear leaves of the world and of the guns, and the filter over both.
-    world: Entity,
+    pub(super) world: Entity,
     gun: Entity,
     dull: Entity,
     ringing: Entity,
@@ -153,46 +145,6 @@ pub(super) struct Desk {
 }
 
 const STANDS: &str = "`build` spawns the desk's nodes, and nothing ends one";
-
-/// On a tank: what makes one of its sounds for as long as it lives, an `N`.
-#[derive(Component)]
-pub(super) struct Stands<N: Component> {
-    pub node: Entity,
-    of: PhantomData<fn(N)>,
-}
-
-pub(super) const GOES_ALONG: &str = "what `stand` puts on a tank goes when it goes";
-
-/// On what places such a sound in the world.
-#[derive(Component)]
-struct Standing;
-
-/// Puts `node` on `tank`, its first two ports heard from `at` as `place` has it, on their way to the
-/// first of `buses`. Each further port has the next bus, and only of the player's own tank a sound.
-/// Those have no place even from outside: from where a weight or a shake comes no ear can tell, and
-/// the engine as the crew hear it is a murmur there.
-pub(super) fn stand<N: Component>(
-    node: N,
-    tank: Entity,
-    (place, at): (SpatialBasicNode, Vec3),
-    buses: &[Entity],
-    commands: &mut Commands,
-) {
-    let place = commands
-        .spawn((place, Transform::from_translation(at), Standing))
-        .id();
-    commands.entity(place).connect(buses[0]);
-    let node = commands.spawn(node).id();
-    let mut ways = (commands.entity(node)).connect_with(place, &[(0, 0), (1, 1)]);
-    for (port, &bus) in (2..).zip(&buses[1..]) {
-        ways = ways.connect_with(bus, &[(port, 0), (port, 1)]);
-    }
-    let of = PhantomData;
-    commands
-        .entity(tank)
-        .insert(Stands::<N> { node, of })
-        .add_children(&[node, place]);
-}
 
 pub(super) fn plugin(app: &mut App) {
     let mut engine = AudioContextConfig::default();
@@ -203,6 +155,8 @@ pub(super) fn plugin(app: &mut App) {
         .insert_resource(AudioGraphTemplate::Empty)
         .register_node::<Filter>()
         .register_node::<ConvolutionNode>()
+        .register_node::<PlacedNode>()
+        .register_node::<TankNode>()
         .register_node::<EngineNode>()
         .register_node::<TracksNode>()
         .register_node::<TurretNode>()
@@ -223,9 +177,7 @@ pub(super) fn plugin(app: &mut App) {
             PostUpdate,
             (
                 hurt.run_if(resource_changed::<Ear>.or_else(state_changed::<AppState>)),
-                sit,
                 lose,
-                place,
             ),
         );
 }
@@ -311,30 +263,6 @@ fn build(mut commands: Commands) {
     commands.entity(room).connect(world);
     commands.insert_resource(Unfurnished);
     let mut seated = Vec::new();
-    let mut bus = |through: Through| {
-        let volume = commands.spawn(VolumeNode::default()).id();
-        let filter = commands.spawn(lowpass(OPEN_HZ)).id();
-        commands.entity(volume).connect(filter);
-        commands.entity(filter).connect(world);
-        seated.push((through, volume, filter));
-        volume
-    };
-    let engines = [
-        bus(|seat| seat.exhaust),
-        bus(|seat| seat.engine),
-        bus(|seat| seat.weight),
-    ];
-    let bumps = bus(|seat| seat.bumps);
-    let tracks = [
-        bus(|seat| seat.links),
-        bus(|seat| seat.ground),
-        bumps,
-        bus(|seat| seat.shake),
-    ];
-    let turret = [bus(|seat| seat.traverse), bus(|seat| seat.ring)];
-    // What a wheel strikes, the hull rings with.
-    commands.entity(bumps).connect(room);
-
     let (shelf_db, shelf_hz) = mix.breaking.low_shelf.0;
     let shelf = Filter::from_lowshelf(shelf_hz.0, Volume::Decibels(shelf_db.0), DEFAULT_Q);
     let breaking = commands.spawn(shelf).id();
@@ -371,7 +299,7 @@ fn build(mut commands: Commands) {
                 // The library gives a pool its volume only once it has filled it.
                 VolumeNode::default(),
                 PoolSize(voices..=voices),
-                sample_effects![SpatialBasicNode::default(), dulled(OPEN_HZ)],
+                sample_effects![PlacedNode::default(), dulled(OPEN_HZ)],
             ))
             .id();
         commands.entity(pool).connect(filter);
@@ -379,9 +307,6 @@ fn build(mut commands: Commands) {
     }
     commands.insert_resource(Desk {
         seated,
-        engines,
-        tracks,
-        turret,
         breaking,
         room,
         world,
@@ -392,85 +317,14 @@ fn build(mut commands: Commands) {
     });
 }
 
-/// Where a sound in the world stands, falling as distance to the power `falls` from `within_m` on.
-pub(super) fn placed(within_m: f32, falls: f32) -> SpatialBasicNode {
-    SpatialBasicNode {
-        panning_threshold: mix().panning.0.0,
-        distance_attenuation: DistanceAttenuation {
-            distance_model: DistanceModel::Exponential,
-            distance_gain_factor: falls,
-            reference_distance: within_m,
-            // Off: the library's own takes everything above 20 Hz from a sound 200 m away.
-            distance_muffle_factor: 0.0,
-            ..default()
-        },
-        ..default()
-    }
-}
-
-/// A sound of the player's own tank ([`own`]).
-#[derive(Component)]
-pub(super) struct Own;
-
-/// What places a sound of the player's own tank: as `placed` says from outside, as wide as it was
-/// recorded, and around them while they sit in it.
-pub(super) fn own(placed: SpatialBasicNode) -> impl Bundle {
-    let wide = SpatialBasicNode {
-        downmix: false,
-        ..placed
-    };
-    sample_effects![(wide, Own)]
-}
-
-/// How far to one side a sound of the player's own tank may lean.
-fn own_leans(view: SightMode) -> f32 {
-    match view {
-        SightMode::ThirdPerson => mix().panning.0.0,
-        SightMode::Gunner => 0.0,
-    }
-}
-
-/// What [`stand`] placed leans and is dulled by whose it is and how far off.
-fn place(
-    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
-    view: Res<SightMode>,
-    tanks: Query<(&GlobalTransform, Has<Controlled>)>,
-    mut places: Query<(&mut SpatialBasicNode, &ChildOf), With<Standing>>,
-) {
-    for (mut place, tank) in &mut places {
-        let (at, own) = tanks.get(tank.parent()).expect("a tank has a place");
-        let ears = (ears.single()).expect("the player's camera wears the one pair of ears");
-        place.panning_threshold = if own {
-            own_leans(*view)
-        } else {
-            mix().panning.0.0
-        };
-        let distance_m = at.translation().distance(ears.translation());
-        // The placing node's own filter: nothing here has an edge that would hiss through it, as a
-        // gun's shot does ([`dulled`]).
-        place.muffle_cutoff_hz = (mix().air_dulls_hz_m.0.0 / distance_m).min(OPEN_HZ);
-    }
-}
-
-/// Each sound of the player's own tank leans as their view has it, one that began in another view
-/// too.
-fn sit(view: Res<SightMode>, mut sounding: Query<&mut SpatialBasicNode, With<Own>>) {
-    for mut place in &mut sounding {
-        let leans = own_leans(*view);
-        if place.panning_threshold != leans {
-            place.panning_threshold = leans;
-        }
-    }
-}
-
 /// On the effects of a sound that loses by its own [`BySeat`], besides so many dB and what lies over
 /// so many Hz.
 #[derive(Component, Clone, Copy)]
 struct Loses(BySeat, f32, f32);
 
 impl Loses {
-    fn volume(&self, view: SightMode) -> Volume {
-        Volume::Decibels(self.0.of(view).0 + self.1)
+    fn level_db(&self, view: SightMode) -> f32 {
+        self.0.of(view).0 + self.1
     }
 
     fn lets_hz(&self, view: SightMode) -> f32 {
@@ -481,16 +335,13 @@ impl Loses {
 /// What places a sound as `placed` says, that loses by its own `seats`, besides `db` and what lies
 /// over `hz`.
 pub(super) fn seated(
-    placed: SpatialBasicNode,
+    placed: PlacedNode,
     seats: BySeat,
     (db, hz): (f32, f32),
     view: SightMode,
 ) -> impl Bundle {
     let loses = Loses(seats, db, hz.min(OPEN_HZ));
-    let place = SpatialBasicNode {
-        volume: loses.volume(view),
-        ..placed
-    };
+    let place = placed.losing(-loses.level_db(view), OPEN_HZ);
     let filter = Filter {
         smooth_seconds: 0.0, // As in `dulled`.
         ..Filter::from_lowpass_x2(loses.lets_hz(view), DEFAULT_Q)
@@ -501,13 +352,13 @@ pub(super) fn seated(
 /// Each such sound loses as the player's view has it, one that began in another view too.
 fn lose(
     view: Res<SightMode>,
-    mut places: Query<(&mut SpatialBasicNode, &Loses)>,
+    mut places: Query<(&mut PlacedNode, &Loses)>,
     mut filters: Query<(&mut Filter, &Loses)>,
 ) {
     for (mut place, loses) in &mut places {
-        let volume = loses.volume(*view);
-        if place.volume != volume {
-            place.volume = volume;
+        let level_db = loses.level_db(*view);
+        if place.level_db != level_db {
+            place.level_db = level_db;
         }
     }
     for (mut filter, loses) in &mut filters {
@@ -515,14 +366,6 @@ fn lose(
         if filter.cutoff_hz != hz {
             filter.cutoff_hz = hz;
         }
-    }
-}
-
-/// Around the player, wherever the camera is: the recording as it was made, in both its channels.
-pub(super) fn around() -> SpatialBasicNode {
-    SpatialBasicNode {
-        downmix: false,
-        ..default()
     }
 }
 
@@ -627,6 +470,7 @@ mod tests {
     use firewheel::dsp::volume::amp_to_db;
 
     use super::super::ear::Struck;
+    use super::super::hearing::around;
     use super::super::studio::{Studio, peak};
     use super::*;
     use crate::settings::VolumePercent;
@@ -743,9 +587,8 @@ mod tests {
     }
 
     /// The edge of a near shot is whole, whichever far or hidden gun was heard through its voice
-    /// before, once that one has ended. The air's filter is ours, and a mutant that glides from one
-    /// sound to the next dulls the edge; the placing node's is the library's, which must go on
-    /// clearing it after a silence.
+    /// before, once that one has ended. Mutants: either filter, the air's or the placing node's, that
+    /// glides from one sound to the next.
     #[test]
     fn a_voice_keeps_nothing_of_its_last_sound() {
         let edge = |after_a_far_one: bool| {
@@ -755,13 +598,7 @@ mod tests {
                 (studio.app.world_mut()).spawn((
                     Layer::Breech,
                     SamplePlayer::new(clip),
-                    sample_effects![
-                        SpatialBasicNode {
-                            muffle_cutoff_hz: dull_hz,
-                            ..around()
-                        },
-                        dulled(dull_hz)
-                    ],
+                    sample_effects![around().losing(0.0, dull_hz), dulled(dull_hz)],
                 ));
             };
             if after_a_far_one {

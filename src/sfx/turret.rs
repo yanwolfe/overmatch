@@ -6,9 +6,11 @@ use bevy_seedling::prelude::AudioSample;
 use firewheel::collector::ArcGc;
 
 use super::clips::{Clips, Takes, to_gather};
-use super::graph::{Desk, GOES_ALONG, Layer, Stands, stand};
-use super::gun::Hands;
+use super::graph::Layer;
+use super::gun::{Hands, Spot};
+use super::hearing::{self, Aboard, GOES_ALONG, Stands, stand};
 use super::mix::mix;
+use super::places::{self, Heard, Source};
 use crate::damage::LaunchedTurret;
 use crate::kind::Kind;
 use crate::state::AppState;
@@ -28,7 +30,7 @@ pub(super) fn plugin(app: &mut App) {
         (
             gather.run_if(to_gather::<Bank>),
             (
-                fit,
+                fit.after(hearing::fit),
                 // Nothing turns in a battle that stands still.
                 (follow.after(ServoView)).run_if(in_state(AppState::Playing)),
             )
@@ -71,16 +73,30 @@ struct Seen {
     swings: Option<f32>,
 }
 
-/// Gives the player's tank its turret's nodes. One whose rig or engine the server has not told yet
+/// Where each port of a turret's node is heard from.
+pub(super) fn heard() -> [Heard; synth::PORTS] {
+    let drive = Heard {
+        from: Source::TraverseGear,
+        seat: |seat| seat.traverse,
+        beside: |seat| seat.exhaust,
+        in_the_room: false,
+    };
+    let ring = Heard {
+        from: Source::AllRound,
+        seat: |seat| seat.ring,
+        ..drive
+    };
+    [drive, ring]
+}
+
+/// Gives the player's tank its turret's node. One whose rig or engine the server has not told yet
 /// waits for them, and one without its turret gets none.
 fn fit(
     bank: Res<Bank>,
-    desk: Res<Desk>,
     tanks: Query<
-        (Entity, &Kind, &Rig),
+        (Entity, &Kind, &Rig, &Aboard),
         (
             With<Controlled>,
-            With<GlobalTransform>,
             With<EngineRun>,
             Without<Stands<TurretNode>>,
         ),
@@ -88,7 +104,7 @@ fn fit(
     turrets: Turrets,
     mut commands: Commands,
 ) {
-    for (tank, kind, rig) in &tanks {
+    for (tank, kind, rig, aboard) in &tanks {
         let Some((servo, _)) = turrets.servo(rig) else {
             continue;
         };
@@ -105,8 +121,7 @@ fn fit(
             deg_s: 0.0,
             rpm: 0.0,
         };
-        let place = (mix().engine.placed(), Vec3::ZERO);
-        stand(node, tank, place, &desk.turret, &mut commands);
+        stand(node, (tank, aboard), &mut commands);
         commands.entity(tank).insert(Seen::default());
     }
 }
@@ -117,6 +132,7 @@ fn follow(
     time: Res<Time>,
     mut tanks: Query<(
         Entity,
+        &Kind,
         &Rig,
         &EngineRun,
         &Stands<TurretNode>,
@@ -131,7 +147,7 @@ fn follow(
     if passed_s == 0.0 {
         return; // A capture holds the clock until its tanks are drawn.
     }
-    for (tank, rig, run, stands, mut seen, own) in &mut tanks {
+    for (tank, kind, rig, run, stands, mut seen, own) in &mut tanks {
         let mut node = nodes.get_mut(stands.node).expect(GOES_ALONG);
         // The player goes over to another tank, or is left without a turret.
         let Some(angle) = turrets.angle(tank, rig).filter(|_| own) else {
@@ -162,7 +178,11 @@ fn follow(
             None => continue,
         };
         let knock = hands.voice(Layer::Knock, |clips| &mut clips.traverse_knock, piece, size);
-        hands.play_aboard(knock, tank, mix().engine.placed());
+        let gear = Spot {
+            on: rig.turret,
+            at: places::traverse_gear(kind),
+        };
+        hands.play_at(knock, gear, mix().engine.placed());
     }
 }
 
@@ -213,7 +233,7 @@ mod tests {
     use bevy_seedling::prelude::SamplePlayer;
 
     use super::super::output::{BLOCK, EARS, RATE};
-    use super::super::studio::{Studio, numbered, peak};
+    use super::super::studio::{Studio, built, numbered, peak};
     use super::synth::fixture::{recorded, tone};
     use super::*;
     use crate::kind::shipped_with;
@@ -239,26 +259,14 @@ mod tests {
             by_engine(sheet).is_some()
         });
         let turret = by_engine(kind.sheet()).unwrap().clone();
-        let part = world.spawn((turret, ServoIndex(0))).id();
-        let rig = Rig {
-            hull: part,
-            turret: part,
-            gunner_yaw: part,
-            gun: part,
-            muzzle: part,
-        };
         let turned = StreamedServoPose(vec![0.0]);
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
         let run = EngineRun::at_rpm(0);
-        let tank = (
-            kind.share(),
-            gearbox,
-            rig,
-            turned,
-            run,
-            Transform::default(),
-        );
+        let tank = (kind.share(), gearbox, turned, run, Transform::default());
         let tank = world.spawn(tank).id();
+        built(world, tank);
+        let yaw = world.get::<Rig>(tank).unwrap().gunner_yaw;
+        world.entity_mut(yaw).insert((turret, ServoIndex(0)));
         (studio, tank)
     }
 

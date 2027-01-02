@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::clips::Which;
 use super::graph::Layer;
-use super::gun::Hands;
+use super::gun::{Armament, Hands};
 use super::mix::{Piece, mix};
 use crate::battle_mode::Lineup;
 use crate::checked::{Amount, Positive, Share};
@@ -20,7 +20,7 @@ use crate::kind::Kind;
 use crate::own_guns::{Armed, Guns};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sim_tick::{SimTick, TickSpan};
-use crate::spec::{FireCycle, HeldIn};
+use crate::spec::{FireCycle, FireMechanism, HeldIn};
 use crate::tank::loading::{GunView, Shell, Way};
 use crate::vfx::ViewRng;
 
@@ -452,7 +452,13 @@ impl Lately {
     }
 }
 
-fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: Hands) {
+fn work(
+    guns: Guns,
+    armament: Armament,
+    kinds: Query<&Kind>,
+    mut before: Local<Before>,
+    mut hands: Hands,
+) {
     let Some(((tank, _), armed)) = guns.tank().zip(guns.armed()) else {
         *before = Before::default(); // Between two lives.
         return;
@@ -471,7 +477,25 @@ fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: H
         voice.level *= beat.level;
         voice.speed *= beat.speed;
         voice.after_s = beat.when;
-        hands.play_aboard(voice, tank, mix().gun.placed());
+        let served = |mechanism, nth| {
+            (armed.weapons.iter().enumerate())
+                .filter(|(_, (weapon, _))| weapon.fire_cycle.mechanism() == mechanism)
+                .map(|(slot, _)| slot)
+                .nth(nth)
+                .expect("somebody serves it")
+        };
+        let spot = match job {
+            // All of it is done at the gun's own cover.
+            Job::Belt(nth) => armament.breech(tank, served(FireMechanism::Automatic, nth)),
+            Job::Shell(_) | Job::Refill => {
+                let gun = served(FireMechanism::Single, 0);
+                match layer {
+                    Layer::Breech => armament.breech(tank, gun),
+                    _ => armament.loader(tank, gun)[0],
+                }
+            }
+        };
+        hands.play_at(voice, spot, mix().gun.placed());
     }
 }
 

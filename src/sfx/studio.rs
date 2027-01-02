@@ -16,7 +16,9 @@ use super::output::{BLOCK, EARS, Engine, RATE};
 use super::synth::Clip;
 use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
+use crate::kind::Kind;
 use crate::settings::{Settings, VolumePercent};
+use crate::tank::drawn;
 
 #[derive(Resource)]
 struct Tape {
@@ -216,6 +218,24 @@ impl Studio {
             .resource_mut::<Assets<AudioSample>>()
             .add(AudioSample::new(vec![wave], RATE))
     }
+}
+
+/// Puts the parts of its kind on a `tank`, at rest, and each goes along with what it is on.
+pub(super) fn built(world: &mut World, tank: Entity) {
+    let kind = (world.get::<Kind>(tank).expect("a tank is of a kind")).share();
+    let (parts, rig) = drawn(world, &kind, Vec3::ZERO);
+    let model = kind.body().geometry();
+    let stands = |world: &World, part: Entity| *world.get::<GlobalTransform>(part).unwrap();
+    for (name, &part) in &parts.0 {
+        let on = (model.nodes[model.by_name[name]].parent)
+            .and_then(|on| parts.0.get(&model.nodes[on].name));
+        let (on, rest) = on.map_or((tank, GlobalTransform::IDENTITY), |&on| {
+            (on, stands(world, on))
+        });
+        let rest = stands(world, part).reparented_to(&rest);
+        world.entity_mut(part).insert((rest, ChildOf(on)));
+    }
+    world.entity_mut(tank).insert((parts, rig));
 }
 
 /// See [`Studio::number`].

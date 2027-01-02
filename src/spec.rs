@@ -579,6 +579,13 @@ impl TryFrom<WeaponSpecFile> for WeaponSpec {
     }
 }
 
+impl WeaponSpec {
+    /// Who loads it: the first crew station its loading gate names, `None` for one that loads itself.
+    pub(crate) fn loader(&self) -> Option<CrewStation> {
+        first_station(&self.load)
+    }
+}
+
 /// Keep the logical mount name on a refusal raised while joining its authored mode and gun.
 fn deserialize_weapons<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -639,6 +646,11 @@ fn requirement_parts(requirement: &Requirement) -> Vec<Part> {
                 .collect(),
         })
         .collect()
+}
+
+/// The first crew station a requirement names.
+fn first_station(requirement: &Requirement) -> Option<CrewStation> {
+    (requirement_parts(requirement).into_iter()).find_map(Part::station)
 }
 
 /// Every graded member of a requirement, through its `Pool` and `Backup` groups.
@@ -1021,6 +1033,13 @@ pub struct GunnerSpec {
     pub requires: Requirement,
 }
 
+impl GunnerSpec {
+    /// Whose eye is at the sight: the first crew station its gate names.
+    pub(crate) fn station(&self) -> Option<CrewStation> {
+        first_station(&self.requires)
+    }
+}
+
 /// One sight as a tank carries it.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -1042,11 +1061,10 @@ pub struct LensPlace {
     pub(crate) ahead_m: Sourced<f32>,
 }
 
-/// Where the commander's eyes are, head out of the hatch, beside the turret's node ([`TurretSpec`]), in
-/// metres: the outside camera's nearest place, which stands clear of all steel about it by its own size.
+/// A place on the turret, beside its node ([`TurretSpec`]), in metres.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct EyesPlace {
+pub struct TurretPlace {
     /// From the turret's axis to its left, seen along its gun; negative is right of it.
     pub(crate) left_m: Sourced<f32>,
     /// Above the node.
@@ -1055,13 +1073,22 @@ pub struct EyesPlace {
     pub(crate) ahead_m: Sourced<f32>,
 }
 
+impl TurretPlace {
+    /// The same in the frame of the turret's node.
+    pub(crate) fn beside_node(&self) -> Vec3 {
+        Vec3::new(-self.left_m.0, self.up_m.0, -self.ahead_m.0)
+    }
+}
+
 /// The Commander's view: unaided, on the orbit camera.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderSpec {
     /// Vertical field of view (degrees).
     pub(crate) field_deg: Sourced<f32>,
-    pub(crate) eyes: EyesPlace,
+    /// Where their eyes are, head out of the hatch: the outside camera's nearest place, which stands
+    /// clear of all steel about it by its own size.
+    pub(crate) eyes: TurretPlace,
     /// Gates the view, as [`GunnerSpec::requires`].
     pub requires: Requirement,
 }
@@ -1405,6 +1432,9 @@ pub struct EngineSpec {
     pub(crate) cylinders: Sourced<u32>,
     pub(crate) fuel: Sourced<Fuel>,
     pub(crate) exhaust: ExhaustSpec,
+    /// The parts of the model its cooling air leaves or enters by, one for each fan or pair that is
+    /// heard by itself: where the fans are heard.
+    pub(crate) fans: Vec<String>,
     /// The rpm the per-gear speeds are quoted at.
     pub(crate) rated_rpm: Sourced<f32>,
     /// `(rpm, N·m)` authoring points, ascending rpm; one label says where each comes from.
@@ -1416,6 +1446,16 @@ pub struct EngineSpec {
     pub(crate) inertia_kgm2: Sourced<f32>,
     /// The largest torque the engaged main clutch passes before it slips (N·m).
     pub(crate) clutch_capacity_nm: Sourced<f32>,
+}
+
+impl EngineSpec {
+    /// The parts of the model it is heard from, by the field that names them.
+    fn heard_from(&self) -> [(&'static str, &[String]); 2] {
+        [
+            ("engine.exhaust.nodes", &self.exhaust.nodes),
+            ("engine.fans", &self.fans),
+        ]
+    }
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -1433,7 +1473,8 @@ pub struct ExhaustSpec {
     pub(crate) notes_hz: Sourced<[f32; 3]>,
     /// A silencer stands between the engine and the air.
     pub(crate) silenced: Sourced<bool>,
-    /// The parts of the model its gas leaves by, one for each exhaust: where the engine is heard.
+    /// The parts of the model its gas leaves by, one for both banks or one for each: where they are
+    /// heard.
     pub(crate) nodes: Vec<String>,
 }
 
@@ -1533,6 +1574,8 @@ pub struct TurretSpec {
     /// Full box dimensions (x, y, z metres) approximating its angular-inertia distribution.
     #[serde(deserialize_with = "assembly_extents")]
     pub(crate) inertia_extents: Sourced<(f32, f32, f32)>,
+    /// The middle of the gear that turns it, motor and handwheel: where its drive is heard.
+    pub(crate) traverse_gear: TurretPlace,
 }
 
 impl TurretSpec {
@@ -1730,8 +1773,8 @@ pub enum NodeRole {
     Weapon,
     /// A structural assembly root, independent of aiming and optics.
     Assembly,
-    /// Where an engine's gas leaves the tank.
-    Exhaust,
+    /// An exhaust, or a fan's outlet: what the engine is heard from, at the node's origin.
+    Heard,
     /// What the places for shells stand on.
     Rack,
 }
@@ -1764,7 +1807,7 @@ impl NodeRole {
             | Self::Weapon
             | Self::Assembly
             | Self::Compartment
-            | Self::Exhaust
+            | Self::Heard
             | Self::Rack => true,
             Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
         }
@@ -1820,6 +1863,15 @@ impl TankSpec {
         if self.turret.node.trim().is_empty() {
             return Err("turret.node must name the structural assembly root; author \"node name\" independently of the Gunner yaw servo".into());
         }
+        let by_shell =
+            (self.weapons.values()).any(|weapon| matches!(weapon.feed, Feed::Shells { .. }));
+        if by_shell && self.of_function(FunctionRole::Breech).next().is_none() {
+            return Err(
+                "volumes has no part whose function is Breech beside a `Single` weapon; author the \
+                 breech it is loaded at, where that is heard too"
+                    .into(),
+            );
+        }
         let armed = self
             .weapons
             .values()
@@ -1837,6 +1889,13 @@ impl TankSpec {
             return Err(
                 "gunner needs a `Primary` weapon, the rig's main bore; mark one weapon `Primary`, \
                  or author None for an unarmed tooling sheet"
+                    .into(),
+            );
+        }
+        if gunner.station().is_none() {
+            return Err(
+                "gunner.requires names no crew station; name the one whose eye is at the sight, \
+                 where the sight hears from too"
                     .into(),
             );
         }
@@ -1987,6 +2046,25 @@ impl TankSpec {
             }
         };
         Some((name, volume))
+    }
+
+    /// The volume that seats `station`: at most one does ([`Self::validate`]).
+    pub(crate) fn seat(&self, station: CrewStation) -> Option<&str> {
+        self.components(|component| component.crew == Some(station))
+            .next()
+    }
+
+    /// The volumes whose function is `role`, in no order.
+    pub(crate) fn of_function(&self, role: FunctionRole) -> impl Iterator<Item = &str> {
+        self.components(move |component| {
+            (component.function).is_some_and(|function| function.role == role)
+        })
+    }
+
+    fn components(&self, which: impl Fn(&ComponentSpec) -> bool) -> impl Iterator<Item = &str> {
+        (self.volumes.iter())
+            .filter(move |(_, volume)| volume.component().is_some_and(&which))
+            .map(|(node, _)| &**node)
     }
 
     /// Why the sheet's volumes cannot serve its crew swaps and gates, if they cannot: a part of no
@@ -2240,9 +2318,10 @@ impl TankSpec {
             &self.turret.node,
             "turret.node".into(),
         ));
-        for node in &self.track.powertrain.transmission.engine.exhaust.nodes {
-            let field = "track.powertrain.transmission.engine.exhaust.nodes";
-            references.push(at(NodeRole::Exhaust, node, field.into()));
+        let engine = &self.track.powertrain.transmission.engine;
+        for (field, nodes) in engine.heard_from() {
+            let field = format!("track.powertrain.transmission.{field}");
+            references.extend((nodes.iter()).map(|node| at(NodeRole::Heard, node, field.clone())));
         }
         references.sort_unstable();
         references.dedup();
@@ -2416,6 +2495,9 @@ impl TankSpec {
         if !moments.is_finite() || moments.cmple(Vec3::ZERO).any() {
             return Err("turret.mass/inertia_extents yield an unrepresentable axis inertia; author dimensions and mass with finite positive cuboid moments".into());
         }
+        if !turret.traverse_gear.beside_node().is_finite() {
+            return Err("turret.traverse_gear must be finite; author the middle of the gear that turns the turret, in metres beside its node".into());
+        }
         // Four view nodes the belt binds by name: a blank or repeated one binds two roles to one
         // node, or none.
         let gear = [
@@ -2486,14 +2568,14 @@ impl TankSpec {
         if !(notes.iter()).all(|hz| hz.is_finite() && *hz > 0.0) {
             return Err(format!("engine.exhaust.notes_hz must be above 0 (got {notes:?})").into());
         }
-        let exhausts = &engine.exhaust.nodes;
-        let named: std::collections::HashSet<_> = exhausts.iter().collect();
-        if exhausts.is_empty() || named.len() != exhausts.len() {
-            return Err(format!(
-                "engine.exhaust.nodes must name each exhaust's part of the model, once (got \
-                 {exhausts:?})"
-            )
-            .into());
+        for (field, nodes) in engine.heard_from() {
+            if !matches!(nodes, [_]) && !matches!(nodes, [one, other] if one != other) {
+                return Err(format!(
+                    "{field} must name one part of the model, or two: one for each side the engine \
+                     is heard from (got {nodes:?})"
+                )
+                .into());
+            }
         }
         // A capability the sheet does not key reads as unavailable to every consumer, so each one is
         // stated before its requirement is inspected.
@@ -2712,7 +2794,7 @@ TankSpec(
     display_name: "Fixture",
     mass: 30_000.0,
     inertia_extents: (3.0, 2.0, 6.0),
-    turret: (node: "Turret_Yaw", mass: (5_000.0, Fixture("fixture assembly mass")), inertia_extents: ((2.0, 1.0, 2.0), Fixture("fixture assembly box"))),
+    turret: (node: "Turret_Yaw", mass: (5_000.0, Fixture("fixture assembly mass")), inertia_extents: ((2.0, 1.0, 2.0), Fixture("fixture assembly box")), traverse_gear: (left_m: (0.5, Fixture("gear")), up_m: (0.1, Fixture("gear")), ahead_m: (0.2, Fixture("gear")))),
     gunner: Some((
         yaw: "Turret_Yaw",
         pitch: "Cannon_Sight",
@@ -2743,6 +2825,7 @@ TankSpec(
                     cylinders: (6, Fixture("fixture cylinders")),
                     fuel: (Petrol, Fixture("fixture fuel")),
                     exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), silenced: (false, Fixture("fixture pipes")), nodes: ["Exhaust"]),
+                    fans: ["Fan_L", "Fan_R"],
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture("fixture curve")),
                     drag_fraction: (0.25, Fixture("fixture motoring drag")),
                     inertia_kgm2: (4.0, Fixture("fixture crank")),
@@ -3620,6 +3703,31 @@ TankSpec(
         }
     }
 
+    /// The sight hears from the head of whoever lays the guns, so a sheet that seats nobody there has
+    /// no place to hear from.
+    #[test]
+    fn validate_requires_somebody_at_the_sight() {
+        let mut spec = fixture();
+        let gunner = spec.gunner.as_mut().expect("the fixture is armed");
+        assert_eq!(gunner.station(), Some(CrewStation::Gunner));
+        gunner.requires = ron::de::from_str("[Breech]").expect("a requirement of a module");
+        let error = spec.validate().unwrap_err().to_string();
+        assert!(error.contains("gunner.requires"), "{error}");
+    }
+
+    /// What is done at a gun's breech is heard from there, so a sheet whose gun has none has no place
+    /// for it.
+    #[test]
+    fn validate_requires_the_breech_of_a_gun_fed_by_shells() {
+        let mut spec = fixture();
+        (spec.volumes.remove("Breech")).expect("the fixture's gun has a breech");
+        let error = spec.check_rig().unwrap_err();
+        assert!(error.contains("function is Breech"), "{error}");
+        (spec.weapons).retain(|_, weapon| matches!(weapon.feed, Feed::Belts { .. }));
+        spec.gunner = None;
+        spec.check_rig().expect("no other gun has one");
+    }
+
     /// Finite positive body fields can still overflow or underflow the cuboid moments. The
     /// detached body must never receive an unrepresentable axis moment.
     #[test]
@@ -3656,7 +3764,11 @@ TankSpec(
                 "((1.0, 1.0, 1.0), Fixture(\"box\"))",
             ),
         ] {
-            let text = format!("(node: \"Assembly\", mass: {mass}, inertia_extents: {extents})");
+            let text = format!(
+                "(node: \"Assembly\", mass: {mass}, inertia_extents: {extents}, traverse_gear: \
+                 (left_m: (0.0, Derived(\"gear\")), up_m: (0.0, Derived(\"gear\")), \
+                 ahead_m: (0.0, Derived(\"gear\"))))"
+            );
             let err =
                 crate::provenance::from_shipped_str::<TurretSpec>("construction.tank.ron", &text)
                     .err()
@@ -3697,7 +3809,7 @@ TankSpec(
     /// field an author must change: a blame on another field sends them to a number that is right.
     #[test]
     fn validate_rejects_broken_transmission_blocks() {
-        let cases: [(&str, fn(&mut TransmissionSpec)); 23] = [
+        let cases: [(&str, fn(&mut TransmissionSpec)); 25] = [
             // An engine that nothing drags on burns nothing at all to turn: a share of no torque.
             ("drag_fraction", |tr| tr.engine.drag_fraction = Sourced(0.0)),
             ("cylinders", |tr| tr.engine.cylinders = Sourced(0)),
@@ -3708,6 +3820,11 @@ TankSpec(
             ("engine.exhaust.nodes", |tr| tr.engine.exhaust.nodes.clear()),
             ("engine.exhaust.nodes", |tr| {
                 tr.engine.exhaust.nodes = vec!["Pipe_L".into(); 2]
+            }),
+            ("engine.fans", |tr| tr.engine.fans.clear()),
+            // The engine's sound has two sides, so a third part would be silent.
+            ("engine.fans", |tr| {
+                tr.engine.fans = ["Fan_L", "Fan_M", "Fan_R"].map(String::from).into()
             }),
             // Coupling requires positive crank inertia and finite clutch capacity.
             ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = Sourced(0.0)),

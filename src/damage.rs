@@ -295,15 +295,20 @@ pub enum Part {
 }
 
 impl Part {
-    fn is_crew(self) -> bool {
+    /// The crew station it is, if it is one.
+    pub(crate) fn station(self) -> Option<CrewStation> {
         match self {
-            Self::Commander | Self::Gunner | Self::Loader | Self::Driver | Self::BowGunner => true,
+            Self::Commander => Some(CrewStation::Commander),
+            Self::Gunner => Some(CrewStation::Gunner),
+            Self::Loader => Some(CrewStation::Loader),
+            Self::Driver => Some(CrewStation::Driver),
+            Self::BowGunner => Some(CrewStation::BowGunner),
             Self::Engine
             | Self::Transmission
             | Self::Breech
             | Self::GunBarrel
             | Self::CoaxMgBarrel
-            | Self::BowMgBarrel => false,
+            | Self::BowMgBarrel => None,
         }
     }
 }
@@ -907,7 +912,7 @@ impl<Q: Fn(Part) -> f32> CrewAtWork<Q> {
             }
         }
         // A module serves everyone who uses it.
-        (self.busy).extend(serving.into_iter().filter(|part| part.is_crew()));
+        (self.busy).extend(serving.into_iter().filter(|part| part.station().is_some()));
         Some(served)
     }
 }
