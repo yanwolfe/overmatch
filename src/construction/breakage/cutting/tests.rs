@@ -2,7 +2,8 @@
 //! state only).
 
 use super::super::{
-    Breakage, Event, Frame, Judge, RawDeposit, Stop, owner_geometry, reduce_geometry, run_laws,
+    Breakage, Detonation, Event, Frame, Judge, RawDeposit, Stop, owner_geometry, reduce_geometry,
+    run_laws,
 };
 use super::*;
 use crate::construction::fracture::{Blast, FIT_ONLY_PRODUCTS, blast_directions, trace_blast};
@@ -45,17 +46,22 @@ fn round(wall: &Breakage) -> Taken {
 /// Fixture: a shell's blast, J.
 const SHELL: f32 = 1.5e6;
 
-/// Fixture: a blast of `energy` J `off` m before the place, as the shipped walk casts it on `wall`.
+/// Fixture: a bare charge of `energy` J `off` m before the place, as the shipped walk casts it on `wall`.
 fn burst(wall: &Breakage, off: f32, energy: f32) -> Taken {
     let at = PLACE - Vec3::Z * off;
     let blast = Blast::of(energy, 0.04, FIT_ONLY_PRODUCTS);
     let deposit = RawDeposit {
-        blast: Some((at, blast)),
+        burst: Some(Detonation {
+            at,
+            blast,
+            casing: Vec::new(),
+        }),
         ..default()
     };
     let frame = Frame::new(&Transform::IDENTITY, wall.kind.bounds());
     let walked = owner_geometry(Entity::PLACEHOLDER, frame, wall, true, &deposit, None);
-    let mut stops = reduce_geometry(vec![walked], true).1.into_iter();
+    let rays = blast_directions().len();
+    let mut stops = reduce_geometry(vec![walked], rays).1.into_iter();
     let hits = trace_blast(blast, blast_directions(), |_| {
         stops.next().expect("a stop a ray")?.surface
     });

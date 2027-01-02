@@ -106,8 +106,8 @@ use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
 use crate::ballistics::{
-    ArmourMark, BallisticVolume, BurstField, DeliveredLine, PenetrationMarks, ShellMarched,
-    SpallMarks,
+    ArmourMark, BallisticVolume, BurstField, DeliveredLine, FIELD_REACH, PenetrationMarks,
+    ShellMarched, SpallMarks,
 };
 use crate::debris::launch::{Launch, launch_mass};
 use crate::fill::{Crush, Level};
@@ -1599,27 +1599,68 @@ impl AdmittedPiece {
 struct RawDeposit {
     /// The game's damage model: resolved line work and momentum, preserving entrance-only shares.
     crossings: Vec<DeliveredLine>,
-    /// Each field ray's physical energy, direction, stop and blow.
+    /// Each spall ray's energy, direction and stop.
     rays: Vec<RayDeposit>,
-    /// A burst's blast: where, and its energy and charge.
-    blast: Option<(Vec3, Blast)>,
+    burst: Option<Detonation>,
     /// Owners whose standing matter a contact release freed: their laws run and they are asked anew.
     changed: Vec<Entity>,
 }
 
-/// The game's environment destruction model: a field ray's payload at its stop. A spall ray
-/// carries its share of the energy its cone carries, `strength / N` joules (no HP unit enters a
-/// field's energy), and no sourced fragment mass; a casing ray carries its share of the wall's
-/// driven energy and its ejection momentum.
+/// The game's environment destruction model: a spall ray's payload at its stop, its share of the
+/// energy its cone carries, `strength / N` joules (no HP unit enters a field's energy). Its fragments
+/// have no sourced mass, and the debris launch's impulse stays on its emitting construction
+/// (`walk::Exchange`): it pushes nothing.
 #[derive(Debug)]
 struct RayDeposit {
     end: Vec3,
     direction: Dir3,
     energy: f32,
-    blow: Vec3,
 }
 
-impl RayDeposit {
+/// A burst as the constructions meet it: its blast and its casing, both from the middle of its filler.
+/// The march throws the casing of its own record from the tip, which on a face would land every
+/// fragment at one point.
+#[derive(Debug)]
+struct Detonation {
+    at: Vec3,
+    blast: Blast,
+    casing: Vec<Fragment>,
+}
+
+impl Detonation {
+    /// How many rays leave it: the blast's, then the casing's.
+    fn rays(&self) -> usize {
+        fracture::blast_directions().len() + self.casing.len()
+    }
+
+    /// Those that may meet what `frame` holds: a ray's place among them all, its way in that frame, and
+    /// how far it goes, m.
+    fn rays_to(&self, frame: Frame) -> impl Iterator<Item = (usize, Vec3, f32)> {
+        let blast = fracture::blast_directions();
+        let blasts = (blast.iter().enumerate()).map(|(k, &(way, _))| (k, way));
+        let pieces = (self.casing.iter().enumerate())
+            .map(move |(k, piece)| (blast.len() + k, Vec3::from(piece.direction)));
+        let within = move |reach: f32| frame.may_hold(self.at, reach).then_some(reach);
+        let blasts = (within(self.blast.reach()).into_iter())
+            .flat_map(move |reach| blasts.clone().map(move |(k, way)| (k, way, reach)));
+        let pieces = (within(FIELD_REACH).into_iter())
+            .flat_map(move |reach| pieces.clone().map(move |(k, way)| (k, way, reach)));
+        (blasts.chain(pieces))
+            .filter(move |&(_, way, _)| frame.may_meet(self.at, way))
+            .map(move |(k, way, reach)| (k, frame.turn(way), reach))
+    }
+}
+
+/// One direction of a burst's casing: its share of the casing's driven energy, J, and its ejection
+/// momentum, N·s.
+#[derive(Debug)]
+struct Fragment {
+    direction: Dir3,
+    energy: f32,
+    momentum: f32,
+}
+
+impl Fragment {
     /// Normalize the recorded angular profile to the casing's one kinetic budget. DERIVED:
     /// `p = 2E / v_s`, so the summed scalar ejection momentum is `M v_s`, and none of this
     /// chemical energy returns to the airblast. The existing ring is the angular sampling
@@ -1630,17 +1671,15 @@ impl RayDeposit {
             total.is_finite() && total > 0.0,
             "a recorded burst field has a positive finite angular profile"
         );
-        field
-            .rays
-            .iter()
+        (field.rays.iter())
+            // A zero-profile angular stratum emits nothing.
+            .filter(|ray| ray.strength > 0.0)
             .map(|ray| {
                 let energy = (f64::from(burst.energy) * f64::from(ray.strength) / total) as f32;
                 Self {
-                    end: ray.end,
                     direction: ray.direction,
                     energy,
-                    blow: ray.direction
-                        * (2.0 * f64::from(energy) / f64::from(burst.sideways_speed)) as f32,
+                    momentum: (2.0 * f64::from(energy) / f64::from(burst.sideways_speed)) as f32,
                 }
             })
             .collect()
@@ -1687,13 +1726,17 @@ pub(crate) struct Charge {
 fn set_off(charge: On<Charge>, mut queue: ResMut<Queue>, stages: Option<Res<Stages>>) {
     let _intake = Stages::start(stages.as_deref(), Stage::Intake);
     queue.0.push(RawDeposit {
-        blast: Some((charge.at, charge.blast)),
+        burst: Some(Detonation {
+            at: charge.at,
+            blast: charge.blast,
+            casing: Vec::new(),
+        }),
         ..default()
     });
 }
 
 /// The authority's read of one march step ([`ShellMarched`]): its crossings' lines, its new
-/// cones' and its burst field's rays, and its burst's blast, queued for [`apply_deposits`]. Runs
+/// cones' rays and its burst, queued for [`apply_deposits`]. Runs
 /// at the command flush after the authority's march, before a spent shell's despawn.
 /// Replica walls change only from the authority's record.
 fn read_shell(
@@ -1717,7 +1760,6 @@ fn read_shell(
         .expect("ShellMarched's mark cursor is its log's length before the step; logs only grow");
     // The game's damage model: a burst or cone the march marks inside a tank's box loads no
     // construction (design doc §5, "Containment", `.agents/docs/design/armor-penetration-and-damage.md`).
-    let mut in_open = true;
     for mark in marks {
         if let ArmourMark::Burst {
             field_origin,
@@ -1726,12 +1768,12 @@ fn read_shell(
         } = mark
             && let Some(burst) = marched.burst
         {
-            in_open = inside.is_none();
-            deposit.blast = in_open.then(|| {
-                (
-                    *field_origin,
-                    Blast::of(burst.blast, burst.charge_radius, burst.products_momentum()),
-                )
+            deposit.burst = inside.is_none().then(|| Detonation {
+                at: *field_origin,
+                blast: Blast::of(burst.blast, burst.charge_radius, burst.products_momentum()),
+                // A source carrying no field energy emits no recorded field.
+                casing: (spall.and_then(|spall| spall.burst.as_ref()))
+                    .map_or_else(Vec::new, |field| Fragment::casing(field, &burst)),
             });
         }
     }
@@ -1748,17 +1790,10 @@ fn read_shell(
                 end: ray.end,
                 direction: ray.direction,
                 energy: ray.strength * share,
-                // The game's damage model keeps the debris launch impulse on its emitting
-                // construction (walk::Exchange); the field transports work without free bodies.
-                blow: Vec3::ZERO,
             }));
         }
-        // A source carrying no field energy emits no recorded field.
-        if let (Some(burst), Some(field), true) = (marched.burst, spall.burst.as_ref(), in_open) {
-            deposit.rays.extend(RayDeposit::casing(field, &burst));
-        }
     }
-    if !deposit.crossings.is_empty() || !deposit.rays.is_empty() || deposit.blast.is_some() {
+    if !deposit.crossings.is_empty() || !deposit.rays.is_empty() || deposit.burst.is_some() {
         queue.0.push(deposit);
     }
 }
@@ -1912,7 +1947,7 @@ struct Taken {
     pits: Vec<cutting::Pit>,
     /// Their loads, each with its share of the round's lost momentum ([`Load::line`]).
     line_loads: Vec<Load>,
-    /// Every field ray's stop and every blast ray's.
+    /// Every spall and casing ray's stop and every blast ray's.
     field: Vec<FieldStop>,
     blast: Vec<(usize, fracture::RayHit)>,
     /// Which of them each burst made.
@@ -2413,7 +2448,7 @@ fn apply_deposits(mut p: DepositParam) {
         take_lines(ComputeTaskPool::get(), &p, &deposit, &mut taken);
         // All deposits read the tick's intake geometry. Each owner keeps ray order;
         // nearest-stop reduction keeps source-entity order, independent of worker completion.
-        if !deposit.rays.is_empty() || deposit.blast.is_some() {
+        if !deposit.rays.is_empty() || deposit.burst.is_some() {
             let mut geometry = bevy::utils::Parallel::<Vec<OwnerGeometry>>::default();
             let stages = p.stages.as_deref();
             p.constructions
@@ -2429,33 +2464,28 @@ fn apply_deposits(mut p: DepositParam) {
                     );
                     geometry.scope(|results| results.push(result));
                 });
-            let (fields, stops) =
-                reduce_geometry(geometry.drain().collect(), deposit.blast.is_some());
-            let burst = deposit.blast.map(|(origin, blast)| {
-                // Leaf brackets never overlap: the blast's casts leave the intake interval.
+            let rays = deposit.burst.as_ref().map_or(0, Detonation::rays);
+            let (fields, stops) = reduce_geometry(geometry.drain().collect(), rays);
+            for (root, stops) in fields {
+                taken.entry(root).or_default().field.extend(stops);
+            }
+            if let Some(burst) = &deposit.burst {
+                // Leaf brackets never overlap: the burst's casts leave the intake interval.
                 drop(intake.take());
-                let blown = {
+                let struck = {
                     let _blast = Stages::start(p.stages.as_deref(), Stage::Blast);
-                    cast_blast(&mut p, stops, origin, blast)
+                    cast_burst(&mut p, stops, burst)
                 };
                 intake = Stages::start(p.stages.as_deref(), Stage::Intake);
-                (origin, blown)
-            });
-            let (origin, mut blown) = burst.unzip();
-            let fields: BTreeMap<Entity, Vec<FieldStop>> = fields.into_iter().collect();
-            let mut struck: BTreeSet<Entity> = fields.keys().copied().collect();
-            struck.extend(blown.iter().flat_map(BTreeMap::keys));
-            for root in struck {
-                let (_, pose, breakage, ..) =
-                    (p.constructions.get(root)).expect("a deposit's stops lie on its live owners");
-                let into = taken.entry(root).or_default();
-                let (field, blast) = (into.field.len(), into.blast.len());
-                into.field.extend(fields.get(&root).into_iter().flatten());
-                let hits = (blown.as_mut()).and_then(|blown| blown.remove(&root));
-                into.blast.extend(hits.into_iter().flatten());
-                if let Some(origin) = origin {
+                for (root, hits) in struck {
+                    let (_, pose, breakage, ..) = (p.constructions.get(root))
+                        .expect("a burst's stops lie on its live owners");
+                    let into = taken.entry(root).or_default();
+                    let (field, blast) = (into.field.len(), into.blast.len());
+                    into.field.extend(hits.casing);
+                    into.blast.extend(hits.blast);
                     into.bursts.push(cutting::Burst {
-                        at: Frame::of(breakage, pose).local(origin),
+                        at: Frame::of(breakage, pose).local(burst.at),
                         field: field..into.field.len(),
                         blast: blast..into.blast.len(),
                     });
@@ -2573,18 +2603,28 @@ fn apply_deposits(mut p: DepositParam) {
     }
 }
 
+/// Where a field's ray stops: its chunk, where, the energy it brings, J, and its blow, N·s.
 type FieldStop = (usize, Vec3, f32, Vec3);
 
-struct BlastStop {
+/// The matter a burst's ray meets first.
+struct BurstStop {
     distance: f32,
     /// Unbreakable elements shade the ray but receive no game-state load.
     surface: Option<fracture::BlastSurface<Stop>>,
 }
 
+/// What a burst brought one construction.
+#[derive(Default)]
+struct Struck {
+    casing: Vec<FieldStop>,
+    blast: Vec<(usize, fracture::RayHit)>,
+}
+
 struct OwnerGeometry {
     root: Entity,
     field: Vec<FieldStop>,
-    blast: Vec<(usize, BlastStop)>,
+    /// By the ray's place among the burst's ([`Detonation::rays_to`]).
+    burst: Vec<(usize, BurstStop)>,
 }
 
 fn owner_geometry(
@@ -2595,116 +2635,89 @@ fn owner_geometry(
     deposit: &RawDeposit,
     stages: Option<&Stages>,
 ) -> OwnerGeometry {
-    if !deposit
-        .rays
-        .iter()
-        .any(|ray| ray.energy > 0.0 && frame.may_hold(ray.end, STOP_TOLERANCE_M))
-        && !deposit
-            .blast
-            .is_some_and(|(origin, blast)| frame.may_hold(origin, blast.reach()))
-    {
-        return OwnerGeometry {
-            root,
-            field: Vec::new(),
-            blast: Vec::new(),
-        };
-    }
     let kind = &breakage.kind;
-    let matter = Blockers::of(kind, &breakage.live, placed);
     let (lo, hi) = kind.bounds();
-    let mut field = Vec::new();
-    for ray in &deposit.rays {
-        let (end, dir, energy) = (ray.end, Vec3::from(ray.direction), ray.energy);
-        if energy == 0.0 || !frame.may_hold(end, STOP_TOLERANCE_M) {
-            continue; // A zero-profile angular stratum emits nothing, or this owner is out of reach.
-        }
-        let local = frame.local(end);
-        let slack = Vec3::splat(STOP_TOLERANCE_M);
-        if local.cmplt(lo - slack).any() || local.cmpgt(hi + slack).any() {
-            continue;
-        }
-        let turned = frame.turn(dir);
-        let back = 2.0 * STOP_TOLERANCE_M;
-        if let Some(Met {
-            chunk: Some(c),
-            distance,
-            ..
-        }) = matter.first(local - turned * back, turned)
-            && (distance - back).abs() <= STOP_TOLERANCE_M
-        {
-            field.push((c, local, energy, frame.turn(ray.blow)));
-        }
-    }
-    let mut faces = BTreeMap::new();
-    let mut walked = 0;
-    let blast = deposit.blast.map_or_else(Vec::new, |(origin, blast)| {
-        let reach = blast.reach();
-        let local = frame.local(origin);
-        let bounds = Block::cuboid(lo, hi);
-        fracture::blast_directions()
-            .iter()
-            .enumerate()
-            .filter_map(|(ray, &(dir, _))| {
-                if !frame.may_meet(origin, dir) {
-                    return None;
-                }
-                let turned = frame.turn(dir);
-                bounds.span(local, turned)?;
-                walked += 1;
-                let Met {
-                    chunk,
-                    distance,
-                    normal,
-                } = matter.first(local, turned)?;
-                if distance > reach {
-                    return None;
-                }
-                let surface = chunk.map(|c| {
-                    let areas =
-                        (faces.entry(c)).or_insert_with(|| kind.layout.blocks[c].face_areas());
-                    let shown = fracture::silhouette(areas, turned);
-                    fracture::BlastSurface {
-                        target: Stop::Chunk(root, c),
-                        at: local + turned * distance,
-                        normal,
-                        direction: turned,
-                        distance,
-                        silhouette: shown,
-                        material: Some(kind.layout.materials[c]),
-                    }
-                });
-                Some((ray, BlastStop { distance, surface }))
-            })
-            .collect()
-    });
+    let bounds = Block::cuboid(lo, hi);
+    let spall: Vec<(&RayDeposit, Vec3)> = (deposit.rays.iter())
+        .filter(|ray| ray.energy > 0.0 && frame.may_hold(ray.end, STOP_TOLERANCE_M))
+        .map(|ray| (ray, frame.local(ray.end)))
+        .filter(|(_, end)| bounds.outside(*end) <= STOP_TOLERANCE_M)
+        .collect();
+    let burst: Vec<(usize, Vec3, Vec3, f32)> = (deposit.burst.iter())
+        .flat_map(|burst| {
+            let from = frame.local(burst.at);
+            (burst.rays_to(frame)).map(move |(ray, way, reach)| (ray, from, way, reach))
+        })
+        .filter(|&(_, from, way, _)| bounds.span(from, way).is_some())
+        .collect();
     if let Some(stages) = stages {
-        stages.add(Work::BlastOwnerRays, walked);
+        stages.add(Work::BlastOwnerRays, burst.len() as u64);
         if !placed {
-            stages.add(Work::BlastPieceRays, walked);
+            stages.add(Work::BlastPieceRays, burst.len() as u64);
         }
     }
-    OwnerGeometry { root, field, blast }
+    let (mut field, mut stops) = (Vec::new(), Vec::new());
+    if !spall.is_empty() || !burst.is_empty() {
+        let matter = Blockers::of(kind, &breakage.live, placed);
+        for (ray, end) in spall {
+            let way = frame.turn(ray.direction.into());
+            let back = 2.0 * STOP_TOLERANCE_M;
+            if let Some(Met {
+                chunk: Some(c),
+                distance,
+                ..
+            }) = matter.first(end - way * back, way)
+                && (distance - back).abs() <= STOP_TOLERANCE_M
+            {
+                field.push((c, end, ray.energy, Vec3::ZERO));
+            }
+        }
+        let mut faces = BTreeMap::new();
+        for (ray, from, way, reach) in burst {
+            let Some(Met {
+                chunk,
+                distance,
+                normal,
+            }) = (matter.first(from, way)).filter(|met| met.distance <= reach)
+            else {
+                continue; // It flies past.
+            };
+            let surface = chunk.map(|c| {
+                let areas = (faces.entry(c)).or_insert_with(|| kind.layout.blocks[c].face_areas());
+                fracture::BlastSurface {
+                    target: Stop::Chunk(root, c),
+                    at: from + way * distance,
+                    normal,
+                    direction: way,
+                    distance,
+                    silhouette: fracture::silhouette(areas, way),
+                    material: Some(kind.layout.materials[c]),
+                }
+            });
+            stops.push((ray, BurstStop { distance, surface }));
+        }
+    }
+    OwnerGeometry {
+        root,
+        field,
+        burst: stops,
+    }
 }
 
-/// Strict distance comparison retains the first source entity on a tie, matching deposit order.
+/// Every owner's spall stops, and where each of a burst's `rays` stops first. Strict distance comparison
+/// retains the first source entity on a tie, matching deposit order.
 fn reduce_geometry(
     mut owners: Vec<OwnerGeometry>,
-    blast: bool,
-) -> (Vec<(Entity, Vec<FieldStop>)>, Vec<Option<BlastStop>>) {
+    rays: usize,
+) -> (Vec<(Entity, Vec<FieldStop>)>, Vec<Option<BurstStop>>) {
     owners.sort_unstable_by_key(|owner| owner.root);
-    let mut stops: Vec<Option<BlastStop>> = if blast {
-        std::iter::repeat_with(|| None)
-            .take(fracture::blast_directions().len())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut stops: Vec<Option<BurstStop>> = std::iter::repeat_with(|| None).take(rays).collect();
     let mut fields = Vec::new();
     for owner in owners {
         if !owner.field.is_empty() {
             fields.push((owner.root, owner.field));
         }
-        for (ray, candidate) in owner.blast {
+        for (ray, candidate) in owner.burst {
             let nearest = &mut stops[ray];
             if nearest
                 .as_ref()
@@ -2719,16 +2732,17 @@ fn reduce_geometry(
 
 /// Each chunk and body collider takes the share of its rays' cones its silhouette intercepts
 /// ([`fracture::intercepted`]): a chunk's from its faces, a collider's from its bounds, the
-/// silhouette of the box that holds it. A collider holding `origin` shades nothing and takes
-/// nothing. A burst inside a tank's box is never cast ([`read_shell`]). Returns each owner's hits.
-fn cast_blast(
+/// silhouette of the box that holds it. A collider holding the burst shades nothing and takes
+/// nothing. Its casing stops on whatever it meets and loads the constructions alone: a tank takes it
+/// in the march. A burst inside a tank's box is never cast ([`read_shell`]). Returns what each owner
+/// took.
+fn cast_burst(
     p: &mut DepositParam,
-    stops: Vec<Option<BlastStop>>,
-    origin: Vec3,
-    blast: Blast,
-) -> BTreeMap<Entity, Vec<(usize, fracture::RayHit)>> {
-    let reach = blast.reach();
-    let near = moving_near(p, origin, reach);
+    stops: Vec<Option<BurstStop>>,
+    burst: &Detonation,
+) -> BTreeMap<Entity, Struck> {
+    let (origin, blast) = (burst.at, burst.blast);
+    let near = moving_near(p, origin, blast.reach());
     let surfaces = SpatialQueryFilter::from_mask(SURFACES);
     let inside = p.spatial.point_intersections(origin, &surfaces);
     let surfaces = surfaces.with_excluded_entities(inside);
@@ -2740,6 +2754,10 @@ fn cast_blast(
                 .get(collider)
                 .is_ok_and(|of| p.constructions.contains(of.body))
     };
+    let before = |way: Dir3, far: f32| {
+        let (spatial, surfaces) = (&p.spatial, &surfaces);
+        spatial.cast_ray_predicate(origin, way, far, true, surfaces, &meets)
+    };
     let mut stops = stops.into_iter();
     let mut casts = 0;
     let hits = fracture::trace_blast(blast, fracture::blast_directions(), |dir| {
@@ -2747,15 +2765,9 @@ fn cast_blast(
             .next()
             .expect("geometry supplies one stop per declared blast ray");
         casts += 1;
-        let surface = p.spatial.cast_ray_predicate(
-            origin,
-            Dir3::new(dir).expect("the blast field's directions are unit"),
-            stop.as_ref().map_or(reach, |stop| stop.distance),
-            true,
-            &surfaces,
-            &meets,
-        );
-        if let Some(hit) = surface {
+        let way = Dir3::new(dir).expect("the blast field's directions are unit");
+        let far = (stop.as_ref()).map_or(blast.reach(), |stop| stop.distance);
+        if let Some(hit) = before(way, far) {
             let aabb = p
                 .aabbs
                 .get(hit.entity)
@@ -2779,13 +2791,27 @@ fn cast_blast(
         }
         stop?.surface
     });
+    let mut owners = BTreeMap::<Entity, Struck>::new();
+    for (piece, stop) in burst.casing.iter().zip(stops) {
+        let Some(surface) = stop.and_then(|stop| stop.surface) else {
+            continue; // It flies past every breakable matter.
+        };
+        casts += 1;
+        if before(piece.direction, surface.distance).is_some() {
+            continue;
+        }
+        let Stop::Chunk(root, c) = surface.target else {
+            unreachable!("geometry walks constructions alone");
+        };
+        let blow = surface.direction * piece.momentum;
+        (owners.entry(root).or_default().casing).push((c, surface.at, piece.energy, blow));
+    }
     if let Some(stages) = p.stages.as_deref() {
         stages.add(Work::BlastCasts, casts);
     }
-    let mut owners = BTreeMap::<Entity, Vec<_>>::new();
     for (target, hit) in hits {
         match target {
-            Stop::Chunk(root, c) => owners.entry(root).or_default().push((c, hit)),
+            Stop::Chunk(root, c) => owners.entry(root).or_default().blast.push((c, hit)),
             Stop::Body(collider) => {
                 let of = p
                     .collider_of
@@ -2802,7 +2828,7 @@ fn cast_blast(
     owners
 }
 
-/// What a blast ray stopped on ([`cast_blast`]): a construction's law chunk, or a moving body's
+/// What a burst's ray stopped on ([`cast_burst`]): a construction's law chunk, or a moving body's
 /// collider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Stop {

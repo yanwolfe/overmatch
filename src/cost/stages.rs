@@ -130,8 +130,8 @@ labelled!(
         // other ballistic corridor (contact sweeps, the crossing chain, witness walks).
         FieldTriTests = "field_tri_tests",
         MarchTriTests = "march_tri_tests",
-        // A burst's blast: rays cast through avian, and (owner, ray) pairs walked over an
-        // owner's chunks, of which a moving group's.
+        // A burst's blast and casing: rays cast through avian, and (owner, ray) pairs walked
+        // over an owner's chunks, of which a moving group's.
         BlastCasts = "blast_casts",
         BlastOwnerRays = "blast_owner_rays",
         BlastPieceRays = "blast_piece_rays",

@@ -1966,7 +1966,8 @@ fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
     });
     let queued = app.world().resource::<Queue>();
     assert_eq!(queued.0.len(), 1);
-    assert_eq!(queued.0[0].blast, Some((field_origin, blast)));
+    let queued = queued.0[0].burst.as_ref().expect("it burst in the open");
+    assert_eq!((queued.at, queued.blast), (field_origin, blast));
     app.update();
     app.update();
     let live = &app.world().get::<Breakage>(root).unwrap().live;
@@ -1975,6 +1976,75 @@ fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
         "a contacting burst crushes the face above its material threshold"
     );
     app.world_mut().despawn(shell);
+}
+
+/// A BURST'S CASING LANDS AS WIDE AS ITS FILLER STANDS OFF (the game's environment destruction): thrown
+/// from the filler's middle, a ring of fragments falls on the face in a ring, each with its own energy and
+/// its blow along its way; one that something stands before never lands. What a shell opens in a wall
+/// relies on it. Mutants: the casing thrown from the tip, all of it at one point; a fragment through what
+/// shields the wall.
+/// Fixture: eight fragments at 45° to a face of the shipped house, 10 cm off it.
+#[test]
+fn a_burst_s_casing_lands_as_wide_as_its_filler_stands_off() {
+    use bevy::ecs::system::RunSystemOnce;
+    const OFF: f32 = 0.1;
+    let (mut app, root) = composed(false);
+    app.update();
+    let kind = shipped_house();
+    let (element, [chunk, ..]) = fixture_chunks(&kind);
+    let (ahead, axis, _) = through(&kind, element, chunk, 0.0);
+    let tip = ahead + axis * 0.5;
+    let side = axis.any_orthonormal_vector();
+    let ways: Vec<Dir3> = (0..8)
+        .map(|k| {
+            let turn = Quat::from_axis_angle(*axis, k as f32 * std::f32::consts::FRAC_PI_4);
+            Dir3::new(*axis + turn * side).expect("45 degrees off the axis")
+        })
+        .collect();
+    let landed = |app: &mut App| -> Vec<FieldStop> {
+        let casing = (ways.iter())
+            .map(|&direction| Fragment {
+                direction,
+                energy: 2.0,
+                momentum: 3.0,
+            })
+            .collect();
+        let deposit = RawDeposit {
+            burst: Some(Detonation {
+                at: tip - axis * OFF,
+                blast: Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS),
+                casing,
+            }),
+            ..default()
+        };
+        app.world_mut()
+            .run_system_once(move |mut p: DepositParam| {
+                let burst = deposit.burst.as_ref().expect("the fixture bursts");
+                let (_, pose, breakage, ..) = p.constructions.get(root).expect("the house");
+                let frame = Frame::of(breakage, pose);
+                let walked = owner_geometry(root, frame, breakage, true, &deposit, None);
+                let stops = reduce_geometry(vec![walked], burst.rays()).1;
+                let struck = cast_burst(&mut p, stops, burst).remove(&root);
+                struck.map_or_else(Vec::new, |struck| struck.casing)
+            })
+            .expect("the deposit's parameters are there")
+    };
+    let stops = landed(&mut app);
+    assert_eq!(stops.len(), ways.len());
+    for (&(_, at, energy, blow), way) in stops.iter().zip(&ways) {
+        assert!((at.distance(tip) - OFF).abs() < 1e-3, "{at} about {tip}");
+        assert_eq!(energy, 2.0);
+        assert!(blow.distance(way * 3.0) < 1e-5);
+    }
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::sphere(0.02),
+        CollisionLayers::new(Layer::Terrain, LayerMask::ALL),
+        Transform::from_translation(tip - axis * OFF + ways[0] * (OFF / 2.0)),
+    ));
+    app.update();
+    app.update();
+    assert_eq!(landed(&mut app).len(), ways.len() - 1, "one is shielded");
 }
 
 /// A BURST OR CONE THROWN INSIDE A TANK'S BOX LOADS NO CONSTRUCTION (the game's damage model): its
@@ -2044,29 +2114,21 @@ fn a_burst_or_cone_inside_a_tank_box_loads_no_construction() {
             burst: Some(burst),
         });
         let queued = std::mem::take(&mut app.world_mut().resource_mut::<Queue>().0);
-        let (blasts, rays) = (
-            queued
-                .iter()
-                .filter(|deposit| deposit.blast.is_some())
-                .count(),
-            queued
-                .iter()
-                .map(|deposit| deposit.rays.len())
-                .sum::<usize>(),
+        let bursts = || queued.iter().filter_map(|deposit| deposit.burst.as_ref());
+        let told = (
+            bursts().count(),
+            bursts().map(|burst| burst.casing.len()).sum::<usize>(),
+            (queued.iter().map(|deposit| deposit.rays.len())).sum::<usize>(),
         );
-        if inside.is_some() {
-            assert_eq!(
-                (blasts, rays),
-                (0, 0),
-                "a field inside a tank's box loads nothing"
-            );
+        let all = if inside.is_some() {
+            (0, 0, 0)
         } else {
-            assert_eq!(
-                (blasts, rays),
-                (1, 2),
-                "the blast, the casing's ray and the cone's"
-            );
-        }
+            (1, 1, 1)
+        };
+        assert_eq!(
+            told, all,
+            "bursts, casing rays and spall rays, in {inside:?}"
+        );
         app.world_mut().despawn(shell);
     }
 }
@@ -2157,10 +2219,13 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
             doses: Vec::new(),
         }],
     };
-    let payload = RayDeposit::casing(&field, &large);
+    let payload = Fragment::casing(&field, &large);
     let expected = (2.0 * f64::from(large.energy) / f64::from(large.sideways_speed)) as f32;
-    assert!(payload[0].blow.is_finite());
-    assert_eq!(payload[0].blow, Vec3::X * expected);
+    assert!(expected.is_finite());
+    assert_eq!(
+        (payload[0].direction, payload[0].momentum),
+        (Dir3::X, expected)
+    );
     for potency in [1.0_f32, 9.0] {
         let field = BurstField {
             origin: Vec3::ZERO,
@@ -2182,27 +2247,35 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
                 },
             ],
         };
-        let rays = RayDeposit::casing(&field, &burst);
+        let rays = Fragment::casing(&field, &burst);
         let energy: f64 = rays.iter().map(|ray| f64::from(ray.energy)).sum();
         let chemistry = inputs.core_mass * inputs.chemical_energy;
         assert!(
             ((energy + f64::from(burst.blast)) / chemistry - 1.0).abs()
                 <= 2.0 * f64::from(f32::EPSILON)
         );
-        let momentum: f64 = rays.iter().map(|ray| f64::from(ray.blow.length())).sum();
+        let momentum: f64 = rays.iter().map(|ray| f64::from(ray.momentum)).sum();
         assert!(
             (momentum / (driven * f64::from(burst.sideways_speed)) - 1.0).abs()
                 <= 2.0 * f64::from(f32::EPSILON)
-        );
-        assert!(
-            rays[0].blow.x > 0.0 && rays[0].end == Vec3::ZERO,
-            "a contact stop retains the emitted direction and momentum"
         );
         let (mut app, _) = composed(false);
         let shell = app
             .world_mut()
             .spawn((
-                PenetrationMarks::default(),
+                PenetrationMarks {
+                    log: vec![ArmourMark::Burst {
+                        at: Vec3::ZERO,
+                        field_origin: Vec3::ZERO,
+                        speed: 0.0,
+                        after: 0.0,
+                        sideways: burst.sideways_speed,
+                        nose: burst.nose.mass,
+                        tank: None,
+                        inside: None,
+                    }],
+                    ..default()
+                },
                 SpallMarks {
                     burst: Some(field),
                     ..default()
@@ -2218,10 +2291,15 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
         });
         let queue = app.world().resource::<Queue>();
         assert_eq!(queue.0.len(), 1);
-        let delivered: Vec3 = queue.0[0].rays.iter().map(|ray| ray.blow).sum();
-        let expected: Vec3 = rays.iter().map(|ray| ray.blow).sum();
+        let blows = |casing: &[Fragment]| -> Vec<Vec3> {
+            (casing.iter())
+                .map(|ray| ray.direction * ray.momentum)
+                .collect()
+        };
+        let queued = queue.0[0].burst.as_ref().expect("it burst in the open");
         assert_eq!(
-            delivered, expected,
+            blows(&queued.casing),
+            blows(&rays),
             "the live shell observer queues the physical blow"
         );
         app.world_mut().despawn(shell);
@@ -3743,6 +3821,7 @@ fn field_geometry_is_independent_of_workers_and_owner_iteration() {
             (root, frame, breakage)
         })
         .collect();
+    let blast = Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS);
     let deposit = RawDeposit {
         rays: vec![1.0, 2.0]
             .into_iter()
@@ -3750,17 +3829,17 @@ fn field_geometry_is_independent_of_workers_and_owner_iteration() {
                 end: Vec3::new(0.5, 1.5, 0.0),
                 direction: Dir3::NEG_X,
                 energy,
-                blow: Vec3::NEG_X * energy,
             })
             .collect(),
-        blast: Some((
-            Vec3::new(4.0, 1.5, 0.0),
-            Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS),
-        )),
+        burst: Some(Detonation {
+            at: Vec3::new(4.0, 1.5, 0.0),
+            blast,
+            casing: Vec::new(),
+        }),
         ..default()
     };
     let observe = |geometry| {
-        let (fields, stops) = reduce_geometry(geometry, true);
+        let (fields, stops) = reduce_geometry(geometry, fracture::blast_directions().len());
         assert!(!fields.is_empty());
         assert!(stops.iter().flatten().any(|stop| stop.surface.is_some()));
         for (_, field) in &fields {
@@ -3770,11 +3849,9 @@ fn field_geometry_is_independent_of_workers_and_owner_iteration() {
             );
         }
         let mut stops = stops.into_iter();
-        let hits = fracture::trace_blast(
-            deposit.blast.unwrap().1,
-            fracture::blast_directions(),
-            |_| stops.next().unwrap().and_then(|stop| stop.surface),
-        );
+        let hits = fracture::trace_blast(blast, fracture::blast_directions(), |_| {
+            stops.next().unwrap().and_then(|stop| stop.surface)
+        });
         (fields, hits)
     };
     let expected = observe(
@@ -3835,10 +3912,11 @@ fn a_burst_before_a_breach_reaches_what_stands_behind() {
         burst: true,
     };
     let deposit = RawDeposit {
-        blast: Some((
-            middle + Vec3::X,
-            Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS),
-        )),
+        burst: Some(Detonation {
+            at: middle + Vec3::X,
+            blast: Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS),
+            casing: Vec::new(),
+        }),
         ..default()
     };
     let reached = |holes: &[Hole]| {
@@ -3850,7 +3928,8 @@ fn a_burst_before_a_breach_reaches_what_stands_behind() {
             let frame = Frame::new(&Transform::from_xyz(x, 0.0, 0.0), kind.bounds());
             owner_geometry(root, frame, &breakage, true, &deposit, None)
         });
-        (reduce_geometry(walked.into(), true).1.into_iter().flatten())
+        let rays = fracture::blast_directions().len();
+        (reduce_geometry(walked.into(), rays).1.into_iter().flatten())
             .filter_map(|stop| stop.surface)
             .filter(|surface| matches!(surface.target, Stop::Chunk(root, _) if root == far))
             .count()

@@ -57,6 +57,7 @@ pub(crate) mod box_classes;
 
 /// Live §13 adapter: corridor collection, staged `begin`/`finish`, and plan-to-effect mapping.
 mod resolve;
+pub(crate) use resolve::FIELD_REACH;
 
 /// The witness pass (ADR-0040): the round's line and the field's directions intersected with the
 /// witness volumes the hard world never sees.

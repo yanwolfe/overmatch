@@ -371,7 +371,7 @@ impl Owner<'_> {
                     && face.normal.dot(blow) < 0.0
                     && face.material == chunks[c].material
             }) else {
-                continue; // A spall cone's stop, which pushes nothing, or one on an edge.
+                continue; // On an edge, or where no blast reaches.
             };
             // DERIVED: a fragment of energy `E` and momentum `p` flies at `2E / p`.
             let speed = 2.0 * energy / blow.length();
