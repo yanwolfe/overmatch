@@ -214,7 +214,8 @@ fn thrown(hole: Solid, across: Across, laid: Laid, size: vec2<f32>, row: vec2<i3
     let nearest = (along_row * dot(line, across.axis) - line.x) / apart;
     let to = line + vec3(nearest, 0.0, 0.0);
     let along = dot(to, across.axis);
-    if along < 0.0 || along > hole.length + size.y {
+    // A wall's outer row begins half a joint outside its face, and so may end before the hole does or begin before it.
+    if along < -0.5 * size.y || along > hole.length + size.y {
         return NOTHING;
     }
     let radius = radius_of(hole, along);
