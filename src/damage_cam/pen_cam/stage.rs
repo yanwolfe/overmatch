@@ -60,8 +60,9 @@ enum Half {
 }
 
 /// Every pass over every half that has a body for it.
-const PASSES: [(Pass, Half); 9] = [
+const PASSES: [(Pass, Half); 10] = [
     (Pass::Backing, Half::Outside),
+    (Pass::Backing, Half::Inside),
     (Pass::Solid, Half::Outside),
     (Pass::Solid, Half::Inside),
     (Pass::Solid, Half::Faces),
@@ -682,8 +683,9 @@ mod tests {
     use super::super::telling::tests::TOLD;
     use super::*;
 
-    /// Whatever a picture shows of a tank has a pass that draws it, at every moment and on either surface. The player relies
-    /// on it: a part with none is missing from the picture. Mutant: a way without one of its passes.
+    /// Whatever a picture shows of a tank has a pass that draws it, at every moment and on either surface, and glass over
+    /// the battlefield the dark behind it. The player relies on it: a part without is missing from the picture, a gun's
+    /// barrel over bright ground too. Mutant: a way without one of its passes, a half without its backing.
     #[test]
     fn every_body_shown_has_a_pass_that_draws_it() {
         for (
@@ -728,12 +730,15 @@ mod tests {
                         Drawn::Paint(_) | Drawn::Quiet { .. } | Drawn::Part { .. } => Pass::Solid,
                         Drawn::Face { .. } => unreachable!("a body is no face"),
                     };
-                    let draws = |(of, half): &(Pass, Half)| (*of, *half) == (pass, halves[number]);
-                    let drawer = PASSES.iter().find(|one| draws(one));
-                    for surface in [Surface::Corner, Surface::World(Transform::IDENTITY)] {
-                        let is_drawn = drawer.is_some_and(|&(pass, half)| {
-                            Drawer(pass, half).is_for(plan.way, surface)
-                        });
+                    let world = Surface::World(Transform::IDENTITY);
+                    let is_glass = matches!(pass, Pass::StillGlass | Pass::TankGlass);
+                    let passes = [(pass, Surface::Corner), (pass, world)]
+                        .into_iter()
+                        .chain(is_glass.then_some((Pass::Backing, world)));
+                    for (pass, surface) in passes {
+                        let drawer = (pass, halves[number]);
+                        let is_drawn = PASSES.contains(&drawer)
+                            && Drawer(drawer.0, drawer.1).is_for(plan.way, surface);
                         assert!(is_drawn, "{stem}: {look:?} by {pass:?} on {surface:?}");
                     }
                 }

@@ -67,6 +67,8 @@ fn is_drawn(body: Body) -> bool {
         case SOLID: { return mode == PAINT || mode == QUIET || mode == WHOLE || mode == PART || mode == FACE; }
         case SEAM: { return mode == PART && body.sides.y > 0.0; }
         case STILL_VEIL, STILL_GLASS: { return mode == STILL; }
+        // A gun's barrel is glass with no hull round it.
+        case BACKING: { return mode == TANK || mode == STILL; }
         default: { return mode == TANK; }
     }
 }
