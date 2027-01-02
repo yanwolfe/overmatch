@@ -294,35 +294,33 @@ impl Crumbs {
     /// Keeps what is drawn within `budget`. What looks largest from the eye has the near forms, what came
     /// loose last before all. Past what may stay, what would be missed least goes: at rest it sinks into what it
     /// lies on, and a bed goes whole, as the fine rubble comes up over it: the nodes of those. What still flies or
-    /// has just come loose goes at a later review, and nothing nearer in its place. It does by the nodes that are
-    /// `bare` already.
+    /// has just come loose goes at a later review, and what a body holds goes with that, but nothing nearer in their
+    /// place. It does by the nodes that are `bare` already.
     pub(super) fn review(&mut self, budget: &Budget, bare: impl Fn(IVec2) -> bool) -> Vec<IVec2> {
-        let (mut all, mut stays) = (Vec::new(), self.count() - self.on(Bed::Melting));
+        let mut all = Vec::new();
         for (i, crumb) in self
             .all
             .iter()
             .enumerate()
-            .filter(|(_, crumb)| crumb.rests() || matches!(crumb.place, Place::Air(_)))
+            .filter(|(_, crumb)| !matches!(crumb.place, Place::Melting(_) | Place::Lost))
         {
             let laid = match crumb.place {
                 Place::Laid(laid) => Some(laid.node),
                 _ => None,
             };
             if laid.is_some_and(&bare) {
-                stays -= 1;
                 continue;
             }
             let age_s = self.clock_s - crumb.born_s;
             let spared = spared(crumb.at.distance(self.eye), age_s, laid.is_some());
             all.push((spared, i));
         }
-        let over = stays.saturating_sub(budget.bits() / 8 * AT_REST);
+        let over = all.len().saturating_sub(budget.bits() / 8 * AT_REST);
         let first = |a: &(f32, usize), b: &(f32, usize)| b.0.total_cmp(&a.0);
-        if over < all.len() {
+        if over > 0 {
             all.select_nth_unstable_by(over, first);
         }
-        let may = over.min(all.len());
-        all[..may].sort_unstable_by(first);
+        all[..over].sort_unstable_by(first);
         let mut bared: HashSet<IVec2> = HashSet::default();
         let now = self.clock_s;
         let (mut gone, mut going) = (0, all.iter());

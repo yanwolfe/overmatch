@@ -2218,13 +2218,9 @@ mod tests {
                     }
                 }
                 let sunk = before.iter().filter(|&&one| !stays(&view, one)).count();
-                let crumbs = &view.rubble().crumbs.all;
-                let held = (crumbs.iter().filter(|crumb| crumb.at.x > 100.0))
-                    .filter(|crumb| matches!(crumb.place, Place::Part(_)))
-                    .count();
                 assert_eq!(blinked, 0, "{detail:?}: of house {ordinal}");
                 if ordinal == 4 {
-                    assert!(sunk <= held, "{detail:?}: {sunk} near, {held} held far off");
+                    assert_eq!(sunk, 0, "{detail:?}: near ones for a house far off");
                 }
             }
         }
