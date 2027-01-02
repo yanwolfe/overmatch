@@ -14,8 +14,8 @@ import constants::MATERIAL_BIND_GROUP;
 // THE TABLE (binding 105 of the material group, one `vec4` per record, mesh-local metres): record
 // `c` for law chunk `c` is its header `(first, holes, planes, 0)`, then from record `first` what the chunk is laid
 // of (`Laid`: `(run, +)`, `(up, +)`, `(into, +)`, `(head, course, leaf, stagger)`, `(core, headers_every)`), then
-// its holes, those of the chunks beside it that come near it, and, of a tree, those of the chunks drawn with it that
-// it meets, three records each
+// its holes, of a tree with those of the chunks drawn with it that it meets, and those of the chunks beside it that
+// come near it, which take off its coat alone, three records each
 // (`construction::hole::Solid`: `(start, front)`, `(axis, length)`, `(flares, slope, back, sort)`: a bore
 // of radius `front` along unit `axis` that widens by `slope` from `flares` on, as far as `back`), then
 // its hull's planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`), of a tree each moved to where the wood
@@ -75,6 +75,8 @@ struct HoleHit {
 const CRUSHED: u32 = 0u;
 const BLIND: u32 = 1u;
 const THROWN: u32 = 2u;
+// Added to that, where it is no hole of this chunk's, which stands whole there and only loses its coat.
+const COAT_ONLY: u32 = 3u;
 
 // A hole, as the table holds it.
 struct Solid {
@@ -86,13 +88,17 @@ struct Solid {
     slope: f32,
     back: f32,
     sort: u32,
+    // Whether the chunk is cut by it, or loses its coat alone.
+    opens: bool,
 }
 
 fn solid_at(record: u32) -> Solid {
     let mouth = hole_table[record];
     let way = hole_table[record + 1u];
     let flare = hole_table[record + 2u];
-    return Solid(mouth.xyz, mouth.w, way.xyz, way.w, flare.x, flare.y, flare.z, u32(flare.w));
+    let made = u32(flare.w);
+    return Solid(
+        mouth.xyz, mouth.w, way.xyz, way.w, flare.x, flare.y, flare.z, made % COAT_ONLY, made < COAT_ONLY);
 }
 
 fn laid_at(record: u32) -> Laid {
@@ -281,7 +287,7 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
             hit.struck = struck;
             mouth = radius;
         }
-        if beside < strays + 0.5 * radius {
+        if hole.opens && beside < strays + 0.5 * radius {
             near[count] = k;
             count++;
         }

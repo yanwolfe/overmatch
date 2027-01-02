@@ -1468,9 +1468,10 @@ pub(crate) fn piece_hole_table(
 /// each named chunk's [`laid`], its holes, [`HOLES_PER_CHUNK`] at most, and its hull's planes, all drawn
 /// `offset` back from the asset frame. `None` when no named chunk shows a hole.
 ///
-/// What coats a wall comes off farther than the hole ([`coat_off_m`]), so a chunk shows the holes of every chunk
-/// about it too, standing or gone: a coat that came off stays off when the chunk with the hole falls. Its own come
-/// first, and one that several chunks hold counts once.
+/// A chunk is drawn open where it is cut itself, as rounds and sight meet it. But what coats a wall comes off
+/// farther than the hole ([`coat_off_m`]), so the holes of every chunk about it, standing or gone, take off its coat
+/// ([`COAT_ONLY`]): one that came off stays off when the chunk with the hole falls. Its own come first, and one that
+/// several chunks hold counts once.
 ///
 /// A tree's bark stands off its chunk's hull, to either side of it. There each plane lies where the
 /// chunk's drawn wood ends that way, and a hole that opens on the hull opens on the bark
@@ -1544,15 +1545,15 @@ fn table(
             })
             .map(|&(n, o)| n.extend(farthest(&drawn, n).unwrap_or(o)))
             .collect();
-        let mut shown: Vec<(usize, Hole, Solid)> = Vec::new();
+        let mut shown: Vec<(usize, Hole, [Vec4; 3])> = Vec::new();
         for &(of, hole, solid) in about {
             if shown.len() == HOLES_PER_CHUNK {
                 break;
             }
-            let solid = if beside.iter().any(|&(b, _)| b == of) {
-                solid.through(&wood(of))
+            let (solid, opens) = if beside.iter().any(|&(b, _)| b == of) {
+                (solid.through(&wood(of)), true)
             } else if of == c || cut.is_none() {
-                solid.through(&drawn)
+                (solid.through(&drawn), of == c)
             } else {
                 continue; // A tree's wood shows no hole across a wall that is drawn.
             };
@@ -1560,7 +1561,7 @@ fn table(
             if !(shown.iter())
                 .any(|(b, other, _)| hole.same(centroid, other, kind.baked_centroid(*b)))
             {
-                shown.push((of, hole, solid));
+                shown.push((of, hole, records(solid, opens)));
             }
         }
         if shown.is_empty() {
@@ -1573,7 +1574,7 @@ fn table(
             0.0,
         );
         table.extend(laid);
-        table.extend(shown.into_iter().flat_map(|(.., solid)| records(solid)));
+        table.extend(shown.into_iter().flat_map(|(.., records)| records));
         table.extend(open);
     }
     (table.len() > headers).then_some(table)
@@ -1635,9 +1636,19 @@ fn laid(kind: &ConstructionKind, c: usize, offset: Vec3) -> [Vec4; 5] {
     ]
 }
 
-/// A hole as the table holds it: `(start, front)`, `(axis, length)`, `(flares, slope, back, how it was made)`.
-fn records(hole: Solid) -> [Vec4; 3] {
+/// Added in the table to how a hole was made, where it is cut in a chunk beside the one it is written for and takes
+/// off that one's coat alone.
+const COAT_ONLY: usize = 3;
+
+/// A hole as the table holds it: `(start, front)`, `(axis, length)`, `(flares, slope, back, how it was made)`; and
+/// whether it `opens` the chunk it is written for, or is [`COAT_ONLY`] there.
+fn records(hole: Solid, opens: bool) -> [Vec4; 3] {
     let start = hole.from + hole.axis * hole.opens;
+    let made = match hole.made {
+        Made::Bored => 0.0,
+        Made::Blind => 1.0,
+        Made::Thrown => 2.0,
+    };
     [
         start.as_vec3().extend(hole.front as f32),
         (hole.axis.as_vec3()).extend((hole.ends - hole.opens) as f32),
@@ -1645,11 +1656,7 @@ fn records(hole: Solid) -> [Vec4; 3] {
             (hole.flares - hole.opens) as f32,
             hole.slope as f32,
             hole.back as f32,
-            match hole.made {
-                Made::Bored => 0.0,
-                Made::Blind => 1.0,
-                Made::Thrown => 2.0,
-            },
+            if opens { made } else { made + COAT_ONLY as f32 },
         ),
     ]
 }
@@ -3479,11 +3486,11 @@ pub(crate) mod tests {
     /// THE TABLE IS WHAT THE SHADER WALKS (`construction_holes.wesl`): chunk `c`'s header at record `c`
     /// names where its records start, how many holes and how many planes follow: what it is laid of, then each
     /// hole, its [`Solid`] in mesh-local metres (the chunk's centroid plus the record's millimetres), and its
-    /// hull's planes. Its own holes come first, then those of the chunks about it, each once, so a coat comes off
-    /// across a chunk's border and stays off when the chunk with the hole is gone. A chunk no longer standing, or
-    /// far from every hole, has an empty header. At most [`HOLES_PER_CHUNK`] holes are written and the header counts exactly those, or the
-    /// shader reads its planes from the wrong records. The holes are ASSUMED fixture data, set
-    /// directly rather than cut by law.
+    /// hull's planes. Its own holes come first, then those of the chunks about it, each once and for the coat alone,
+    /// so a coat comes off across a chunk's border and stays off when the chunk with the hole is gone. A chunk no
+    /// longer standing, or far from every hole, has an empty header. At most [`HOLES_PER_CHUNK`] holes are written
+    /// and the header counts exactly those, or the shader reads its planes from the wrong records. The holes are
+    /// ASSUMED fixture data, set directly rather than cut by law.
     #[test]
     fn the_hole_table_carries_each_standing_chunk_s_holes_and_hull() {
         let kind = bare_house();
@@ -3570,6 +3577,7 @@ pub(crate) mod tests {
                 assert!(got.abs_diff_eq(want, 1e-5), "hole {k}: {got}, not {want}");
             }
         }
+        assert_eq!(cut[8].w, COAT_ONLY as f32, "a round's, in another chunk");
         let hull: Vec<Vec4> = planes.iter().map(|(n, o)| n.extend(*o)).collect();
         assert_eq!(
             cut[9..][..planes.len()],
@@ -3587,14 +3595,60 @@ pub(crate) mod tests {
         assert_eq!(table[c].y, HOLES_PER_CHUNK as f32);
     }
 
-    /// THE SHADER READS THE TABLE AS IT IS WRITTEN: its cap on a chunk's holes, by which it sizes its arrays, and
-    /// how many records what a chunk is laid of takes. Another of either reads holes and planes from the wrong
-    /// records.
+    /// A CHUNK IS DRAWN OPEN WHERE IT IS CUT ITSELF, AND NOWHERE ELSE: rounds and sight meet it by its own holes, and a
+    /// joist's end that the breach in its wall overlaps stands whole for them. Drawn bitten, it would stop what seems to
+    /// pass. Mutant: every hole of the table cut. Fixture: an opening 30 cm wide through the middle of every other
+    /// chunk of the shipped house, each cut in that one alone.
+    #[test]
+    fn a_chunk_is_drawn_open_where_it_is_cut_itself() {
+        let kind = shipped_house();
+        let layout = &kind.layout;
+        let through = Hole {
+            from: [0, 0, -500],
+            way: [0, 0, i16::MAX],
+            long: 1000,
+            front: 150,
+            back: 150,
+            speed: 0,
+            burst: true,
+        };
+        let holes: Vec<Vec<Hole>> = (0..layout.blocks.len())
+            .map(|c| {
+                if c % 2 == 0 {
+                    vec![through]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        let table = hole_table(&kind, &Shape::intact(layout), &holes).expect("holes");
+        let mut coats = 0;
+        for (c, own) in holes.iter().enumerate() {
+            let [first, count] = [table[c].x, table[c].y].map(|n| n as usize);
+            let held: Vec<[Vec4; 3]> = (own.iter())
+                .map(|hole| records(hole.solid(kind.baked_centroid(c)), true))
+                .collect();
+            let cut: &[Vec4] = match count {
+                0 => &[],
+                _ => &table[first + laid(&kind, c, Vec3::ZERO).len()..][..3 * count],
+            };
+            let (open, coat): (Vec<&[Vec4]>, Vec<&[Vec4]>) =
+                (cut.chunks(3)).partition(|hole| hole[2].w < COAT_ONLY as f32);
+            assert_eq!(open, held, "chunk {c}");
+            coats += coat.len();
+        }
+        assert!(coats > 0, "the fixture's holes reach the chunks beside");
+    }
+
+    /// THE SHADER READS THE TABLE AS IT IS WRITTEN: its cap on a chunk's holes, by which it sizes its arrays, how
+    /// many records what a chunk is laid of takes, and what says that a hole takes the coat alone. Another of the
+    /// first two reads holes and planes from the wrong records, of the last cuts chunks that stand whole.
     #[test]
     fn the_shader_reads_as_many_records_as_are_written() {
         let kind = bare_house();
         for (file, what, count) in [
             ("construction_holes", "HOLES_PER_CHUNK", HOLES_PER_CHUNK),
+            ("construction_holes", "COAT_ONLY", COAT_ONLY),
             (
                 "construction_torn",
                 "LAID_RECORDS",
