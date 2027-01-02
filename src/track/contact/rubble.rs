@@ -582,13 +582,14 @@ impl RubbleBodies<'_> {
                 (s.support(dir) - slab.origin).dot(dir),
             )
         };
-        let (u0, u1) = extent(slab.axis);
-        let (l0, l1) = extent(slab.lat);
-        let (inner, outer) = extent(slab.out);
-        let u = (u0.max(0.0), u1.min(slab.len));
-        let l = (l0.max(slab.lateral.0), l1.min(slab.lateral.1));
-        let radial = (slab.face - slab.reach, slab.face + slab.travel);
-        if u.1 <= u.0 || l.1 <= l.0 || outer <= radial.0 || inner >= radial.1 {
+        let misses = |dir: Vec3, lo: f32, hi: f32| {
+            let (near, far) = extent(dir);
+            far <= lo || near >= hi || far <= near
+        };
+        if misses(slab.axis, 0.0, slab.len)
+            || misses(slab.lat, slab.lateral.0, slab.lateral.1)
+            || misses(slab.out, slab.face - slab.reach, slab.face + slab.travel)
+        {
             return None; // No positive volume reaches the probe envelope.
         }
         let triangles = s.triangles.get_or_init(|| {
