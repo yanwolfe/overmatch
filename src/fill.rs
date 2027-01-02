@@ -43,9 +43,7 @@
 mod shown;
 mod world;
 
-pub(crate) use shown::{
-    Heaped, Raising, Rise, Runs, ShownFill, ShownGround, falls_s, run_out, runs_s, seconds_since,
-};
+pub(crate) use shown::{Raising, Rise, Runs, ShownFill, ShownGround, run_out};
 pub(crate) use world::{Pours, plugin, reconstruct};
 
 use std::cmp::Reverse;
@@ -106,6 +104,14 @@ impl Stand {
     /// The surface; the ground where none stands.
     pub(crate) fn top(&self) -> f32 {
         self.ground.max(self.rubble)
+    }
+
+    /// What lies `deep` m under it.
+    fn under(self, deep: f32) -> Self {
+        Self {
+            rubble: self.rubble - deep,
+            ..self
+        }
     }
 }
 
@@ -608,14 +614,23 @@ impl Surface {
     /// Its height over world plan point `at`, where rubble stands in that cell, and its rise along x
     /// and z.
     pub(crate) fn facet(&self, at: Vec2) -> Option<(f32, Vec2)> {
+        self.cell_at(at, |node| node.top())
+    }
+
+    /// As [`Self::facet`], its sides going on into the ground.
+    pub(crate) fn sides(&self, at: Vec2) -> Option<(f32, Vec2)> {
+        self.cell_at(at, |node| node.rubble)
+    }
+
+    fn cell_at(&self, at: Vec2, height: fn(Stand) -> f32) -> Option<(f32, Vec2)> {
         if self.is_empty() {
             return None;
         }
         let grid = at / NODE;
         let low = grid.floor();
-        let tops = self.raised(low.as_ivec2())?.map(|node| node.top());
+        let heights = self.raised(low.as_ivec2())?.map(height);
         let part = grid - low;
-        let (height, rise) = facet(tops, part.x, part.y);
+        let (height, rise) = facet(heights, part.x, part.y);
         Some((height, rise / NODE))
     }
 
@@ -737,6 +752,37 @@ impl Surface {
             self.steepest = (self.steepest).max(Vec2::new(rise(IVec2::X), rise(IVec2::Y)));
         }
         rose
+    }
+}
+
+impl Surface {
+    /// Raises it to what lies `deep` m under `over` at each node, in every tile where `over` rose about one
+    /// of `rose`. What stands higher stays. It is for what lies on it: [`Self::may_face`] does not hold for it.
+    pub(crate) fn follow(
+        &mut self,
+        over: &Self,
+        rose: impl Iterator<Item = IVec2>,
+        deep: impl Fn(IVec2) -> f32,
+    ) {
+        // The nodes beside one that rose may be new, and count where its sides end.
+        let tiles: HashSet<IVec2> = rose
+            .flat_map(|at| each(tile_of(at - 1).0, tile_of(at + 1).0))
+            .collect();
+        for tile in tiles {
+            let Some(stands) = over.nodes.0.get(&tile) else {
+                continue; // No pour read a node of it.
+            };
+            let own = (self.nodes.0.entry(tile)).or_insert_with(|| Box::new([None; _]));
+            for (k, (own, stands)) in own.iter_mut().zip(stands.iter()).enumerate() {
+                let Some(stands) = stands else {
+                    continue;
+                };
+                let k = k as i32;
+                let under = stands.under(deep(tile * TILE + IVec2::new(k % TILE, k / TILE)));
+                let own = own.get_or_insert(under);
+                own.rubble = own.rubble.max(under.rubble);
+            }
+        }
     }
 }
 

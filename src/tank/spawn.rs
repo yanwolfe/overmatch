@@ -286,18 +286,16 @@ mod proxy_tests {
         );
     }
 
-    /// Each ray's [`crate::aim::aim_distance`] out to `max`, aimed by `own`, with avian's tree
+    /// Each ray's [`crate::aim::AimField::distance`] out to `max`, aimed by `own`, with avian's tree
     /// empty: tanks answer from their sets alone.
     fn aimed(world: &mut World, rays: &[Ray3d], max: f32, own: Entity) -> Vec<f32> {
-        use crate::ballistics::armour_set::LiveArmour;
-        use avian3d::prelude::SpatialQuery;
         use bevy::ecs::system::RunSystemOnce;
         world.init_resource::<avian3d::collider_tree::ColliderTrees>();
         let rays = rays.to_vec();
         world
-            .run_system_once(move |spatial: SpatialQuery, armour: LiveArmour| {
+            .run_system_once(move |field: crate::aim::AimField| {
                 rays.iter()
-                    .map(|&ray| crate::aim::aim_distance(&spatial, &armour, ray, max, own))
+                    .map(|&ray| field.distance(ray, 0.0, max, own))
                     .collect::<Vec<f32>>()
             })
             .expect("the aim probe runs")

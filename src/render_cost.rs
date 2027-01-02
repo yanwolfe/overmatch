@@ -47,15 +47,17 @@
 //!   per-view lines count sets, and the per-phase total is the draw count: Metal has no native
 //!   multi-draw-indirect, and wgpu-hal encodes one indirect draw per command on the CPU (vendored
 //!   wgpu-hal-29.0.4/src/metal/command.rs, `draw_indexed_indirect`). Sorted phases draw one item
-//!   per command. Read after the phases are batched, in `PrepareBindGroups`.
+//!   per command. Read after the phases are batched, in `PrepareBindGroups`. Beside them, each camera's
+//!   and its shadow maps' `meshes` and `triangles`: what the CPU left after frustum and level of detail,
+//!   at each mesh's own triangle count (`scripts/perf/landings.py` keeps both for every landing).
 //! * **`SPIKE_ABLATE=<feature>[,<feature>…]`**: render features removed, to measure what each costs
 //!   by difference. `bloom` and `depth_prepass` remove those components from every `Camera3d`;
 //!   `env_light` stops `sky` from filtering the sky's environment light and giving it to views;
 //!   `ui` hides every UI node, which removes the UI's extraction and drawing but not its layout
 //!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
 //!   free feature. Never part of a shipped measurement: the picture changes.
-//!   `inset_half`, `inset_bloom` price the pen cam corner's parts while it shows
-//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size, no bloom on its camera.
+//!   `inset_half` prices the pen cam corner's pixels while it shows
+//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size.
 //!   `terrain_patches`, `terrain_furrows`, `terrain_churned`, `terrain_wet` and `terrain_snow` each take one
 //!   of the laws of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
@@ -76,6 +78,7 @@ use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d};
 use bevy::core_pipeline::prepass::{AlphaMask3dPrepass, DepthPrepass, Opaque3dPrepass};
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::light::{CascadeShadowConfig, ShadowFilteringMethod};
+use bevy::pbr::RenderMeshInstances;
 use bevy::pbr::Shadow;
 #[cfg(test)]
 use bevy::pbr::{RenderMeshInstanceGpuQueue, RenderMeshInstanceGpuQueues};
@@ -83,18 +86,22 @@ use bevy::platform::time::Instant;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::batching::gpu_preprocessing::IndirectParametersBuffers;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
+use bevy::render::mesh::{RenderMesh, RenderMeshBufferInfo};
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_phase::{
     BinnedPhaseItem, BinnedRenderPhase, SortedPhaseItem, ViewBinnedRenderPhases,
     ViewSortedRenderPhases,
 };
 #[cfg(test)]
 use bevy::render::sync_world::MainEntity;
-use bevy::render::view::RetainedViewEntity;
+use bevy::render::view::{
+    ExtractedView, RenderShadowMapVisibleEntities, RenderVisibleEntities, RetainedViewEntity,
+};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use serde_json::json;
 
-use crate::render_policy::CameraProfile;
 use crate::terrain_blend::TerrainAblate;
 use crate::trace::{JsonlSink, role_path};
 
@@ -114,7 +121,6 @@ pub(crate) struct Ablate {
     tank_casters: bool,
     /// The pen cam inset's target at half size.
     pub(crate) inset_half: bool,
-    inset_bloom: bool,
     /// The terrain material's shader-def levers; read when `world` builds the material.
     pub(crate) terrain: TerrainAblate,
     /// Four tufts for each of the map's.
@@ -122,7 +128,7 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 16] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
@@ -133,7 +139,6 @@ static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     }),
     ("tank-casters", |ablate| ablate.tank_casters = true),
     ("inset_half", |ablate| ablate.inset_half = true),
-    ("inset_bloom", |ablate| ablate.inset_bloom = true),
     ("terrain_patches", |ablate| ablate.terrain.patches = true),
     ("terrain_furrows", |ablate| ablate.terrain.furrows = true),
     ("terrain_churned", |ablate| ablate.terrain.churned = true),
@@ -349,23 +354,11 @@ fn ablation_instruments(app: &mut App) {
 fn ablate_camera_features(
     mut commands: Commands,
     ablate: Res<Ablate>,
-    cameras: Query<
-        (
-            Entity,
-            Has<Bloom>,
-            Has<DepthPrepass>,
-            Option<&CameraProfile>,
-        ),
-        With<Camera3d>,
-    >,
+    cameras: Query<(Entity, Has<Bloom>, Has<DepthPrepass>), With<Camera3d>>,
 ) {
-    for (camera, bloom, depth_prepass, profile) in &cameras {
+    for (camera, bloom, depth_prepass) in &cameras {
         if ablate.bloom && bloom {
             commands.entity(camera).remove::<Bloom>();
-        }
-        if ablate.inset_bloom && bloom && matches!(profile, Some(CameraProfile::PenCamInset)) {
-            commands.entity(camera).remove::<Bloom>();
-            info!("render_cost: inset_bloom: bloom removed from the pen cam inset camera {camera}");
         }
         if ablate.depth_prepass && depth_prepass {
             commands.entity(camera).remove::<DepthPrepass>();
@@ -385,6 +378,12 @@ fn log_phase_census(
     ),
     transparent: Option<Res<ViewSortedRenderPhases<Transparent3d>>>,
     indirect: Option<Res<IndirectParametersBuffers>>,
+    (cameras, shadow_maps, instances, meshes): (
+        Query<(&ExtractedView, &RenderVisibleEntities), With<ExtractedCamera>>,
+        Query<&RenderShadowMapVisibleEntities>,
+        Res<RenderMeshInstances>,
+        Res<RenderAssets<RenderMesh>>,
+    ),
 ) {
     let now = Instant::now();
     if next_s.is_some_and(|next| now < next) {
@@ -408,6 +407,51 @@ fn log_phase_census(
     log_indirect::<Opaque3dPrepass>("opaque_prepass", indirect);
     log_indirect::<AlphaMask3dPrepass>("alpha_mask_prepass", indirect);
     log_indirect::<Shadow>("shadow", indirect);
+    for (view, seen) in &cameras {
+        log_geometry(
+            "camera",
+            &view.retained_view_entity,
+            seen,
+            &instances,
+            &meshes,
+        );
+    }
+    for (view, (_, seen)) in shadow_maps.iter().flat_map(|maps| &maps.subviews) {
+        log_geometry("shadow", view, seen, &instances, &meshes);
+    }
+}
+
+/// The meshes one view draws, and their triangles (module doc). A mesh still on its way to the GPU draws
+/// nothing and counts nothing.
+fn log_geometry(
+    kind: &str,
+    view: &RetainedViewEntity,
+    seen: &RenderVisibleEntities,
+    instances: &RenderMeshInstances,
+    meshes: &RenderAssets<RenderMesh>,
+) {
+    let (mut count, mut triangles) = (0_u64, 0_u64);
+    for (_, entity) in seen
+        .get::<Mesh3d>()
+        .iter()
+        .flat_map(|class| &class.entities_cpu_culling)
+    {
+        let Some(mesh) = instances
+            .mesh_asset_id(*entity)
+            .and_then(|id| meshes.get(id))
+        else {
+            continue;
+        };
+        count += 1;
+        triangles += u64::from(match mesh.buffer_info {
+            RenderMeshBufferInfo::Indexed { count, .. } => count,
+            RenderMeshBufferInfo::NonIndexed => mesh.vertex_count,
+        }) / 3;
+    }
+    info!(
+        "phase_census: {kind} view={} meshes={count} triangles={triangles}",
+        view_label(view)
+    );
 }
 
 /// The removals bevy's GPU mesh extraction queued this frame, every worker's queue together. Valid

@@ -50,7 +50,7 @@ class Marks(unittest.TestCase):
     def test_the_four_line_shapes_parse_and_other_lines_do_not(self) -> None:
         lines = [
             "2026-10-18 INFO something else at t=1.000 s",
-            shows("Slice", 61.25),
+            shows("Cut", 61.25),
             shows("Victim", 70.5),
             shows("Glass", 80.0, surface="World"),
             clears(84.0),
@@ -74,7 +74,7 @@ class Marks(unittest.TestCase):
             parse_marks([shows("Mystery", 1.0)])
 
     def test_every_corner_kind_is_classed(self) -> None:
-        for kind in ("Glass", "Slice", "Ricochet", "Damaged"):
+        for kind in ("Glass", "Cut", "Bounce", "Outside"):
             self.assertEqual(parse_marks([shows(kind, 1.0)])[0].label, "corner", kind)
         self.assertEqual(parse_marks([shows("Victim", 1.0)])[0].label, "glass")
 
@@ -207,7 +207,7 @@ class Command(unittest.TestCase):
         (self.dir / "corner-on.client.jsonl").write_text(
             stream(80.0, ms_at=lambda t: 16.0 if 60.0 < t <= 64.0 else 10.0)
         )
-        (self.dir / "corner-on.log").write_text("\n".join([shows("Slice", 60.0), clears(64.0)]) + "\n")
+        (self.dir / "corner-on.log").write_text("\n".join([shows("Cut", 60.0), clears(64.0)]) + "\n")
         code, out, err = self.run_main(
             "--stream", str(self.dir / "corner-on.client.jsonl"),
             "--log", str(self.dir / "corner-on.log"),
@@ -232,7 +232,7 @@ class Command(unittest.TestCase):
             )
         )
         (self.dir / "mp-on.log").write_text(
-            "\n".join([shows("Slice", 60.0), clears(64.0), shows("Slice", 68.0)]) + "\n"
+            "\n".join([shows("Cut", 60.0), clears(64.0), shows("Cut", 68.0)]) + "\n"
         )
         code, out, err = self.run_main(
             "--stream", str(self.dir / "mp-on.client.jsonl"),
@@ -258,7 +258,7 @@ class Command(unittest.TestCase):
             with self.subTest(shift=shift):
                 (self.dir / "mp-on.log").write_text(
                     "harness: released script_tick=0 client_tick=3900 app_s=68 frame_s=60\n"
-                    + "\n".join([shows("Slice", 62), clears(64), shows("Slice", 68), run("starts", 70)])
+                    + "\n".join([shows("Cut", 62), clears(64), shows("Cut", 68), run("starts", 70)])
                 )
                 (self.dir / "mp-off.log").write_text(
                     f"harness: released script_tick=0 client_tick=3900 app_s=90 frame_s={60 + shift}\n"
@@ -283,7 +283,7 @@ class Command(unittest.TestCase):
                 self.assertEqual(result["surfaces"]["corner"]["off"]["worst"], 10)
 
     def test_off_run_takes_the_paired_runs_windows_and_says_derived(self) -> None:
-        (self.dir / "corner-on.log").write_text("\n".join([shows("Slice", 60.0), clears(64.0)]) + "\n")
+        (self.dir / "corner-on.log").write_text("\n".join([shows("Cut", 60.0), clears(64.0)]) + "\n")
         # The on run's numbers: 16 ms in its window; the off run's same seconds cost 11 ms (the
         # workload there), so the surface's cost over that workload is 5 ms.
         on_stats = {"n": 400, "mean": 16.0, "p50": 16.0, "p95": 16.0, "p99": 16.0, "worst": 16.0}
@@ -317,7 +317,7 @@ class Command(unittest.TestCase):
             stream(80.0, ms_at=lambda t: 16.0 if 60.0 < t <= 64.0 else (18.0 if 64.0 < t <= 70.0 else 10.0))
         )
         (self.dir / "mp-on.log").write_text(
-            "\n".join([shows("Slice", 60.0), shows("Victim", 64.0), clears(70.0)]) + "\n"
+            "\n".join([shows("Cut", 60.0), shows("Victim", 64.0), clears(70.0)]) + "\n"
         )
         code, out, err = self.run_main(
             "--stream", str(self.dir / "mp-on.client.jsonl"),
@@ -336,11 +336,11 @@ class Command(unittest.TestCase):
 
     def test_an_off_run_that_showed_the_surface_is_refused(self) -> None:
         # The game's damage-model view: every opening must invalidate the paired off baseline.
-        for surface, opening in [("corner", shows("Slice", 61.0)),
+        for surface, opening in [("corner", shows("Cut", 61.0)),
                                  ("glass", shows("Victim", 61.0)),
                                  ("glass", f"{PREFIX}pen cam: the x-ray is on at t=61.000 s (Time<Real>)")]:
             with self.subTest(surface=surface, opening=opening):
-                (self.dir / "on.log").write_text(shows("Slice" if surface == "corner" else "Victim", 60.0) + "\n")
+                (self.dir / "on.log").write_text(shows("Cut" if surface == "corner" else "Victim", 60.0) + "\n")
                 (self.dir / "off.client.jsonl").write_text(stream(80.0))
                 (self.dir / "off.log").write_text(opening + "\n")
                 code, _, err = self.run_main(
@@ -352,7 +352,7 @@ class Command(unittest.TestCase):
 
     def test_a_requested_surface_without_a_segment_fails(self) -> None:
         (self.dir / "on.client.jsonl").write_text(stream(80.0))
-        (self.dir / "on.log").write_text(shows("Slice", 60.0) + "\n")
+        (self.dir / "on.log").write_text(shows("Cut", 60.0) + "\n")
         code, _, err = self.run_main(
             "--stream", str(self.dir / "on.client.jsonl"), "--log", str(self.dir / "on.log"),
             "--surface", "corner", "--surface", "glass",
@@ -363,7 +363,7 @@ class Command(unittest.TestCase):
     def test_a_half_written_last_row_is_forgiven_but_a_middle_one_is_not(self) -> None:
         good = stream(80.0)
         (self.dir / "tail.client.jsonl").write_text(good + '{"t": 80.01, "fra')
-        (self.dir / "on.log").write_text("\n".join([shows("Slice", 60.0), clears(64.0)]) + "\n")
+        (self.dir / "on.log").write_text("\n".join([shows("Cut", 60.0), clears(64.0)]) + "\n")
         code, _, err = self.run_main(
             "--stream", str(self.dir / "tail.client.jsonl"), "--log", str(self.dir / "on.log"),
             "--surface", "corner",

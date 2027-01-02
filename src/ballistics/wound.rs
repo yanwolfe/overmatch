@@ -22,7 +22,7 @@ use avian3d::prelude::SimpleCollider;
 use bevy::prelude::*;
 
 use super::VolumeCrossing;
-use super::collect::{self, Corridor};
+use super::collect::{self, Corridor, line_in_box};
 use super::resolve::{FieldReach, Leg, PROBE_MARGIN, ResolveContext, field_presence};
 use super::walk::{self, WalkError, WitnessSpans};
 use crate::cost::stages::Work;
@@ -56,24 +56,6 @@ fn candidates(
     );
     out.sort();
     out
-}
-
-/// Where the line `t·axis` lies inside the box `[min, max]` (both relative to the line's origin):
-/// the parameter interval, `None` where it misses.
-fn line_in_box(axis: Vec3, min: Vec3, max: Vec3) -> Option<(f32, f32)> {
-    let (mut enter, mut leave) = (f32::NEG_INFINITY, f32::INFINITY);
-    for i in 0..3 {
-        if axis[i] == 0.0 {
-            if min[i] > 0.0 || max[i] < 0.0 {
-                return None;
-            }
-        } else {
-            let (a, b) = (min[i] / axis[i], max[i] / axis[i]);
-            enter = enter.max(a.min(b));
-            leave = leave.min(a.max(b));
-        }
-    }
-    (enter <= leave).then_some((enter, leave))
 }
 
 /// Each witness of `near` that the line `at + t·axis` is inside for some `t ∈ [0, length]`: its
@@ -116,8 +98,8 @@ fn presence(
     let mut kept = Vec::new();
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for &(node, primitive) in run {
-        let (pose, collider, _) = context.world.geometry(primitive);
-        let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+        let (pose, matter) = context.world.geometry(primitive);
+        let bounds = (matter.collider).aabb(pose.position, pose.rotation, 0.0);
         let (min, max) = (bounds.min - at - margin, bounds.max - at + margin);
         if line_in_box(axis, min, max).is_none_or(|(enter, leave)| leave < 0.0 || enter > length) {
             continue;

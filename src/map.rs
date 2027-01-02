@@ -6,10 +6,11 @@
 //! written in. Every asset it names resolves against its OWN directory, so a map moves as a directory and
 //! the systems that read it never learn an id.
 //!
-//! ONE PARSE. Simulation plugins initialize [`MapManifest`] from [`load`]; a terrain-only root
-//! admits it at Startup through [`crate::terrain_grid::decode_height_grid`]. The terrain decode
-//! takes its extent and heightmap from that resource; [`crate::scatter`] takes its instances too. [`content_digest`] delegates to
-//! [`load`], so compatibility checks cannot bypass admission.
+//! ONE PARSE. A process reads its map once ([`shipped`]). Simulation plugins initialize [`MapManifest`]
+//! from that; a terrain-only root admits it at Startup through [`crate::terrain_grid::decode_height_grid`].
+//! The terrain decode takes its extent and heightmap from that resource; [`crate::scatter`] takes its
+//! instances too. The handshake states the digest of the same snapshot, so a compatibility check cannot
+//! bypass admission.
 //!
 //! PROVISIONAL: the square play-area polygon stands in for the natural border (#200); its floor
 //! and ceiling stand in for authored vertical bounds informed by logged escapes. Height and mask
@@ -21,7 +22,7 @@
 //!
 //! THE MAP IS A COMPATIBILITY TERM. Nothing here replicates — both peers derive their terrain and
 //! their scatter from these bytes — so which map a process loaded belongs in the connect-time
-//! handshake beside the wire manifest. [`content_digest`] is what it enters as.
+//! handshake beside the wire manifest. [`MapManifest::digest`] is what it enters as.
 //!
 //! THE READER VERIFIES THE CONVENTIONS. The manifest declares handedness, up axis, units, transform
 //! space, quaternion order and which way its images' pixels run; [`CoordinateSystem::check`] and
@@ -105,7 +106,8 @@ pub(crate) fn derived_asset(name: &str) -> String {
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub(crate) struct MapManifest {
     pub(crate) play_area: PlayArea,
-    /// Compatibility digest of the exact bytes admitted by `load`.
+    /// The map's compatibility term: the digest of the exact bytes admitted by [`load`]. Both peers derive
+    /// their world from them; client-only `view/` and `derived/` products do not participate.
     pub(crate) digest: u64,
     /// The manifest's own directory — what every asset name in it resolves against.
     dir: PathBuf,
@@ -145,8 +147,14 @@ impl MapManifest {
 
 impl FromWorld for MapManifest {
     fn from_world(_world: &mut World) -> Self {
-        load(&crate::assets::asset_root())
+        shipped().clone()
     }
+}
+
+/// The map this process plays, read once: its files must stay fixed while it runs.
+pub(crate) fn shipped() -> &'static MapManifest {
+    static SHIPPED: std::sync::OnceLock<MapManifest> = std::sync::OnceLock::new();
+    SHIPPED.get_or_init(|| load(&crate::assets::asset_root()))
 }
 
 /// Authored XZ spawn points. A load refuses one outside the play area, a starting server one without room
@@ -589,12 +597,6 @@ fn read_manifest(path: &Path) -> String {
         ),
         Err(err) => panic!("map: {} cannot be read: {err}", path.display()),
     }
-}
-
-/// The map's compatibility term, after every load-gate check. Both peers derive their world
-/// from these root bytes; client-only `view/` and `derived/` products do not participate.
-pub(crate) fn content_digest(root: &Path) -> u64 {
-    load(root).digest
 }
 
 /// The fold itself, pure: [`crate::fingerprint`]'s FNV-1a, byte-driven and integer-only, so every
@@ -1140,13 +1142,6 @@ pub(crate) mod tests {
         load(Path::new("/nonexistent-asset-root"));
     }
 
-    /// The handshake digest takes the same refusal: no tree without a map can name a world.
-    #[test]
-    #[should_panic(expected = "set BEVY_ASSET_ROOT")]
-    fn a_missing_manifest_has_no_digest() {
-        content_digest(Path::new("/nonexistent-asset-root"));
-    }
-
     /// PRESENT-BUT-BROKEN (ADR-0011): a manifest path that exists and cannot be read carries its
     /// own error, not the absence message. Read here as a directory standing where the file should
     /// be — the same `read_to_string` failure a permission bit or a non-UTF-8 file produces.
@@ -1219,7 +1214,7 @@ pub(crate) mod tests {
             })
             .collect();
         let construction_files: Vec<_> = construction_texts.iter().map(Vec::as_slice).collect();
-        let shipped = content_digest(&root);
+        let shipped = manifest.digest;
         for omitted in 0..construction_files.len() {
             let mut incomplete = files.clone();
             incomplete.extend(
@@ -1317,19 +1312,13 @@ pub(crate) mod tests {
         }
 
         fn refuses(&self, parts: &[&str]) {
-            for digest_only in [false, true] {
-                let refusal = std::panic::catch_unwind(|| {
-                    if digest_only {
-                        content_digest(&self.0);
-                    } else {
-                        load(&self.0);
-                    }
-                })
-                .expect_err("startup and compatibility must both refuse invalid map data");
-                let reason = refusal.downcast_ref::<String>().expect("formatted refusal");
-                for part in parts {
-                    assert!(reason.contains(part), "{reason}");
-                }
+            let refusal = std::panic::catch_unwind(|| {
+                load(&self.0);
+            })
+            .expect_err("a load must refuse invalid map data");
+            let reason = refusal.downcast_ref::<String>().expect("formatted refusal");
+            for part in parts {
+                assert!(reason.contains(part), "{reason}");
             }
         }
     }
@@ -1355,7 +1344,6 @@ pub(crate) mod tests {
             .collect();
         let fixture = MapFixture::placing(serde_json::json!(records));
         let admitted = load(&fixture.0);
-        assert_eq!(content_digest(&fixture.0), admitted.digest);
         for (instance, ordinal) in admitted.instances.iter().zip(0..=u16::MAX) {
             assert_eq!(instance.ordinal, ordinal);
             assert_eq!(instance.id, format!("pole_{ordinal:05}"));
@@ -1498,19 +1486,17 @@ pub(crate) mod tests {
     /// Compatibility must change with the bytes of the boundary, the surface, the list of skies, the ponds or
     /// a mask, including edits that still pass admission: a client whose painted mud is another ground would
     /// drive on a map the server does not have, one with its skies in another order would stand under another
-    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use
-    /// the same snapshot and neither may skip its checks.
+    /// than its match, and one with another pond would see a new tank stand in the water.
     #[test]
     fn mutations_of_the_maps_root_files_change_the_admitted_digest() {
         let fixture = MapFixture::new();
         let root = &fixture.0;
         let base = load(root).digest;
-        assert_eq!(content_digest(root), base);
         let path = map_dir(root).join(BOUNDARY_FILE);
         let boundary = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, boundary.replace("ceiling_m: (4", "ceiling_m: (5")).unwrap();
         assert_ne!(
-            content_digest(root),
+            load(root).digest,
             base,
             "boundary edit changes the compatibility term"
         );
@@ -1524,7 +1510,7 @@ pub(crate) mod tests {
         );
         std::fs::write(&path, another_ground).unwrap();
         assert_ne!(
-            content_digest(root),
+            load(root).digest,
             base,
             "a layer's ground changes the compatibility term"
         );
@@ -1533,7 +1519,7 @@ pub(crate) mod tests {
         let skies = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, r#"["dusk", "noon"]"#).unwrap();
         assert_ne!(
-            content_digest(root),
+            load(root).digest,
             base,
             "another order of the skies changes the compatibility term"
         );
@@ -1542,7 +1528,7 @@ pub(crate) mod tests {
         let ponds = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, ponds.replace("land.toml", "field.toml")).unwrap();
         assert_ne!(
-            content_digest(root),
+            load(root).digest,
             base,
             "another drawing's ponds change the compatibility term"
         );
@@ -1552,7 +1538,7 @@ pub(crate) mod tests {
         image.put_pixel(0, 0, image::Rgb([1, 0, 0])); // Fixture: a different valid mask sample.
         image.save(masks).unwrap();
         assert_ne!(
-            content_digest(root),
+            load(root).digest,
             base,
             "mask edit changes the compatibility term"
         );

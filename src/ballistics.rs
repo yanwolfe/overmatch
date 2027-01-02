@@ -12,8 +12,9 @@ use bevy::prelude::*;
 // `shot_trace::record` only evaluates its closure when tracing is armed.
 use serde_json::json;
 
+use crate::construction::hole::Bores;
 use crate::damage::{DamageConsequences, VolumeOf, hit_ancestor};
-use crate::damage_cam::recorder::{MarchRecorder, ShotRecorder, ShotRecording};
+use crate::damage_cam::recorder::{self, MainArmour, MarchRecorder, ShotRecorder, ShotRecording};
 use crate::spec::NoseShape;
 use crate::state::{GameplaySet, SimPhase};
 use crate::terrain_grid::HeightGrid;
@@ -27,7 +28,7 @@ pub(crate) use path::{FlightOutcome, PathClock};
 /// Pure resolution over collected hits: union charging, ε-welded micro-gaps and a caliber-wide
 /// disc (§13). [`resolve::decide`] adapts the live world; §13.6 invariants are bit-testable here.
 mod walk;
-pub(crate) use walk::VolumeMaterial;
+pub(crate) use walk::{DiscFrame, VolumeMaterial, WalkLaws};
 
 /// The game's damage model: shared environment and cavity-law stand-ins.
 use crate::physical_laws;
@@ -51,11 +52,12 @@ mod authored_constants {
     include!(concat!(env!("OUT_DIR"), "/ballistics_authored.rs"));
 }
 
-/// The game's damage model: the shared authored crew HP pool and geometry-based pen cam bands.
+/// The game's damage model: the shared authored crew HP pool and a stowed shell's.
 pub(crate) mod box_classes;
 
 /// Live §13 adapter: corridor collection, staged `begin`/`finish`, and plan-to-effect mapping.
 mod resolve;
+pub(crate) use resolve::{FIELD_REACH, disc_radius, layout};
 
 /// The witness pass (ADR-0040): the round's line and the field's directions intersected with the
 /// witness volumes the hard world never sees.
@@ -807,7 +809,7 @@ fn cast_disc_segment(
             if world.parts.contains(entity) {
                 world.count(crate::cost::stages::Work::MarchArmourShapes, 1);
             }
-            let (here, collider, surfaces) = world.geometry(entity);
+            let (here, matter) = world.geometry(entity);
             // Over a sweep, its motion through the interval; at a moment, or in a standalone
             // static fixture with no interval history, its pose there.
             let poses = world
@@ -837,19 +839,20 @@ fn cast_disc_segment(
                     },
                     node,
                     entity,
-                    collider,
-                    surfaces,
+                    matter,
                     start + dir * (max * enters),
                     start + dir * (max * leaves),
                     &mut tested,
                 );
+                // Avian's cast knows no hole.
                 let (mut contact, hit) = if let Some(rest) = poses.still()
+                    && matter.bored.is_whole()
                     && !swept.as_ref().is_some_and(|(motion, _)| motion.contained)
                 {
                     if max == 0.0 {
                         continue;
                     } // A stationary point has no static entering face.
-                    let Some((distance, normal)) = collider.cast_ray(
+                    let Some((distance, normal)) = matter.collider.cast_ray(
                         rest.position,
                         rest.rotation,
                         origin + offset,
@@ -1676,6 +1679,14 @@ pub struct VolumeCrossing {
     pub perforated: bool,
 }
 
+/// The volumes the crossings of `log` put a chord into.
+pub(crate) fn crossed(log: &[ArmourMark]) -> impl Iterator<Item = &VolumeCrossing> {
+    log.iter().flat_map(|mark| match mark {
+        ArmourMark::Crossing { volumes, .. } => volumes.as_slice(),
+        _ => &[],
+    })
+}
+
 /// One direction of a spall cone, as marched: where it stopped (where it entered the first hard
 /// body it met, or the struck tank's horizon when it met none), and the boxes it dosed.
 #[derive(Clone)]
@@ -2227,6 +2238,8 @@ struct MarchScene<'w, 's> {
     rigs: Query<'w, 's, (Entity, &'static crate::tank::Rig)>,
     locals: Query<'w, 's, &'static Transform, Without<Projectile>>,
     shapes: Query<'w, 's, (&'static Collider, Option<&'static BallisticSurfaces>)>,
+    // The holes rounds and bursts cut in a construction's chunks.
+    bores: Bores<'w, 's>,
     // Avian's tree: every collider, none of them a set's part ([`ProjectileMarchWorld::near`]).
     spatial: SpatialQuery<'w, 's>,
     // Each collider's broad-phase bounds, the ones `spatial`'s AABB queries test a reached leaf
@@ -2234,6 +2247,7 @@ struct MarchScene<'w, 's> {
     aabbs: Query<'w, 's, &'static ColliderAabb>,
     volumes: Query<'w, 's, &'static BallisticVolume>,
     owners: Query<'w, 's, &'static VolumeOf>,
+    main_armour: MainArmour<'w, 's>,
     parents: Query<'w, 's, &'static ChildOf>,
     // The heightmap ground, when the heightmap world is live: the march's terrain contacts read
     // the exact deterministic caster (see [`cast_disc_segment`]). Geometry-only fixtures may
@@ -2343,6 +2357,23 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
             .filter(|bounds| bounds.holds(at))
     }
 
+    /// The game's damage model: where a round that crossed `volumes` bursts, in the tank's box
+    /// `inside` or in none.
+    fn burst_place<'v>(
+        &self,
+        inside: Option<resolve::TankBox>,
+        volumes: impl Iterator<Item = &'v VolumeCrossing>,
+    ) -> path::PathBurst {
+        match inside {
+            Some(bounds)
+                if recorder::through_main_armour(volumes, bounds.tank(), &self.main_armour) =>
+            {
+                path::PathBurst::InTank
+            }
+            _ => path::PathBurst::Open,
+        }
+    }
+
     fn pose(&self, entity: Entity) -> Option<motion::Pose> {
         let fraction = self.moment.get()?;
         Some(self.interval(entity)?.at(fraction))
@@ -2446,17 +2477,26 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
         }
     }
 
-    /// A broad-query candidate's pose ([`Self::placed`]) and shape: an armour part's from its set,
+    /// A broad-query candidate's pose ([`Self::placed`]) and matter: an armour part's from its set,
     /// any other collider's own.
-    fn geometry(&self, entity: Entity) -> (motion::Pose, &Collider, Option<&BallisticSurfaces>) {
-        let (collider, surfaces) = match self.part(entity) {
-            Some(part) => (&part.shape, part.surfaces.as_ref()),
-            None => self
-                .shapes
-                .get(entity)
-                .expect("game's damage model: a broad-query candidate is a collider"),
+    fn geometry(&self, entity: Entity) -> (motion::Pose, collect::Matter<'_>) {
+        let matter = match self.part(entity) {
+            Some(part) => collect::Matter {
+                collider: &part.shape,
+                surfaces: part.surfaces.as_ref(),
+                bored: default(),
+            },
+            None => {
+                let (collider, surfaces) = (self.shapes.get(entity))
+                    .expect("game's damage model: a broad-query candidate is a collider");
+                collect::Matter {
+                    collider,
+                    surfaces,
+                    bored: self.bores.of(entity),
+                }
+            }
         };
-        (self.placed(entity), collider, surfaces)
+        (self.placed(entity), matter)
     }
 
     /// `entity`'s part in its tank's armour set; `None` for a collider outside every set.
@@ -3431,7 +3471,7 @@ fn march_shell_step(
                     &flight,
                     true,
                     Some(path::PathImpact::Ground { at: entry, normal }),
-                    burst.is_some(),
+                    burst.map_or(path::PathBurst::None, |burst| burst.place),
                 );
                 stopped = true;
                 break;
@@ -3481,7 +3521,8 @@ fn march_shell_step(
                 flight.position = moving.point;
                 let burst = burst_here(shell, &context, &flight, 0.0, None, health, tick.commands);
                 damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
-                publish_path_state(shell, tick, &budget, &flight, true, None, burst.is_some());
+                let place = burst.map_or(path::PathBurst::None, |burst| burst.place);
+                publish_path_state(shell, tick, &budget, &flight, true, None, place);
                 stopped = true;
                 break;
             };
@@ -3592,7 +3633,7 @@ fn publish_burst(
     burst: &BurstStep,
 ) {
     let face = burst.face.map(path::PathImpact::Burst);
-    publish_path_state(shell, tick, budget, flight, burst.ended, face, true);
+    publish_path_state(shell, tick, budget, flight, burst.ended, face, burst.place);
 }
 
 /// The game's damage model: publish a discrete state change at the seconds budget's cursor.
@@ -3603,7 +3644,7 @@ fn publish_path_state(
     flight: &resolve::Flight,
     stopped: bool,
     impact: Option<path::PathImpact>,
-    burst: bool,
+    burst: path::PathBurst,
 ) {
     let Some(shot) = shell.shot else { return }; // Tank-less sandbox shots have no network audience.
     let at = 1.0 - budget.remaining() / f64::from(tick.dt);
@@ -3855,9 +3896,14 @@ fn decide_playback(
         let bounced = matches!(decision, resolve::Decision::Bounce(_));
         let stopped = follow_fuzed(&mut fuze, &mut flight, decision, speed_left);
         if stopped && fuze.armed().is_some() {
-            out.back_mut()
-                .expect("the crossing that stopped the round was just decided")
-                .bursts_at_rest();
+            let last = out
+                .back()
+                .expect("the crossing that stopped the round was just decided");
+            let inside = context.world.holding_box(last.met(), flight.position);
+            let volumes =
+                crossed(&shell.marks.log).chain(out.iter().flat_map(|crossing| crossing.volumes()));
+            let place = context.world.burst_place(inside, volumes);
+            out.back_mut().expect("found above").bursts_at_rest(place);
         }
         cleared = bounced_out
             || clearance.is_some_and(|bounds| {
@@ -4023,6 +4069,7 @@ struct BurstStep {
     /// The pool units its field removed.
     removed: u64,
     face: Option<BurstFace>,
+    place: path::PathBurst,
 }
 
 /// AUTHORITY: fly the round `metres` of open path, where its fuze runs out, with the witness pass
@@ -4104,6 +4151,7 @@ fn burst_here(
         tank,
         inside: inside.map(|bounds| bounds.tank()),
     });
+    let place = (context.world).burst_place(inside, crossed(&shell.marks.log));
     shell.path.points.push(flight.position);
     commands.trigger(ShellBurst {
         position: flight.position,
@@ -4125,6 +4173,7 @@ fn burst_here(
         ended,
         removed,
         face,
+        place,
     })
 }
 
@@ -4740,9 +4789,9 @@ mod tests {
     }
 
     /// The least shown dose is the display's own edge: a full pool dosed that share of one HP point
-    /// shows a lost point, and a dose unit less shows full. The pen cam's floor band
-    /// (`pen_cam::potency::Potency::floor`) is that dose over the crew face and relies on it; a
-    /// floor read as the sim's quantum, as half a point, or as a whole point the conversion's half
+    /// shows a lost point, and a dose unit less shows full. How far the pen cam draws debris
+    /// (`pen_cam::potency::shown_to`) is that dose over the crew face and relies on it; an
+    /// edge read as the sim's quantum, as half a point, or as a whole point the conversion's half
     /// unit undercuts, fails here. Fixture pool: 30 HP points.
     #[test]
     fn the_least_shown_hp_is_the_displays_edge() {
@@ -8319,10 +8368,10 @@ pub(crate) mod march_tests {
         use avian3d::prelude::SimpleCollider;
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
-            .run_system_once(move |scene: MarchScene, armour: armour_set::LiveArmour| {
+            .run_system_once(move |scene: MarchScene, sight: crate::aim::AimField| {
                 let world = ProjectileMarchWorld::new(&scene);
-                let (pose, collider, _) = world.geometry(volume);
-                let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+                let (pose, matter) = world.geometry(volume);
+                let bounds = (matter.collider).aabb(pose.position, pose.rotation, 0.0);
                 let centre = (bounds.min + bounds.max) * 0.5;
                 // Fixture query margin, m: start outside the convex solid and finish beyond it.
                 let margin = 1.0;
@@ -8369,10 +8418,9 @@ pub(crate) mod march_tests {
                         .any(|layer| layer.present.iter().any(|present| present.volume == volume)),
                     "field must meet occupied matter"
                 );
-                let aimed = crate::aim::aim_distance(
-                    &world.spatial,
-                    &armour,
+                let aimed = sight.distance(
                     Ray3d::new(origin, Dir3::NEG_Z),
+                    0.0,
                     length,
                     Entity::PLACEHOLDER,
                 );
@@ -8452,7 +8500,7 @@ pub(crate) fn path_fixture(shot: crate::ShotId, tick: u32) -> FlightOutcome {
         velocity: Vec3::X * 500.0,
         stopped: false,
         impact: None,
-        burst: false,
+        burst: path::PathBurst::None,
         body: march_tests::FIXTURE_88,
         drag_k: fixture_drag_k(0.088, 10.2),
     }

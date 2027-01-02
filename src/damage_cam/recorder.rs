@@ -44,7 +44,7 @@ use super::wire::TankLife;
 use super::{PenetrationReport, Stance};
 use crate::ballistics::{
     ArmourMark, BurstField, ComponentHealth, ExternalArmour, FireShell, PenetrationMarks,
-    Projectile as Flying, ShellPath, ShotDose, SpallCone, SpallMarks,
+    Projectile as Flying, ShellPath, ShotDose, SpallCone, SpallMarks, VolumeCrossing,
 };
 use crate::damage::{
     DamageConsequences, EmptiedPools, Emptier, KnockoutReason, TankKnockedOut, TankVolumes,
@@ -201,7 +201,7 @@ pub(crate) struct MarchRecorder<'w, 's> {
 }
 
 /// The volumes of the main armour, as a record classes them (`record::class_of`).
-type MainArmour<'w, 's> =
+pub(crate) type MainArmour<'w, 's> =
     Query<'w, 's, &'static VolumeOf, (Without<ComponentHealth>, Without<ExternalArmour>)>;
 
 /// The game's damage model: whether the last of `log` is the round's burst inside `tank`: behind main
@@ -211,14 +211,20 @@ fn burst_inside(log: &[ArmourMark], tank: Entity, main_armour: &MainArmour) -> b
     let Some((ArmourMark::Burst { inside, .. }, before)) = log.split_last() else {
         return false;
     };
-    let of_tank = |volume| (main_armour.get(volume)).is_ok_and(|owner| owner.tank() == tank);
     *inside == Some(tank)
-        && before.iter().any(|mark| match mark {
-            ArmourMark::Crossing { volumes, .. } => {
-                (volumes.iter()).any(|crossed| crossed.perforated && of_tank(crossed.volume))
-            }
-            _ => false,
-        })
+        && through_main_armour(crate::ballistics::crossed(before), tank, main_armour)
+}
+
+/// The game's damage model: whether a round that crossed `volumes` went through main armour of `tank`.
+pub(crate) fn through_main_armour<'v>(
+    mut volumes: impl Iterator<Item = &'v VolumeCrossing>,
+    tank: Entity,
+    main_armour: &MainArmour,
+) -> bool {
+    volumes.any(|crossed| {
+        crossed.perforated
+            && (main_armour.get(crossed.volume)).is_ok_and(|owner| owner.tank() == tank)
+    })
 }
 
 impl MarchRecorder<'_, '_> {

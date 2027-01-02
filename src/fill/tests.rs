@@ -1,6 +1,7 @@
 //! The pour, in the game's environment destruction (game state only). Fixture throughout: a flat
 //! chunk 1 m by 2 m and 0.25 m thick on level ground, and rubble whose numbers no material states.
 
+use super::shown::falls_s;
 use super::*;
 
 const LAID: Vec3 = Vec3::new(1.0, 0.25, 2.0);
@@ -365,49 +366,63 @@ fn a_ray_meets_the_surface_its_facets_are() {
 
 /// THE SHOWN SURFACE ENDS AT THE AUTHORITY'S, to the last bit, and never stands over it on the way: the
 /// drawn belts ride it, and the sim's ride the other. It runs: some node rises only after the crush, none
-/// sinks, and a player who joins late sees the end at once. Mutants: the last node left where its own
-/// arrival had it; a node beyond the chunk that rises at once.
+/// sinks or, beyond the chunk, stands up in a blink, and a player who joins late sees the end at once.
+/// Mutants: the last node left where its own arrival had it; a node beyond the chunk that rises at once, or
+/// in one step.
 #[test]
 fn rubble_runs_out_to_the_authoritys_surface() {
-    let nodes = |surface: &Surface| -> Vec<Stand> {
-        let at = (-20..=20).flat_map(|x| (-20..=20).map(move |y| IVec2::new(x, y)));
-        at.filter_map(|at| surface.node(at)).collect()
-    };
+    let about = || (-20..=20).flat_map(|x| (-20..=20).map(move |y| IVec2::new(x, y)));
+    let nodes =
+        |surface: &Surface| -> Vec<Stand> { about().filter_map(|at| surface.node(at)).collect() };
     // Two that overlap, the second while the first still runs; ticks of 10 ms.
     let crushes = [(0, Vec3::ZERO), (10, Vec3::new(0.6, 0.1, 0.4))]
         .map(|(tick, at)| (tick, chunk(at, Quat::IDENTITY)));
     let to = Level::of(0.3);
     let shows = |ticks: &[u32]| {
-        let (mut runs, mut shown, mut ends_s) = (Runs::default(), Surface::default(), 0.0);
+        let (mut runs, mut shown) = (Runs::default(), Surface::default());
         let mut seen: Vec<Vec<Stand>> = Vec::new();
         let mut waiting = crushes.iter().peekable();
         for &now in ticks {
             while let Some((tick, crush)) = waiting.next_if(|(tick, _)| *tick <= now) {
-                let heaped = runs.start(&shown, crush, crush.poured(to, level), *tick);
-                ends_s = heaped.ends_s;
+                runs.start(&shown, crush, crush.poured(to, level), *tick);
             }
             runs.advance(&mut shown, |tick| Some((now - tick) as f32 * 0.01));
             seen.push(nodes(&shown));
         }
-        (seen, ends_s)
+        seen
     };
     let mut told = Surface::default();
     for (_, crush) in &crushes {
         told.keep(&crush.poured(to, level));
     }
+    let under = |at: IVec2| {
+        let at = at.as_vec2() * NODE;
+        crushes.iter().any(|(_, crush)| crush.away(at) <= 0.0)
+    };
+    let under: Vec<bool> = (about().filter(|&at| told.node(at).is_some()))
+        .map(under)
+        .collect();
     let told = nodes(&told);
-    let (seen, ends_s) = shows(&(0..300).collect::<Vec<_>>());
+    let seen = shows(&(0..300).collect::<Vec<_>>());
     assert!(seen[0].iter().any(|stand| stand.top() > 0.0), "under it");
     let stands = |seen: &[Stand]| seen.iter().filter(|stand| stand.top() > 0.0).count();
     assert!(stands(&seen[10]) < stands(&told), "beyond it later");
     for pair in seen[10..].windows(2) {
-        let mut risen = pair[0].iter().zip(&pair[1]).zip(&told);
-        assert!(risen.all(|((was, is), ends)| was.rubble <= is.rubble && is.rubble <= ends.rubble));
+        for (k, (was, is)) in pair[0].iter().zip(&pair[1]).enumerate() {
+            let rises = is.rubble - was.rubble;
+            assert!(rises >= 0.0 && is.rubble <= told[k].rubble);
+            // Believable: brick falls no faster from a man's height.
+            assert!(under[k] || rises < 0.06, "{rises} m in a frame");
+        }
     }
     assert!(seen.last() == Some(&told), "where it ends");
-    // Believable: a wall piece's brick lies still within a second or so.
-    assert!((0.1..1.5).contains(&ends_s), "{ends_s} s");
-    assert!(shows(&[300]).0[0] == told, "read late");
+    // Believable: a wall piece's brick lies still within a second or so, of 10 ms frames.
+    let ends = seen.iter().position(|stands| *stands == told);
+    assert!(
+        ends.is_some_and(|ends| (20..160).contains(&ends)),
+        "{ends:?}"
+    );
+    assert!(shows(&[300])[0] == told, "read late");
 }
 
 /// RUBBLE FALLS BEFORE IT LIES: under a chunk crushed high in a wall nothing stands until it is down. A

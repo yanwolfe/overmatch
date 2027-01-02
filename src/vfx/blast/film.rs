@@ -227,6 +227,14 @@ impl Film {
         (there(frame.holds.0), there(frame.holds.1))
     }
 
+    /// How much room the cloud takes at size 1 when it has grown, m³: an egg in the part of its last box that
+    /// holds anything.
+    pub(super) fn cloud_m3(&self) -> f32 {
+        let last = self.frames.last().expect("a film has frames");
+        let (low, high) = self.holds_m(last);
+        std::f32::consts::PI / 6.0 * (high - low).element_product()
+    }
+
     /// Refuse a picture under `assets` that the stamp was not written with.
     pub(super) fn verify(&self, assets: &Path) {
         for (name, written) in &self.shipped {

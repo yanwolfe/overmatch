@@ -23,7 +23,7 @@
 //!   cut every pitch from its lexically first end, so each face drawing it draws the same points;
 //!   one along a torn relief's grain, whose points the tear slides along it, draws its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
-//!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
+//!   which the bake proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
 //! - **Limbs.** Wood drawn in its own bark ([`super::wood`]) is no hull, so nothing of it moves: the
 //!   cut between two of its lengths tears instead, by the same field ([`Field::facets`]), in splinters
@@ -838,7 +838,14 @@ impl Field {
             let skin = if face.cut { Skin::Core } else { skin };
             let vertices: Vec<(Vec3, Vec3)> =
                 (face.drawn.iter().copied().zip(face.normals.iter().copied())).collect();
-            let triangles = face.triangles();
+            // A simple outline, counter-clockwise, always clips.
+            let triangles = ears(&face.flat(&face.drawn), face.wander_m).unwrap_or_else(|| {
+                panic!(
+                    "construction {}: a break folds a face of chunk {c} under {}'s relief; bake it \
+                     again (`bake-constructions`), which refuses it",
+                    kind.asset.id, self.visual
+                )
+            });
             faces.polygon(face.n, &vertices, &triangles, look, offset, (tag, skin));
         }
     }
@@ -918,14 +925,6 @@ struct Outline {
 }
 
 impl Outline {
-    /// Its triangles over `drawn` ([`ears`]).
-    fn triangles(&self) -> Vec<[usize; 3]> {
-        ears(&self.flat(&self.drawn), self.wander_m).expect(
-            "a drawn outline is simple and counter-clockwise: the load gate's refuse_folds \
-             keeps each point of a relieved face clear of the edges it does not end at every reach",
-        )
-    }
-
     /// `outline` seen along its normal.
     fn flat(&self, outline: &[Vec3]) -> Vec<Vec2> {
         let t = (self.corners[1] - self.corners[0]).normalize();
@@ -1575,7 +1574,7 @@ mod tests {
     /// carries it through the opposite side folds at some reach; no shift, and a corner shifted a
     /// third of the way in, never do. A slab 0.3 deep whose corners all shift 2 across it moves
     /// whole under one reach, and folds where the reach may differ by one per metre: its far side
-    /// overtakes its near one. The load gate is this predicate ([`Field::face_may_fold`]): one
+    /// overtakes its near one. The bake's gate is this predicate ([`Field::face_may_fold`]): one
     /// that passes every outline, or reads the reach at an edge's ends as the reach at the point
     /// facing it, lets the draw's never-fold panic fire in play, and one that holds every outline
     /// refuses every relieved construction.
@@ -1626,20 +1625,20 @@ mod tests {
         }
     }
 
-    /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING, in either form, under a fixture
-    /// steep enough that the gate holds some faces: a rough relief stated in the bake's own mean
+    /// NO BREAK BRINGS A FACE THE BAKE PASSES NEAR FOLDING, in either form, under a fixture
+    /// steep enough that the bake holds some faces: a rough relief stated in the bake's own mean
     /// cell width over the finest shipped construction ([`finest`]), and a torn one of 40 of each
     /// member's thicknesses, fading over 10, over each that tears ([`torn`]). Each relieved chunk is
-    /// drawn beside each break its relief can draw on its own faces, alone; every face the gate
+    /// drawn beside each break its relief can draw on its own faces, alone; every face the bake
     /// passes ([`Field::face_may_fold`]), hull or cut, draws an outline clear of folding
-    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the gate holds
-    /// is not drawn clear. The margin makes it one verdict on every platform: the gate's own
+    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the bake holds
+    /// is not drawn clear. The margin makes it one verdict on every platform: the bake's own
     /// allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
-    /// never-fold panic relies on it for every face any break draws. A gate over a face's law
+    /// never-fold panic relies on it for every face any break draws. A check over a face's law
     /// corners alone, blind to the chords the draw joins its edge points by, or one blind to a
     /// break its form draws, fails here.
     #[test]
-    fn no_break_brings_a_face_the_load_gate_passes_near_folding() {
+    fn no_break_brings_a_face_the_bake_passes_near_folding() {
         let kind = finest();
         let (relieved, cell) = rough_cell(&kind);
         let steep = |field: Field| Field {
@@ -1711,7 +1710,7 @@ mod tests {
                     moved += usize::from(face.drawn != face.corners);
                     assert!(
                         unfolded(&flat) && ears(&flat, face.wander_m).is_some(),
-                        "chunk {c}: a face the gate passes is drawn within the margin of folding"
+                        "chunk {c}: a face the bake passes is drawn within the margin of folding"
                     );
                 }
             }
@@ -1719,18 +1718,21 @@ mod tests {
         (moved, near)
     }
 
-    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the finest shipped construction
+    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED BY THE BAKE: the finest shipped construction
     /// ([`finest`]) scaled until its mean rough cell is its relief's amplitude across (fixture), a
-    /// few centimetres, is refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and
-    /// the relief's amplitude. The draw's never-fold panic relies on the loader sweeping every
-    /// relieved chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
+    /// few centimetres, is refused ([`crate::construction::admit`]) naming a chunk and the relief's
+    /// amplitude. The draw's never-fold panic relies on the bake sweeping every relieved chunk
+    /// ([`refuse_folds`]); a bake that skips the sweep fails here.
     #[test]
-    fn a_relief_that_could_fold_a_face_is_refused_at_load() {
+    fn a_relief_that_could_fold_a_face_is_refused() {
         let kind = finest();
         let (relieved, cell) = rough_cell(&kind);
         let field = field_of(&kind, relieved[0]).expect("a relieved chunk");
-        let err = crate::construction::tests::scaled(kind.asset.clone(), field.amplitude_m / cell)
-            .map(drop)
+        let small =
+            crate::construction::tests::scaled(kind.asset.clone(), field.amplitude_m / cell)
+                .expect("only the bake asks whether a break folds a face");
+        let text = ron::to_string(&small.asset).expect("the schema serializes");
+        let err = crate::construction::admit(&small.asset.id, &text)
             .expect_err("the scaled construction's faces could fold under the shipped relief");
         assert!(
             err.contains("chunk")

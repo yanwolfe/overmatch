@@ -950,8 +950,9 @@ fn a_recorded_stance_that_is_not_the_vehicles_is_refused() {
 }
 
 /// The game's damage model refuses malformed network semantics independently of its encoder:
-/// the client must never pass unordered paths, invalid projectile quantities or excess pool
-/// values to presentation. These mutations preserve the vocabulary and wire structure.
+/// the client must never pass unordered paths, longer ones than its picture has room for, invalid
+/// projectile quantities or excess pool values to presentation. These mutations preserve the
+/// vocabulary and wire structure.
 #[test]
 fn network_record_admission_refuses_invalid_semantics() {
     let records = records();
@@ -964,6 +965,11 @@ fn network_record_admission_refuses_invalid_semantics() {
         |r| r.caliber_mm = -1.0,
         |r| r.speed_mps = -1.0,
         |r| r.path[1].0 = r.path[0].0 - 1,
+        |r| {
+            let last = *r.path.last().unwrap();
+            r.path
+                .resize(crate::damage_cam::validation::MOST_POINTS + 1, last);
+        },
         |r| r.components[0].held = u32::MAX,
         |r| r.doses[0].taken = u32::MAX,
         |r| r.doses[0].line = -1.0,

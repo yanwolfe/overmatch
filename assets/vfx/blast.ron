@@ -21,6 +21,9 @@
     wall: (
         leans_rad: (0.21, Taste("a burst on a wall: how far a cloud leans to one side along the wall, at most, so that no two look alike")),
     ),
+    breach: (
+        powder: (0.1, StandIn("for the grading of what a wall breaks into: how much of what leaves it by the back is powder that hangs in the air, drawn as large as all dust over broken masonry (`rubble_dust.cloud_per_matter`). ASSUMED")),
+    ),
     earth_life: (
         stands_s: (9.2, Taste("thrown earth: how long its cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest")),
         thins_from: (0.385, Taste("thrown earth: the share of that time after which its cloud thins")),

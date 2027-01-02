@@ -1,136 +1,132 @@
-//! Presentation time: the corner's beats per frame, its easing curves, the replacement rule for a
-//! record that arrives while another shows, and the colour scales. Pure functions of a clock, so
-//! a scrub or a replay lands on the same picture. Every duration, colour and scale here is a design
-//! choice (`demo/ux-spec.md` §3–§5, INFERENCE grade), not physics.
-//!
-//! Two clocks meet here. The record's physical motion — the round's nose, every field's front, the
-//! moment each sets a component's fill going — plays at one constant slowdown of the record's own
-//! time, [`REPLAY_SLOWDOWN`], so every on-screen speed is a record speed scaled. Every presentation
-//! beat — open, close, accent, a fill, a fade, the fields' thinning, the orbit and drift, the
-//! replacement rule — keeps its own corner-second length. A record's corner length follows from
-//! both ([`Pace`]): each frame's lengths below are its minimum (`ux-spec.md` §3, "Time").
+//! Presentation time: the corner's clock over one record ([`Pace`]), its easing curves, the rule for a record that
+//! arrives while another shows ([`Lineup`]) and the verdicts' colours. Pure functions of a clock, so that a scrub or a
+//! replay lands on the same picture. The durations are tastes, `hit.clock` in `assets/ui/tank_viewer.ron`. The
+//! game's damage model, game state only.
 
 use bevy::curve::cubic_splines::CubicSegment;
 use bevy::prelude::*;
 
+use super::plan::{BoxPlan, Plan, Way};
 use crate::damage_cam::ShotVerdict;
+use crate::tank_viewer::{HitClock, hit_look};
 
-/// The corner's look while it plays one record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CornerKind {
-    /// Penetration: the see-through hull. The x-ray plays every record so.
-    Glass,
-    /// Non-pen: the plate slice, the damage model cut through the chord.
-    Slice,
-    /// Ricochet: the tank from outside, following the deflection leg.
-    Ricochet,
-    /// Damaged: the see-through hull, as what the shot took HP from can lie behind the plate.
-    Damaged,
+pub(super) fn clock() -> &'static HitClock {
+    &hit_look().clock
 }
 
-impl CornerKind {
-    pub fn of(verdict: ShotVerdict) -> Self {
-        match verdict {
-            ShotVerdict::Penetration => Self::Glass,
-            ShotVerdict::NonPen => Self::Slice,
-            ShotVerdict::Ricochet => Self::Ricochet,
-            ShotVerdict::Damaged => Self::Damaged,
-        }
-    }
-
-    /// The shortest corner: seconds from the start of the open to the end of the close. A record
-    /// whose motion settles late runs longer ([`Pace`]).
-    pub fn min_duration(self) -> f32 {
-        match self {
-            Self::Ricochet => 2.18,
-            Self::Slice | Self::Damaged => 2.90,
-            Self::Glass => 4.30,
-        }
-    }
-
-    /// The earliest the hold beat starts.
-    pub fn min_hold_from(self) -> f32 {
-        match self {
-            Self::Ricochet => 0.78,
-            Self::Slice => 1.28,
-            Self::Damaged => 1.03,
-            Self::Glass => 0.88,
-        }
-    }
-
-    /// The hold beat's least length, from its start to the close, TUNED; a record that settles
-    /// early holds on to the frame's minimum.
-    pub fn hold_s(self) -> f32 {
-        match self {
-            Self::Ricochet => 1.20,
-            Self::Slice => 1.42,
-            Self::Glass => 1.50,
-            Self::Damaged => 1.67,
-        }
-    }
-}
-
-/// Corner seconds per record second: the record's physical motion plays at this one multiple of
-/// its own time, so 1 ms of record shows for 0.1 s and an on-screen speed is a record speed over
-/// this. TUNED.
-pub const REPLAY_SLOWDOWN: f32 = 100.0;
-
-/// One record's corner times in one frame, corner seconds from the open: where its physical
-/// motion runs, set by the record (`super::stage::pace`), and the beats placed after it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pace {
-    /// The shell's nose reaches the drawn span's end, from whose start it sets off at [`OPEN_S`].
-    pub travel_end: f32,
-    /// Every element of the record has arrived: the nose at the drawn span's end, each field's
-    /// front at its longest reach, each of a burst's pieces gone, each dosed component's fill
-    /// complete; and the fields have thinned ([`FIELD_THIN_S`]).
-    pub settle: f32,
-    /// The hold beat starts: the hold key freezes the clock here and after. Never before the
-    /// frame's minimum nor before `settle`.
-    pub hold_from: f32,
-    /// From the start of the open to the end of the close: the hold beat's full length
-    /// ([`CornerKind::hold_s`]) and the close after `hold_from`, and never under the frame's
-    /// minimum.
-    pub duration: f32,
+/// When what happens in a record happens in the corner, seconds since it opened. The record's own motion plays slowed, all of
+/// it by one rate.
+pub(super) struct Pace {
+    /// The round's contact, the record's time 0.
+    pub(super) contact: f32,
+    /// Corner seconds in a second of the record.
+    pub(super) rate: f32,
+    /// When each of the plan's boxes begins to turn to what the shot left of it; `None` of one it took nothing from. In the
+    /// record's order, and those that go out of action apart from one another.
+    pub(super) turns: Vec<Option<f32>>,
+    /// When the end result stands.
+    pub(super) hold: f32,
+    /// When the corner closes.
+    pub(super) long: f32,
 }
 
 impl Pace {
-    /// The pace of a record in frame `kind` whose nose reaches the drawn span's end at
-    /// `travel_end` and which has settled by `settle` (corner seconds).
-    pub fn new(kind: CornerKind, travel_end: f32, settle: f32) -> Self {
-        let hold_from = kind.min_hold_from().max(settle);
+    /// The clock waits for the round and for what loses HP, never for debris that reaches nothing.
+    pub(super) fn of(plan: &Plan) -> Self {
+        /// Resolution, record seconds: a round that left is followed so long past the last thing it met, and a
+        /// burst so long past its time.
+        const PAST: (f32, f32) = (0.003, 0.002);
+        let look = clock();
+        let (of_cut, of_others) = &look.lead_s;
+        let lead = if matches!(plan.way, Way::Cut { .. }) {
+            of_cut
+        } else {
+            of_others
+        };
+        let contact = look.open_s.0.0 + lead.0.0;
+        let (line, struck) = (&plan.line, plan.boxes.iter().filter(|b| b.struck()));
+        let gone = match plan.left_arc {
+            None => line.time_at(line.length()),
+            Some(left) => {
+                let met = line.arc.iter().zip(&line.times);
+                let met = met
+                    .filter(|&(&arc, _)| arc <= left + 1e-3)
+                    .map(|(_, &time)| time);
+                let last = met
+                    .max_by(f32::total_cmp)
+                    .expect("the line begins before it leaves");
+                line.time_at(plan.end_arc).min(last + PAST.0)
+            }
+        };
+        let ends = struck
+            .filter_map(|b| b.reached_at)
+            .chain(plan.burst.iter().map(|burst| burst.t + PAST.1))
+            .fold(gone, f32::max);
+        let slowed = look.slowed.0.0;
+        let rate = if ends * slowed > look.longest_s.0.0 {
+            look.longest_s.0.0 / ends
+        } else {
+            slowed
+        };
+        let (turns, last) = turns(plan, |t| contact + t * rate);
+        let fill = look.fill_s.0.0;
+        let told = match plan.way {
+            Way::Bounce { .. } => look.bounce_s.0.0,
+            _ => ends.max(0.0) * rate + fill,
+        };
+        let hold = last.map_or(contact + told, |last| (contact + told).max(last + fill));
+        let least = look.least_s.of(plan.verdict).0.0;
         Self {
-            travel_end,
-            settle,
-            hold_from,
-            duration: kind.min_duration().max(hold_from + kind.hold_s() + CLOSE_S),
+            contact,
+            rate,
+            turns,
+            hold,
+            long: least.max(hold + look.stands_s.0.0 + look.close_s.0.0),
         }
+    }
+
+    /// The record's time at corner time `c`.
+    pub(super) fn record(&self, c: f32) -> f32 {
+        (c - self.contact) / self.rate
+    }
+
+    /// The corner's time at record time `t`.
+    pub(super) fn corner(&self, t: f32) -> f32 {
+        self.contact + t * self.rate
+    }
+
+    /// How much of the way from the whole tank to the hit the eye has gone at `c`.
+    pub(super) fn push(c: f32, way: Way) -> f32 {
+        let (of_cut, of_others) = &clock().push_s;
+        let when = if matches!(way, Way::Cut { .. }) {
+            of_cut
+        } else {
+            of_others
+        };
+        let Vec2 { x: from, y: span } = when.0.0;
+        ease_glide(progress(c, from, span))
     }
 }
 
-/// The open, 180 ms; the shell sets off when it is done.
-pub const OPEN_S: f32 = 0.18;
-/// The close, 200 ms, also the dismiss.
-pub const CLOSE_S: f32 = 0.20;
-/// The accent bar draws along the top over this.
-pub const ACCENT_S: f32 = 0.20;
-/// The corner opens this long after the world shows the impact.
-pub const OPEN_LATENCY_S: f32 = 0.20;
-/// A record shows at least this long before a newer one replaces it.
-pub const MIN_SHOWN_S: f32 = 0.60;
-/// The replacement crossfade.
-pub const CROSSFADE_S: f32 = 0.12;
-/// A component goes from its state before the shot to its state after it over this.
-pub const BOX_FILL_S: f32 = 0.25;
-/// Once everything has arrived the fields thin over this, to what they keep in the hold
-/// (`tank_viewer::fields_keep`): what they reached shows through them there. TUNED.
-pub const FIELD_THIN_S: f32 = 0.40;
-/// Reduce motion: an element fades in whole over this.
-pub const REDUCED_FADE_S: f32 = 0.15;
-/// The Pen frames' and the kill cam lesson's orbit, and the Damaged and ricochet drift, degrees
-/// per second.
-pub const ORBIT_DEG_S: f32 = 10.0;
-pub const DRIFT_DEG_S: f32 = 3.0;
+/// When each box turns, by `corner` of the record's time, and when the last does that goes out of action.
+fn turns(plan: &Plan, corner: impl Fn(f32) -> f32) -> (Vec<Option<f32>>, Option<f32>) {
+    let mut turns = vec![None; plan.boxes.len()];
+    let mut order: Vec<(f32, usize, &BoxPlan)> = (plan.boxes.iter().enumerate())
+        .filter(|(_, b)| b.struck())
+        .map(|(index, b)| (b.reached_at.unwrap_or(0.0), index, b))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut last: Option<f32> = None;
+    for (t, index, b) in order {
+        let mut at = corner(t);
+        if b.put_out() {
+            at = last.map_or(at, |last| at.max(last + clock().apart_s.0.0));
+            last = Some(at);
+        }
+        turns[index] = Some(at);
+    }
+    (turns, last)
+}
 
 /// Entrances: emphasized decelerate.
 pub fn ease_enter(x: f32) -> f32 {
@@ -147,6 +143,11 @@ pub fn ease_standard(x: f32) -> f32 {
     curve((0.2, 0.0), (0.0, 1.0), x)
 }
 
+/// A move of the eye: slow to set out, and long to come to rest.
+fn ease_glide(x: f32) -> f32 {
+    curve((0.45, 0.0), (0.15, 1.0), x)
+}
+
 fn curve(p1: (f32, f32), p2: (f32, f32), x: f32) -> f32 {
     CubicSegment::new_bezier_easing(Vec2::from(p1), Vec2::from(p2)).ease(x.clamp(0.0, 1.0))
 }
@@ -160,20 +161,22 @@ pub fn progress(now: f32, from: f32, span: f32) -> f32 {
 }
 
 /// The corner's presence at corner time `c` of a run lasting `duration`: opacity and scale.
-/// Opens 0 → 1 with scale 0.96 → 1, closes 1 → 0 over the last [`CLOSE_S`].
+/// Opens 0 → 1 and grows to its size, closes 1 → 0 at its end.
 pub fn presence(c: f32, duration: f32) -> (f32, f32) {
+    let small = hit_look().frame.opens_from.0.0;
     if c < 0.0 || c > duration {
-        return (0.0, 0.96);
+        return (0.0, small);
     }
-    let open = ease_enter(progress(c, 0.0, OPEN_S));
-    let close = ease_exit(progress(c, duration - CLOSE_S, CLOSE_S));
+    let open = ease_enter(progress(c, 0.0, clock().open_s.0.0));
+    let closes = clock().close_s.0.0;
+    let close = ease_exit(progress(c, duration - closes, closes));
     let opacity = open * (1.0 - close);
-    (opacity, 0.96 + 0.04 * open)
+    (opacity, small.lerp(1.0, open))
 }
 
 /// The replacement rule on a running clock: records arrive, each to open at its own time, and
 /// [`Self::advance`] starts their turns as the clock reaches them. A record whose time comes while
-/// the current turn is inside its first [`MIN_SHOWN_S`] waits until that minimum is out, displacing
+/// the current turn is inside its own first moment (`own_s`) waits until that minimum is out, displacing
 /// any record already waiting; otherwise it starts at its own time. Never more than one turn is
 /// current. [`turns`] is this rule over a whole run.
 #[derive(Clone, Debug)]
@@ -216,7 +219,7 @@ impl<T> Lineup<T> {
             if let Some((_, start)) = &self.current
                 && self.waiting.is_some()
             {
-                let free = start + MIN_SHOWN_S;
+                let free = start + clock().own_s.0.0;
                 if free <= before
                     && let Some(record) = self.waiting.take()
                 {
@@ -229,7 +232,7 @@ impl<T> Lineup<T> {
             };
             let (record, _) = self.arriving.remove(0);
             match &self.current {
-                Some((_, start)) if at < start + MIN_SHOWN_S => self.waiting = Some(record),
+                Some((_, start)) if at < start + clock().own_s.0.0 => self.waiting = Some(record),
                 _ => {
                     started(&record, at);
                     self.current = Some((record, at));
@@ -250,14 +253,14 @@ impl<T> Lineup<T> {
         self.waiting.is_some() || !self.arriving.is_empty()
     }
 
-    /// The record to start next, if one is still to start.
-    pub fn next(&self) -> Option<&T> {
-        self.waiting
-            .as_ref()
-            .or_else(|| self.arriving.first().map(|(record, _)| record))
+    /// Every record it holds.
+    #[cfg(test)]
+    pub fn all(&self) -> impl Iterator<Item = &T> {
+        let arriving = self.arriving.iter().map(|(record, _)| record);
+        (arriving.chain(&self.waiting)).chain(self.current().map(|(record, _)| record))
     }
 
-    /// Hold the current turn's start at `now` or later: a turn whose stage cannot draw yet waits.
+    /// Hold the current turn's start at `now` or later: one that is not told yet waits.
     pub fn hold_until(&mut self, now: f32) {
         if let Some((_, start)) = &mut self.current {
             *start = start.max(now);
@@ -271,11 +274,15 @@ impl<T> Lineup<T> {
 
 /// A turn's look at corner time `c` of `duration`: opacity, scale and, while it replaces a turn
 /// that is still open, the replaced turn's opacity in the crossfade. A replacement keeps the frame
-/// open and crossfades its content over [`CROSSFADE_S`]; any other turn opens and closes by
+/// open and crossfades its content; any other turn opens and closes by
 /// [`presence`].
 pub fn turn_presence(c: f32, duration: f32, replacing: bool) -> (f32, f32, Option<f32>) {
-    if replacing && (0.0..OPEN_S).contains(&c) {
-        return (1.0, 1.0, Some(1.0 - progress(c, 0.0, CROSSFADE_S)));
+    if replacing && (0.0..clock().open_s.0.0).contains(&c) {
+        return (
+            1.0,
+            1.0,
+            Some(1.0 - progress(c, 0.0, clock().crossfade_s.0.0)),
+        );
     }
     let (opacity, scale) = presence(c, duration);
     (opacity, scale, None)
@@ -294,16 +301,9 @@ pub fn verdict_color(verdict: ShotVerdict) -> Color {
     }
 }
 
-/// The field's colour, a sand near the path's own warm white: what a hit does wears no hue, and the
-/// components behind it keep theirs. A teal mixed with the crew's green, a violet with the shells'
-/// brass. Its two potency bands ([`super::potency::Band`]) are two steps of one luminance ladder: this
-/// for knockout, the dark sand for reduced, apart in relative luminance (0.83 against 0.23, DERIVED)
-/// so they part in every colour vision type. TUNED.
-pub const FIELD: Color = Color::srgb_u8(0xF2, 0xEA, 0xD8);
-pub const FIELD_DIM: Color = Color::srgb_u8(0x8C, 0x84, 0x72);
-
 #[cfg(test)]
 mod tests {
+    use super::super::plan::tests::Library;
     use super::*;
 
     /// One record's turn in the corner: shown from `start` (run seconds) until the next turn's start
@@ -316,7 +316,7 @@ mod tests {
     }
 
     /// The corner's turns for records arriving at `arrivals` (run seconds, ascending): the newest
-    /// record wins once the current one has shown [`MIN_SHOWN_S`]; one that arrives sooner waits until
+    /// record wins once the current one has shown its own moment; one that arrives sooner waits until
     /// then, and only the latest waiting record is kept ([`Lineup`]).
     fn turns(arrivals: &[f32]) -> Vec<Turn> {
         let mut lineup = Lineup::default();
@@ -330,63 +330,27 @@ mod tests {
         out
     }
 
-    /// A record 0.8 s behind the first replaces it on arrival; one 0.3 s behind waits until the
-    /// first has shown 0.6 s; of two that arrive inside that window only the latest shows; one
-    /// arriving long after starts on arrival.
+    /// One behind the first by more than its own moment replaces it on arrival; one inside that moment waits it
+    /// out; of two inside it only the latest shows; one arriving long after starts on arrival.
     #[test]
     fn the_newest_record_replaces_after_the_minimum() {
-        assert_eq!(
-            turns(&[1.0, 1.8]),
-            vec![
-                Turn {
-                    record: 0,
-                    start: 1.0
-                },
-                Turn {
-                    record: 1,
-                    start: 1.8
-                }
-            ]
-        );
-        assert_eq!(
-            turns(&[1.0, 1.3]),
-            vec![
-                Turn {
-                    record: 0,
-                    start: 1.0
-                },
-                Turn {
-                    record: 1,
-                    start: 1.6
-                }
-            ]
-        );
-        assert_eq!(
-            turns(&[1.0, 1.2, 1.4]),
-            vec![
-                Turn {
-                    record: 0,
-                    start: 1.0
-                },
-                Turn {
-                    record: 2,
-                    start: 1.6
-                }
-            ]
-        );
-        assert_eq!(
-            turns(&[1.0, 5.0]),
-            vec![
-                Turn {
-                    record: 0,
-                    start: 1.0
-                },
-                Turn {
-                    record: 1,
-                    start: 5.0
-                }
-            ]
-        );
+        let own = clock().own_s.0.0;
+        let turn = |record, start| Turn { record, start };
+        let cases = [
+            (vec![1.0, 1.1 + own], vec![turn(0, 1.0), turn(1, 1.1 + own)]),
+            (
+                vec![1.0, 1.0 + 0.5 * own],
+                vec![turn(0, 1.0), turn(1, 1.0 + own)],
+            ),
+            (
+                vec![1.0, 1.0 + 0.3 * own, 1.0 + 0.7 * own],
+                vec![turn(0, 1.0), turn(2, 1.0 + own)],
+            ),
+            (vec![1.0, 9.0], vec![turn(0, 1.0), turn(1, 9.0)]),
+        ];
+        for (arrivals, shown) in cases {
+            assert_eq!(turns(&arrivals), shown, "records at {arrivals:?}");
+        }
         assert!(turns(&[]).is_empty());
     }
 
@@ -416,5 +380,45 @@ mod tests {
         held.hold_until(1.5);
         assert_eq!(held.current().map(|(_, start)| start), Some(1.5));
         assert!(!held.pending());
+    }
+
+    /// The corner takes no longer than the record's motion may take, the turns of what goes out of action one after another, and
+    /// the end result's stand, whatever the record. What a shot took HP from has turned by then, no two
+    /// that went out of action at once.
+    #[test]
+    fn the_corner_closes_in_its_time_for_every_record() {
+        let look = clock();
+        for record in &Library::load().records {
+            let (plan, stem) = (&record.plan, &record.stem);
+            let pace = Pace::of(plan);
+            let out: Vec<f32> = (plan.boxes.iter().zip(&pace.turns))
+                .filter(|(b, _)| b.put_out())
+                .map(|(_, turn)| turn.expect("what goes out of action turns"))
+                .collect();
+            let (fill, longest) = (look.fill_s.0.0, look.longest_s.0.0);
+            let told = pace.contact + longest + out.len() as f32 * look.apart_s.0.0 + fill;
+            let bounced = pace.contact + look.bounce_s.0.0;
+            let end = told.max(bounced) + look.stands_s.0.0 + look.close_s.0.0;
+            let most = end.max(look.least_s.of(plan.verdict).0.0);
+            assert!(
+                pace.long <= most + 1e-3,
+                "{stem}: {} s of {most} s",
+                pace.long
+            );
+            assert!(
+                pace.hold <= pace.long - look.close_s.0.0,
+                "{stem} closes unread"
+            );
+            for (b, turn) in plan.boxes.iter().zip(&pace.turns) {
+                assert_eq!(turn.is_some(), b.struck(), "{stem}: {}", b.name);
+                let is_told = turn.is_none_or(|turn| turn + fill <= pace.hold + 1e-3);
+                assert!(is_told, "{stem}: {} turns after the end", b.name);
+            }
+            let mut order = out;
+            order.sort_by(f32::total_cmp);
+            let least = order.windows(2).map(|pair| pair[1] - pair[0]);
+            let least = least.fold(f32::INFINITY, f32::min);
+            assert!(least >= look.apart_s.0.0 - 1e-3, "{stem}: {least} s apart");
+        }
     }
 }

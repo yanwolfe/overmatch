@@ -46,7 +46,7 @@ The light and the weather one Battle is fought under, by looks alone: sun, sky, 
 _Avoid_: setting (a player's option), lighting
 
 **Small rubble** (code: `Crumb`):
-The loose bricks, whole and half, that a chunk crushed by a press breaks into, drawn on each player's machine where it lay and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
+What a chunk crushed by a press breaks into, or a blow knocks out of it: half-size pieces, clumps of bricks, whole bricks, bats (a brick's half), shards and chips, drawn on each player's machine and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
 _Avoid_: piece, debris (both are server bodies)
 
 **Crushed rubble** (code: `Fill`):
@@ -523,10 +523,6 @@ The field a **burst** throws from its burst point about the round's flight direc
 
 **Blast sphere**:
 The field of a blast or shockwave, even in every direction. Not built.
-
-**Potency colour**:
-The pen cam's colour for a point inside a field: the **potency band** its local intensity falls in (HP points per m², the fields' summed emission over the squared distance), parted at thresholds of the struck tank's crew stations: **knockout** at and above **mid**, the crew pool over the mean face of the tank's crew stations in its sim geometry, in the field's sand; **reduced** from the **floor**, the display's whole point (the least dose a full pool shows a lost point at) over the same face, up to mid, in the dark sand; **nothing** below the floor, uncoloured. For a full pool, knockout promises that a crew station whose face lies wholly there is knocked out; reduced, that it shows a lost point and keeps its pool (short of the last half **pool unit** below mid); nothing, that it shows no lost point, its pool keeping the dose. The pen cam draws a record's fields as one translucent volume, each pixel in the strongest band found along the visible part of its sight line (past the camera's near plane), at that band's one opacity, knockout over reduced over nothing (density, never the sight line's length inside a band); it paints no surface. A field reaches as far as its **depth picture** says: the struck tank's hard bodies drawn from the field's origin once per record and screen size, a texel sized to span at most a pixel of the live screen that shows it at points sampled along the recorded directions (between those points a pixel can be finer than a texel, and every texel grows where a record outgrows the atlas), each direction ending on the first body it enters; the colour is the law × the depth picture. The record wins: a field whose recorded directions all ended at its origin is drawn nowhere. Law: design doc §5, "Potency colour".
-_Avoid_: brightness, level, gradient (the band is the dose law's, never a display gain)
 
 **Station**:
 The *place* a crewman works — a fixed, spatial ballistic volume, the crew member's posed shape (in code a **crew box**, a name older than the shapes), carrying a **role** (the gunner's station grants the gunnery capabilities). Persists whether occupied by an active crewman, a knocked-out one, or briefly no one. Role lives on the station, not the occupant.

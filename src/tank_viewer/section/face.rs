@@ -43,7 +43,7 @@ impl Faces {
 }
 
 /// How far over the plane a cut face of `material` lies, metres.
-pub(super) fn over(material: Option<&str>) -> f32 {
+fn over(material: Option<&str>) -> f32 {
     let others = &look::get().section.faces;
     let nth = (others.iter()).position(|(of, _)| Some(&**of) == material);
     nth.map_or(0.0, |nth| OVER * (nth + 1) as f32)

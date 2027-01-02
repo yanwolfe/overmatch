@@ -5,7 +5,8 @@
 use super::*;
 use crate::ballistics::{ShotDose, SpallCone};
 
-use super::super::path::{FlightOutcome, PathImpact, Span as Stretch};
+use super::super::path::{FlightOutcome, PathBurst, PathImpact, Span as Stretch};
+use crate::hull_marks::PackedDirection;
 
 struct Crossing {
     decision: Decision,
@@ -61,8 +62,8 @@ pub(crate) struct Playback {
     carrier: Vec3,
     /// The tank's volume whose face the crossing meets, placed where it was decided.
     struck: Option<super::super::StruckVolume>,
-    /// This crossing brings an armed round to rest, which bursts there.
-    burst: bool,
+    /// This crossing brings an armed round to rest, which bursts there, in the open or in a tank.
+    burst: PathBurst,
     /// The face that arms the round at this crossing's end and bursts it there.
     pub(crate) burst_on: Option<super::super::BurstFace>,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
@@ -380,7 +381,7 @@ impl Playback {
             mark: None,
             carrier: Vec3::ZERO,
             struck,
-            burst: false,
+            burst: PathBurst::None,
             burst_on: None,
             frames: context.world.hull_frames(),
             thrown,
@@ -391,8 +392,25 @@ impl Playback {
         self.outgoing_body
     }
 
-    pub(crate) fn bursts_at_rest(&mut self) {
-        self.burst = true;
+    pub(crate) fn bursts_at_rest(&mut self, place: PathBurst) {
+        self.burst = place;
+    }
+
+    /// The tank whose face the crossing meets; `None` for one that meets none of a tank's.
+    pub(crate) fn met(&self) -> Option<Entity> {
+        match &self.crossing.decision {
+            Decision::Bite(bite) => bite.owner,
+            Decision::Bounce(bounce) => bounce.owner,
+            Decision::Clear { .. } => None,
+        }
+    }
+
+    /// The volumes its line puts a chord into.
+    pub(crate) fn volumes(&self) -> &[VolumeCrossing] {
+        match &self.crossing.decision {
+            Decision::Bite(bite) => &bite.volumes,
+            Decision::Bounce(_) | Decision::Clear { .. } => &[],
+        }
     }
 
     pub(crate) fn on_entry(
@@ -457,11 +475,12 @@ impl Playback {
                         ordinal,
                     }),
                 ),
-                BiteEnd::Perforated { .. } => (
+                BiteEnd::Perforated { exit_normal, .. } => (
                     false,
                     Some(PathImpact::Through {
                         at: bite.entrance,
                         normal: bite.normal,
+                        exit_normal: PackedDirection::of(exit_normal),
                         feedback: bite.feedback,
                         ordinal,
                     }),

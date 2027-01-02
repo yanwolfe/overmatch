@@ -12,6 +12,7 @@ use crate::bake::TankGeometry;
 use crate::damage::Requirement;
 use crate::firecontrol::RangeTable;
 use crate::firecontrol::lay::SightLine;
+use crate::rounds::Round;
 use crate::sight::instrument::{Instrument, InstrumentRegistry};
 use crate::spec::{GunnerSpec, TankSpec, Trigger, WeaponSpec};
 
@@ -22,6 +23,8 @@ pub struct GunnerView {
     pub(crate) instrument: Arc<Instrument>,
     /// The `Primary` weapon's first round, which the set range is for.
     pub(crate) main: RangeTable,
+    /// The radius of what of that round meets a wall, m.
+    pub(crate) main_radius: f32,
     /// The first round of the weapon beside the gun, for an instrument with a scale for it.
     pub(crate) coaxial: Option<RangeTable>,
     pub requires: Requirement,
@@ -78,10 +81,10 @@ impl GunnerView {
                 evidence,
                 repair: "name an instrument of `assets/sights/`, or add its file",
             })?;
-        let main = range_table(spec, (primary, weapon), instrument.scale_end_m())?;
+        let (main, round) = range_table(spec, (primary, weapon), instrument.scale_end_m())?;
         let coaxial = instrument
             .coaxial_end_m()
-            .map(|end| range_table(spec, coaxial(spec, pitch, geometry)?, end))
+            .map(|end| Ok(range_table(spec, coaxial(spec, pitch, geometry)?, end)?.0))
             .transpose()?;
 
         let lens = &gunner.sight.lens;
@@ -152,18 +155,20 @@ impl GunnerView {
             sight,
             instrument,
             main,
+            main_radius: round.penetrator.caliber / 2.0,
             coaxial,
             requires: gunner.requires.clone(),
         })
     }
 
-    /// A sight looked through at any time, for a round `main` is the table of.
+    /// A sight looked through at any time, for a round `main` is the table of. Fixture: 88 mm wide.
     #[cfg(test)]
     pub(crate) fn test(sight: SightLine, instrument: Instrument, main: RangeTable) -> Self {
         Self {
             sight,
             instrument: Arc::new(instrument),
             main,
+            main_radius: 0.044,
             coaxial: None,
             requires: Vec::new(),
         }
@@ -174,18 +179,18 @@ fn cursor_reach(instrument: &Instrument) -> f32 {
     (crate::sight::look::get().cursor_reach_fraction.0 * (instrument.field() / 2.0).tan()).atan()
 }
 
-/// The table of `weapon`'s first round, for a scale that ends at `end_m`.
+/// `weapon`'s first round and its table, for a scale that ends at `end_m`.
 fn range_table(
     spec: &TankSpec,
     (name, weapon): (&str, &WeaponSpec),
     end_m: f32,
-) -> Result<RangeTable, GunnerFault> {
-    let weapon = Weapon::of_sheet(spec, name, weapon)
+) -> Result<(RangeTable, Round), GunnerFault> {
+    let mut weapon = Weapon::of_sheet(spec, name, weapon)
         .unwrap_or_else(|err| panic!("weapon `{name}`: {err}, yet the sheet's validate() passed"));
-    let round = &weapon.rounds[0].round;
+    let round = weapon.rounds.swap_remove(0).round;
     let table = RangeTable::for_weapon(round.muzzle_speed, round.drag_k, end_m);
     if table.reach() >= end_m {
-        return Ok(table);
+        return Ok((table, round));
     }
     Err(GunnerFault {
         field: "gunner.sight.instrument".into(),

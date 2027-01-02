@@ -4,9 +4,9 @@
 //!
 //! A crush's rubble RUNS OUT ([`Runs`]). Under the crushed chunk it stands as the authority has it once
 //! the chunk has fallen what it hung over what lay there: at once where a track presses it on that.
-//! Beyond, a node starts to rise when the first brick that comes to lie there has fallen and run that
-//! far, and has risen when the farthest has: nothing here has a duration of its own. From then on the
-//! surface is the one the authority's belts met at the crush.
+//! Beyond, a node starts to rise when the first brick that comes to lie there, from the chunk's foot, has
+//! fallen and run that far, and has risen when the last has, from its top: nothing here has a duration of
+//! its own. From then on the surface is the one the authority's belts met at the crush.
 //!
 //! The aim ray does not read it: it finds what a round would meet, and rounds pass through rubble
 //! still ([`super`]).
@@ -32,26 +32,14 @@ pub(crate) struct Rise {
     pub(crate) by: f32,
 }
 
-/// What one crush adds to the shown surface.
-#[derive(Clone, Debug)]
-pub(crate) struct Heaped {
-    /// By the end: the same on every machine, whenever it is shown.
-    pub(crate) rises: Vec<Rise>,
-    /// For each rise, where on the chunk's outline its brick comes from, world plan.
-    pub(crate) from: Vec<Vec2>,
-    /// The tick of the crush, and how long after it the last of its rubble lies still, s.
-    pub(crate) tick: u32,
-    pub(crate) ends_s: f32,
-}
-
 /// How long matter takes to fall `drop` m, s.
-pub(crate) fn falls_s(drop: f32) -> f32 {
+pub(super) fn falls_s(drop: f32) -> f32 {
     (2.0 * drop.max(0.0) / G).sqrt()
 }
 
 /// How long it takes to run out `way` m over loose matter that stands at `slope`, s: DERIVED, that is as
 /// much as its own friction holds, and so takes of its speed.
-pub(crate) fn runs_s(way: f32, slope: f32) -> f32 {
+fn runs_s(way: f32, slope: f32) -> f32 {
     (2.0 * way / (slope * G)).sqrt()
 }
 
@@ -93,7 +81,8 @@ impl Run {
                 ((age - comes.after_s) / (comes.whole_s - comes.after_s)).clamp(0.0, 1.0)
             };
             let rubble = if share < 1.0 {
-                comes.from.lerp(comes.stands.rubble, share)
+                // Rounded up it would stay over the authority's.
+                (comes.from.lerp(comes.stands.rubble, share)).min(comes.stands.rubble)
             } else {
                 comes.stands.rubble
             };
@@ -120,25 +109,27 @@ impl Runs {
         &self.told
     }
 
-    /// Lets the rubble of `crush`, which comes to `poured`, run out over `shown` from `tick` on.
+    /// Lets the rubble of `crush`, which comes to `poured`, run out over `shown` from `tick` on: what it
+    /// adds by the end, the same on every machine, whenever it is shown.
     pub(super) fn start(
         &mut self,
         shown: &Surface,
         crush: &Crush,
         poured: Vec<(IVec2, Stand)>,
         tick: u32,
-    ) -> Heaped {
+    ) -> Vec<Rise> {
         let rises = self.told.keep(&poured);
         let stood = |(node, stands): &(IVec2, Stand)| shown.top(*node).unwrap_or(stands.ground);
         let away = |node: IVec2| crush.away(node.as_vec2() * NODE);
         let under = poured.iter().filter(|(node, _)| away(*node) <= 0.0);
         let lay = under.map(stood).fold(f32::NEG_INFINITY, f32::max);
-        let mut nodes: Vec<Comes> = (poured.iter())
+        let nodes: Vec<Comes> = (poured.iter())
             .map(|at| {
                 let (stood, away, (node, stands)) = (stood(at), away(at.0), *at);
                 let (after_s, whole_s) = if away > 0.0 {
                     let runs_s = runs_s(away, crush.rubble.slope);
-                    (falls_s(crush.top - stood) + runs_s, f32::INFINITY)
+                    let comes_s = |from: f32| falls_s(from - stood) + runs_s;
+                    (comes_s(crush.foot), comes_s(crush.top))
                 } else {
                     let falls_s = falls_s(crush.foot - lay);
                     (falls_s, falls_s)
@@ -154,22 +145,13 @@ impl Runs {
             .collect();
         let ends_s = (nodes.iter())
             .filter(|comes| comes.stands.rubble > comes.from)
-            .fold(0.0, |ends: f32, comes| ends.max(comes.after_s));
-        for comes in &mut nodes {
-            comes.whole_s = comes.whole_s.min(ends_s);
-        }
+            .fold(0.0, |ends: f32, comes| ends.max(comes.whole_s));
         self.out.push(Run {
             tick,
             nodes,
             ends_s,
         });
-        let from = |rise: &Rise| crush.nearest(rise.node.as_vec2() * NODE);
-        Heaped {
-            from: rises.iter().map(from).collect(),
-            rises,
-            tick,
-            ends_s,
-        }
+        rises
     }
 
     /// Brings `shown` to what has come by now, `since` a tick, s; `None` while the clock waits.
@@ -196,7 +178,7 @@ pub(crate) struct Raising<'w> {
 
 impl Raising<'_> {
     /// Lets the rubble of `crush`, which the authority poured to `level` at `tick`, run out.
-    pub(crate) fn raise(&mut self, crush: &Crush, level: Level, tick: u32) -> Heaped {
+    pub(crate) fn raise(&mut self, crush: &Crush, level: Level, tick: u32) -> Vec<Rise> {
         let field = (self.field.field.as_ref())
             .expect("a world whose record is presented has published its ground");
         let poured = crush.poured(level, |at| field.height_at(at));
@@ -220,12 +202,9 @@ pub(crate) fn run_out(
     if runs.out.is_empty() && runs.rose.is_empty() {
         return;
     }
-    runs.advance(&mut shown.0, |tick| seconds_since(*clock, tick));
-}
-
-/// How long ago `tick` was at the presentation clock, s; `None` while that waits.
-pub(crate) fn seconds_since(clock: PresentationClock, tick: u32) -> Option<f32> {
-    Some((clock.since(tick)? * SIM_STEP.dt_f64()) as f32)
+    // `None` while the clock waits.
+    let since = |tick| Some((clock.since(tick)? * SIM_STEP.dt_f64()) as f32);
+    runs.advance(&mut shown.0, since);
 }
 
 /// The ground as drawn things lie on it: the terrain, and the shown rubble where it stands higher.
@@ -239,9 +218,5 @@ impl ShownGround<'_> {
     pub(crate) fn height_at(&self, at: Vec2) -> f32 {
         let rubble = (self.rubble.facet(at)).map_or(f32::NEG_INFINITY, |(height, _)| height);
         self.terrain.height_at(at.x, at.y).max(rubble)
-    }
-
-    pub(crate) fn contains(&self, at: Vec2) -> bool {
-        self.terrain.contains_xz(at.x, at.y)
     }
 }

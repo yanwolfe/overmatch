@@ -12,12 +12,11 @@ mod plate;
 mod reticle;
 mod signs;
 
-use avian3d::prelude::SpatialQuery;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 
 use crate::aim::laying::GunnerPost;
-use crate::aim::{AimCommit, CommittedAim, MAX_RANGE, aim_distance};
+use crate::aim::{AimCommit, AimField, CommittedAim, MAX_RANGE};
 use crate::command::{AimIntent, TankCommand, TankDeviceSet, gather_commands};
 use crate::damage::{ControlledTank, LaunchedTurret};
 use crate::firecontrol::Ranging;
@@ -195,8 +194,7 @@ pub(crate) fn drive_gunner_aim(
     motion: Res<AccumulatedMouseMotion>,
     settings: Res<Settings>,
     scroll: Res<AccumulatedMouseScroll>,
-    spatial: SpatialQuery,
-    armour: crate::ballistics::armour_set::LiveArmour,
+    field: AimField,
     post: GunnerPost,
     mut ranging: ResMut<Ranging>,
     mut committed: ResMut<CommittedAim>,
@@ -222,10 +220,9 @@ pub(crate) fn drive_gunner_aim(
         ranging.range = range;
         let mark = laying.mark(lay, range);
         let hull = post.hulls.world(tank, laying.rig);
-        let distance = aim_distance(
-            &spatial,
-            &armour,
+        let distance = field.distance(
             Ray3d::new(hull * mark.origin, hull * mark.direction),
+            0.0,
             *MAX_RANGE,
             tank,
         );
@@ -391,7 +388,6 @@ mod tests {
                     tank.insert(DrawnAsMet {
                         standings: default(),
                         scope: VisualScope::WORLD_EFFECT,
-                        cut: None,
                     });
                 } else {
                     tank.remove::<DrawnAsMet>();

@@ -171,6 +171,9 @@ fn supplement(
         }
         let t = Facet::new(field, id, triangle);
         let posed = posed.get_or_insert_with(|| Posed::of(hull, pose));
+        if posed.clears(&t) {
+            return;
+        }
         let deeper = &mut |corner: Corner| {
             if corner.depth < 0.0 {
                 ControlFlow::Break(())
@@ -336,11 +339,18 @@ const POSED_VERTICES: usize = 72;
 /// hulls have is 41 (MEASURED, same report).
 const POSED_FACES: usize = 41;
 
-/// A hull posed in the field's frame, once per pair, for every corner test to read: each vertex
-/// as the bounds fold poses it, and whether each face is lower.
+/// Resolution: the gap (m) from which a plane between a hull and a triangle stands for the corner
+/// test: far over the rounding of a corner's depth at the field's coordinates (an ulp of 1 km is
+/// 0.06 mm), so the corner test could not have read it otherwise.
+const CLEAR: f32 = 0.01;
+
+/// A hull posed in the field's frame, once per pair, for every triangle's test to read: each vertex
+/// as the bounds fold poses it, each face's outward normal, and how far the hull reaches along
+/// that, once a triangle has asked.
 struct Posed {
     points: SmallVec<[Vec3; POSED_VERTICES]>,
-    lower: SmallVec<[bool; POSED_FACES]>,
+    normals: SmallVec<[Vec3; POSED_FACES]>,
+    reaches: SmallVec<[Option<f32>; POSED_FACES]>,
 }
 
 impl Posed {
@@ -349,10 +359,34 @@ impl Posed {
             points: (0..hull.vertex_count())
                 .map(|v| pose * hull.point(v))
                 .collect(),
-            lower: (0..hull.face_count())
-                .map(|f| (pose.rotation * hull.face(f).0).y < 0.0)
+            normals: (0..hull.face_count())
+                .map(|f| pose.rotation * hull.face(f).0)
                 .collect(),
+            reaches: (0..hull.face_count()).map(|_| None).collect(),
         }
+    }
+
+    fn lower(&self, f: u32) -> bool {
+        self.normals[f as usize].y < 0.0
+    }
+
+    /// Whether a plane parts the hull from triangle `t` under it, `t`'s own or a lower face's: no
+    /// corner over `t` is then below it. On a slope this answers for nearly every triangle that
+    /// stands higher than the hull's lowest point, at a fraction of the corner test's cost.
+    fn clears(&mut self, t: &Facet) -> bool {
+        let points = &self.points;
+        points.iter().all(|&p| t.depth(p) >= CLEAR)
+            || (self.normals.iter().zip(&mut self.reaches))
+                .filter(|(normal, _)| normal.y < 0.0)
+                .any(|(&normal, reach)| {
+                    let reach = *reach.get_or_insert_with(|| {
+                        points
+                            .iter()
+                            .map(|p| p.dot(normal))
+                            .fold(f32::MIN, f32::max)
+                    });
+                    t.ends.iter().all(|end| end.dot(normal) - reach >= CLEAR)
+                })
     }
 }
 
@@ -407,7 +441,7 @@ fn lift(len: usize, at: impl Fn(usize) -> Vec3, x: Vec3) -> Option<f32> {
 struct Corner {
     /// In the field's frame.
     position: Vec3,
-    /// Signed distance to the triangle's plane (m), negative under it.
+    /// [`Facet::depth`].
     depth: f32,
     /// The body side's feature id.
     feature: PackedFeatureId,
@@ -435,6 +469,11 @@ impl Facet {
         }
     }
 
+    /// Signed distance of `x` to the triangle's plane (m), negative under it.
+    fn depth(&self, x: Vec3) -> f32 {
+        (x - self.ends[0]).dot(self.normal)
+    }
+
     /// [`side`] of `x` from edge `k`, positive inside: the ring runs counter-clockwise seen from
     /// above.
     fn inside(&self, k: usize, x: Vec3) -> f32 {
@@ -455,11 +494,11 @@ impl Facet {
         emit: &mut impl FnMut(Corner) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         let point = |v: u32| posed.points[v as usize];
-        let lower = |f: u32| posed.lower[f as usize];
+        let lower = |f: u32| posed.lower(f);
         let faces = move || (0..hull.face_count()).filter(move |&f| lower(f));
         let corner = |position: Vec3, feature| Corner {
             position,
-            depth: (position - self.ends[0]).dot(self.normal),
+            depth: self.depth(position),
             feature,
         };
         for f in faces() {

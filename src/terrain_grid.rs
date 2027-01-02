@@ -589,7 +589,7 @@ pub(crate) fn decode_height_grid(
     let root = crate::assets::asset_root();
     let manifest = match preset_manifest {
         Some(preset) => preset.clone(),
-        None => crate::map::load(&root),
+        None => crate::map::shipped().clone(),
     };
     let extent = manifest.extent;
     let path = manifest.heightmap_path();

@@ -1471,6 +1471,33 @@ fn unit_or_zero(v: Vec3) -> Vec3 {
     if len > 1.0e-6 { v / len } else { Vec3::ZERO }
 }
 
+impl WalkLaws {
+    /// Whether a run goes on across `gap` metres of air along `axis` (§13.4), from the face `exit` to the face `entry`, each
+    /// by its normal out of its own steel. `omitted` is the air the run has welded across so far, perpendicular
+    /// to its faces: a weld adds to it, and the run that begins at any other gap starts with none.
+    pub(crate) fn welds(
+        &self,
+        axis: Vec3,
+        (exit, entry): (Vec3, Vec3),
+        gap: f64,
+        omitted: &mut f64,
+    ) -> bool {
+        // Perpendicular, not along the ray — else grazing incidence un-welds exactly when it
+        // matters most. Both faces are consulted and the LARGER projection wins: for the parallel
+        // plates the rule is written for they agree, and where they disagree the conservative read
+        // welds less.
+        let projection = axis.dot(exit).abs().max(axis.dot(entry).abs());
+        let across = gap * projection as f64;
+        let opposing = exit.dot(entry) <= -self.weld_face_cos;
+        let welds = opposing
+            && gap <= self.weld_max_lookahead as f64
+            && across <= self.weld_perp as f64
+            && *omitted + across <= self.weld_run_gap_budget as f64;
+        *omitted = if welds { *omitted + across } else { 0.0 };
+        welds
+    }
+}
+
 /// ε-weld the raw runs (§13.4) and build each welded run's material segments.
 fn weld_runs(
     sample: usize,
@@ -1549,32 +1576,11 @@ fn weld_runs(
         }
         let this_end = spans[raw_runs[index].1 - 1].end;
         let next_start = spans[raw_runs[index + 1].0].start;
-        let gap_along = next_start - this_end;
-        let n_exit = normal_at(this_end, false);
-        let n_entry = normal_at(next_start, true);
-
-        // Perpendicular, not along the ray (§13.4) — else grazing incidence un-welds exactly when it
-        // matters most. Both faces are consulted and the LARGER projection wins: for the parallel
-        // plates the rule is written for they agree, and where they disagree the conservative read
-        // welds less.
-        let projection = corridor
-            .axis
-            .dot(n_exit)
-            .abs()
-            .max(corridor.axis.dot(n_entry).abs());
-        let gap_perp = gap_along * projection as f64;
-        let opposing = n_exit.dot(n_entry) <= -laws.weld_face_cos;
-        let weld = opposing
-            && gap_along <= laws.weld_max_lookahead as f64
-            && gap_perp <= laws.weld_perp as f64
-            && gap_budget + gap_perp <= laws.weld_run_gap_budget as f64;
-
-        if weld {
-            gap_budget += gap_perp;
-        } else {
+        let faces = (normal_at(this_end, false), normal_at(next_start, true));
+        let gap = next_start - this_end;
+        if !laws.welds(corridor.axis, faces, gap, &mut gap_budget) {
             welded.push(flush(group_start, index)?);
             group_start = index + 1;
-            gap_budget = 0.0;
         }
     }
 

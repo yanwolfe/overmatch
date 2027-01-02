@@ -20,8 +20,9 @@
 //   names its source and licence.
 // - `Layer(..)`: what a construction wears and no tank does: a slice of the three arrays that
 //   `scripts/encode-terrain-ktx2.sh surfaces` cuts from the `pack`s of all of these, in this order (run it when
-//   one is added, dropped or moved). The `tint` is what its picture's linear albedo is multiplied by; `washes`
-//   are eight colours over that, each house in one of them, or `None`; and what `comes_off` does so in patches,
+//   one is added, dropped or moved). The `tint` is what its picture's linear albedo is multiplied by; `wear`
+//   says how one house's differs from the next: `Alike`, not at all; `Washed`, in one of some colours over the
+//   tint; `Mended`, and here and there in new stuff; `Limed`, in one of some limes, which come off in patches,
 //   from the matter it is laid on (`assets/shaders/construction_coat.wesl`).
 // - `Sheet(..)`: a picture made for props, which any prop's part may wear by this name where its UVs lie on it:
 //   `<maps>_diff.ktx2` and `<maps>_nor_gl.ktx2`, cut by `scripts/encode-terrain-ktx2.sh <name>_sheet`. `side_m`
@@ -183,48 +184,88 @@
                 Table 14: 25.2 % at 630 to 690 nm and 13.5 % at 520 to 600 nm, by a spectrophotometer with
                 an integrating sphere; the blue, 8 % at 450 to 500 nm, read off its Figure 8. It lies on the picture's mortar too,
                 which turns from tan to grey; `mortar_linear` in fracture.ron follows it")),
-            washes: None,
-            comes_off: false,
+            wear: Alike,
         )),
         "dark_planks": Layer((
             pack: "dark_planks",
             metres_per_repeat: (2.0, Measured("Poly Haven dark_planks dimensions: 2000 by 2000 mm; assets/constructions/dark_planks/cc.txt")),
             tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: weathered boards as the picture has them")),
-            washes: None,
-            comes_off: false,
+            wear: Alike,
         )),
         "painted_planks": Layer((
             pack: "painted_planks",
             metres_per_repeat: (1.296, Derived("scripts/visuals/painted_planks.py lays eight planks of 16.2 cm")),
             tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: near white, for the colour a dressing gives it")),
-            washes: None,
-            comes_off: false,
+            wear: Washed((
+                [
+                    (1.0, 1.0, 1.0),
+                    (0.72, 0.70, 0.64),
+                    (0.90, 0.84, 0.70),
+                    (0.56, 0.56, 0.54),
+                    (0.78, 0.88, 0.90),
+                    (0.82, 0.68, 0.56),
+                    (0.66, 0.74, 0.64),
+                ],
+                Taste("material surface appearance: what years have left of a house's paint: new, sooty, yellowed, worn to the grey wood, and gone to blue, brown or green"),
+            )),
         )),
         "plaster": Layer((
             pack: "plaster",
             metres_per_repeat: (2.4, Taste("material surface appearance: a brush's strokes a hand wide, as on a limed wall")),
             tint: ((0.80, 0.77, 0.69), Taste("material surface appearance: lime some winters old, over a picture that is near white")),
-            washes: Some((
-                (
-                    (1.0, 1.0, 1.0),
-                    (0.90, 0.88, 0.84),
-                    (0.95, 0.81, 0.55),
-                    (0.97, 0.96, 0.93),
-                    (0.98, 0.92, 0.80),
-                    (0.72, 0.80, 0.88),
-                    (1.0, 0.98, 0.94),
-                    (0.84, 0.82, 0.77),
-                ),
-                Taste("material surface appearance: houses side by side were not limed in one year, nor all in white: two of eight are tinted, one with ochre and one grey-blue, and the others are whites, greyer or with some clay in them"),
+            // Twenty-three, since no two houses within 75 m of each other are as many numbers apart, which a test in
+            // src/scatter.rs holds. Each is unlike the three after it, which mostly stand beside it.
+            wear: Limed((
+                [
+                    (wall: (1.0, 0.99, 0.96), plinth: (0.36, 0.35, 0.33), age: 0.50),
+                    (wall: (0.38, 0.51, 0.74), plinth: (0.14, 0.13, 0.13), age: 0.50),
+                    (wall: (0.68, 0.80, 0.62), plinth: (0.35, 0.35, 0.32), age: 0.45),
+                    (wall: (0.94, 0.76, 0.48), plinth: (0.50, 0.42, 0.32), age: 0.80),
+                    (wall: (1.0, 0.99, 0.95), plinth: (0.38, 0.20, 0.12), age: 0.30),
+                    (wall: (0.97, 0.97, 0.95), plinth: (0.20, 0.30, 0.50), age: 0.60),
+                    (wall: (0.84, 0.60, 0.31), plinth: (0.16, 0.14, 0.13), age: 0.30),
+                    (wall: (0.84, 0.83, 0.79), plinth: (0.52, 0.34, 0.16), age: 0.60),
+                    (wall: (0.82, 0.78, 0.70), plinth: (0.42, 0.35, 0.26), age: 1.0),
+                    (wall: (1.0, 1.0, 0.98), plinth: (0.14, 0.13, 0.13), age: 0.15),
+                    (wall: (0.58, 0.74, 0.95), plinth: (0.34, 0.34, 0.35), age: 0.35),
+                    (wall: (0.96, 0.76, 0.62), plinth: (0.36, 0.33, 0.32), age: 0.40),
+                    (wall: (0.50, 0.66, 0.86), plinth: (0.44, 0.37, 0.28), age: 0.80),
+                    (wall: (0.72, 0.71, 0.68), plinth: (0.72, 0.71, 0.68), age: 0.75),
+                    (wall: (1.0, 1.0, 1.0), plinth: (0.17, 0.26, 0.48), age: 0.20),
+                    (wall: (0.92, 0.66, 0.33), plinth: (0.38, 0.21, 0.12), age: 0.45),
+                    (wall: (0.86, 0.90, 0.92), plinth: (0.46, 0.40, 0.31), age: 0.70),
+                    (wall: (0.78, 0.84, 0.90), plinth: (0.24, 0.31, 0.44), age: 0.95),
+                    (wall: (1.0, 0.98, 0.93), plinth: (0.58, 0.36, 0.14), age: 0.25),
+                    (wall: (0.84, 0.93, 1.0), plinth: (0.13, 0.22, 0.44), age: 0.30),
+                    (wall: (0.98, 0.87, 0.64), plinth: (0.34, 0.31, 0.28), age: 0.55),
+                    (wall: (0.90, 0.88, 0.84), plinth: (0.46, 0.38, 0.28), age: 0.90),
+                    (wall: (1.0, 1.0, 1.0), plinth: (1.0, 1.0, 1.0), age: 0.0),
+                ],
+                Taste("material surface appearance: a village of Galicia or Volhynia limes most of its houses white, each in its own year, some blued and a few blue, ochre, pink or green, with a plinth of soot, clay, ochre or blue, and lets others go back to the bare clay"),
             )),
-            comes_off: true,
         )),
         "shingle": Layer((
             pack: "shingle",
             metres_per_repeat: (3.0, Derived("scripts/visuals/shingle.py lays twelve rows of 25 cm")),
             tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: wet grey shingles as the picture has them")),
-            washes: None,
-            comes_off: false,
+            wear: Mended(
+                old: (
+                    [
+                        (1.0, 1.0, 1.0),
+                        (1.75, 1.45, 1.05),
+                        (0.60, 0.56, 0.50),
+                        (1.35, 1.38, 1.40),
+                        (0.86, 0.88, 0.68),
+                        (2.5, 2.0, 1.35),
+                        (0.86, 0.80, 0.76),
+                        (1.5, 1.35, 1.12),
+                        (1.1, 0.96, 0.76),
+                    ],
+                    Taste("material surface appearance: a roof goes from the yellow of new wood over tan and the grey of old thatch to silver, moss and black; one of nine is new"),
+                ),
+                new: ((2.2, 1.8, 1.25), Taste("material surface appearance: shingles split last year, in a roof gone grey")),
+                course_m: (0.25, Derived("scripts/visuals/shingle.py lays twelve rows over 3 m")),
+            ),
         )),
         "chest_cloth": Sheet((
             maps: "constructions/sheets/chest_cloth/chest_cloth",

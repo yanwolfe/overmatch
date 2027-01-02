@@ -12,14 +12,12 @@
 //!   footed or buried by its corners ([`fracture::Footing`]). A footed chunk is its part over the
 //!   ground as a body and in every law but the intake, held by its baked anchors or else one seam
 //!   foot over its cut, which the record numbers by its chunk ([`RecordJoint`]). The damage
-//!   model's intake reads whole blocks: where a field's ray stops and the face it meets
-//!   ([`first_chunk`]), the chords a round's line is shared by, [`nearest_chunk`], a blast's loads
-//!   ([`blast_loads`]) and the holes left ([`holes_of`]). The ground stops a round's line and a
-//!   field's ray, so they enter a chunk over it, where part and whole agree; a back face read past
-//!   the entry may lie under the ground. Two readings count faces the soil covers, stand-ins for
-//!   a truth the game does not have (a face under the ground line is no free boundary and shows
-//!   no silhouette): a burst cone's share of a chunk, by its whole block's silhouette
-//!   ([`owner_geometry`]), and a scab's free rear area ([`fracture::scab`]).
+//!   model's intake reads the whole block of such a chunk: where a field's ray stops and the face it
+//!   meets ([`Blockers`]), the chords a round's line is shared by, and [`nearest_chunk`]. The ground
+//!   stops a round's line and a field's ray, so they enter a chunk over it, where part and whole
+//!   agree. One reading counts faces the soil covers and those a hole opened, a stand-in for a truth
+//!   the game does not have (neither shows a silhouette): a burst cone's share of a chunk, by its
+//!   whole block's silhouette ([`owner_geometry`]).
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
 //!   collider of its substance ([`ChunkCollider`]) and the element's own collider is gone. A
@@ -43,23 +41,18 @@
 //!   across their give leave at rest ([`bounded`]). A standing construction hears no contact, from a
 //!   body awake or asleep: whether its joints hold it is asked of its own weight alone. A moving
 //!   group's landings crumble it ([`crate::debris::crumble`]).
-//! * **The order.** Tick intake reads one geometry snapshot. Each owner runs removal and
-//!   cavity cracks ([`fracture::strike`]), then what judges it ([`Judge`]), then connectivity on
+//! * **The order.** Tick intake reads one geometry snapshot. Each owner cuts its openings
+//!   ([`cutting::cut`]), then runs removal and cavity cracks ([`fracture::strike`]), then what judges it ([`Judge`]), then connectivity on
 //!   change. A placed owner's judge is the answer to whether its joints can hold it
 //!   ([`fracture::carry`]), asked beside the tick when its state has changed ([`asking`]); a moving
 //!   group's is its spring field ([`fracture::parts::Assessment`]), in the tick, which runs on into
 //!   the next where its topology changed or its pulse ended, or its spin changes. Independent owners
 //!   evaluate together; effects commit by entity.
-//! * **Holes** ([`Hole`], drawn only): a line cuts a channel in each chunk it crosses, the cylinder
-//!   about its chord, open across each face it crosses ([`open_ends`]), and a blast's scab a dish
-//!   in the chunk it leaves ([`holes_of`]); a blast's face cuts none: its fractured zone empties
-//!   the pools of the cells nearest it in turn and may only wear the last ([`fracture::strike`]);
-//!   a chunk still standing after the deposit keeps its hole in a per-chunk list
-//!   ([`Live::holes`]), for the view to draw. No law, collider or mass reads a hole: they see the
-//!   whole chunk, and [`Shape`] holds none. A hole holds no more than the volume its load crushed,
-//!   the volume it took from the chunk's pool, so one the size of its chunk is a spent pool,
-//!   recorded as dust. Only the pool decides dust: a chunk holding [`HOLES_PER_CHUNK`] holes keeps
-//!   standing and draws no later one.
+//! * **Holes** ([`super::hole`]): what a deposit's push opens in a wall is one solid, and each chunk
+//!   it takes matter from wears its pool by that volume and, still standing, keeps the solid as a
+//!   [`Hole`] ([`Live::holes`]). Rounds, fragments, a blast's rays and the sight meet what is left.
+//!   The chunk's collider, mass and joints stay whole. Only the pool
+//!   decides dust: a chunk holding [`HOLES_PER_CHUNK`] holes still wears and keeps no later one.
 //! * **The record** ([`Record`]): wear, dust, holes, cohesion cracks and contact separations, in authority order,
 //!   with its tick. The authority appends; the network carries it ([`crate::net`]'s ledger); a
 //!   replica rebuilds the same state from it ([`derive_from_record`]); the view presents it at the
@@ -101,18 +94,20 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use serde::{Deserialize, Serialize};
 
 use asking::Asking;
+pub(crate) use cutting::Cuts;
 
 use super::attachments::Attachments;
 use super::fracture::{
     self, Blast, Block, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin, Side,
     State, Structure,
 };
+use super::hole::{self, Bored, Hole, Solid};
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
 use crate::ballistics::{
-    ArmourMark, BallisticVolume, BurstField, DeliveredLine, PenetrationMarks, ShellMarched,
-    SpallMarks,
+    ArmourMark, BallisticVolume, BurstField, DeliveredLine, FIELD_REACH, PenetrationMarks,
+    ShellMarched, SpallMarks,
 };
 use crate::debris::launch::{Launch, launch_mass};
 use crate::fill::{Crush, Level};
@@ -443,9 +438,9 @@ fn seam_foot(
     Some((joint, patch))
 }
 
-/// The most holes one chunk draws and the record carries (module doc), the earliest cut kept; a
-/// later one still wears the pool (Resolution: bounds the view's per-chunk table and the shared
-/// record, no law reads it). ASSUMED: no measured cost or look sets its size yet.
+/// The most holes one chunk keeps and the record carries (module doc), the earliest cut; a later one
+/// still wears the pool (Resolution: bounds the view's per-chunk table, the shared record and the
+/// solids a line is asked against). ASSUMED: no measured cost or look sets its size yet.
 pub(crate) const HOLES_PER_CHUNK: usize = 16;
 
 /// The law's view of one construction asset (module doc), at authored size in the construction frame.
@@ -700,7 +695,7 @@ impl Layout {
     pub(crate) fn admits(&self, event: Event) -> bool {
         let within = |len: usize, i: u16| usize::from(i) < len;
         match event {
-            Event::Wear(c) | Event::Dust(c) | Event::Crushed(c, ..) | Event::Hole(c, _) => {
+            Event::Wear(c) | Event::Dust(c, _) | Event::Crushed(c, ..) | Event::Hole(c, _) => {
                 within(self.chunks.len(), c)
             }
             Event::Crack(j) | Event::Separate(j) => within(self.record_joints(), j.0),
@@ -729,39 +724,6 @@ impl Layout {
     /// The law chunks of `element`, empty for one that never breaks.
     pub(crate) fn chunks_of(&self, element: usize) -> std::ops::Range<usize> {
         self.elements[element].map_or(0..0, |(a, b)| usize::from(a)..usize::from(b))
-    }
-}
-
-/// One hole in one chunk (module doc): the chunk's matter within `radius` of the segment
-/// `from`–`to`. A round's channel runs along its line, each end where the line crosses a face
-/// moved out past the chunk ([`open_ends`]), so it is the cylinder the round crossed; a blast's
-/// dish has `from == to`, a ball about its centre. In millimetres of the asset frame at authored size,
-/// about the baked chunk's centroid ([`super::schema::Chunk::centroid`]); each coordinate saturates
-/// at the `i16` range, ±32.767 m from the centroid, which a channel's ends, within two of its chunk's widths of the centroid, keep for
-/// every chunk under 16 m across.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Hole {
-    pub(crate) from: [i16; 3],
-    pub(crate) to: [i16; 3],
-    pub(crate) radius: u16,
-}
-
-impl Hole {
-    /// The hole within `radius` of `from`–`to` (m, asset frame at authored size) in a chunk whose
-    /// centroid is `centroid`, to the millimetre; `None` for one whose radius rounds to nothing.
-    pub(crate) fn cut(centroid: Vec3, from: Vec3, to: Vec3, radius: f32) -> Option<Self> {
-        let mm = |p: Vec3| {
-            ((p - centroid) * 1000.0)
-                .round()
-                .to_array()
-                .map(|x| x as i16)
-        };
-        let radius = (radius * 1000.0).round();
-        (radius >= 1.0).then(|| Self {
-            from: mm(from),
-            to: mm(to),
-            radius: radius as u16,
-        })
     }
 }
 
@@ -795,12 +757,14 @@ impl Lay {
 
 /// The game's environment destruction causes, with stable [`Layout`] addresses. Wear disturbs
 /// occupied matter; dust removes it; crushing removes it too and leaves its units drawn where it
-/// lay; cracks remove cohesion; separation ends contact; holes carry presentation geometry.
+/// lay; a hole is what an opening took of it; cracks remove cohesion; separation ends contact.
 /// Peers derive element replacement and departure from these causes and the admitted graph.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
     Wear(u16),
-    Dust(u16),
+    /// The chunk is gone, and the velocity its matter left with in the construction frame, whole
+    /// m/s: what threw it out told it, and zero is matter worn away where it stood.
+    Dust(u16, [i16; 3]),
     /// A loose chunk a press broke into its units (`debris::press`), where it lay, and the level its
     /// rubble stands to.
     Crushed(u16, Lay, Level),
@@ -843,6 +807,8 @@ pub(crate) enum EntryError {
     OutsideLayout(u16, Event),
     /// The entry names the seam foot of this chunk, which its construction's site did not build.
     NoSeamFoot(u16, usize),
+    /// The entry's hole in this chunk opens nothing ([`Hole::opens`]).
+    NoOpening(u16, u16),
     /// The entry crushes this chunk, which is laid of no units a press breaks it into
     /// ([`Layout::laid_of_units`]).
     NoUnits(u16, u16),
@@ -870,6 +836,10 @@ impl std::fmt::Display for EntryError {
                     "construction {construction}'s site built no seam foot at chunk {chunk}"
                 )
             }
+            Self::NoOpening(construction, chunk) => write!(
+                f,
+                "construction {construction}'s chunk {chunk} was cut by a hole that opens nothing"
+            ),
             Self::NoUnits(construction, chunk) => write!(
                 f,
                 "construction {construction}'s chunk {chunk} was crushed, and is laid of no units"
@@ -907,6 +877,11 @@ impl Entry {
             && site.live.structure.foot(c).is_none()
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
+        }
+        if let Event::Hole(c, hole) = self.event
+            && !hole.opens()
+        {
+            return Err(EntryError::NoOpening(self.construction, c));
         }
         if let Event::Crushed(c, lay, level) = self.event {
             if !layout.laid_of_units(usize::from(c)) {
@@ -963,9 +938,8 @@ impl Shape {
         );
         let mut touch = |c: usize| self.swapped[usize::from(layout.element_of[c])] = true;
         match event {
-            Event::Wear(c) => touch(usize::from(c)),
-            Event::Hole(..) => {}
-            Event::Dust(c) | Event::Crushed(c, ..) => {
+            Event::Wear(c) | Event::Hole(c, _) => touch(usize::from(c)),
+            Event::Dust(c, _) | Event::Crushed(c, ..) => {
                 touch(usize::from(c));
                 self.fate[usize::from(c)] = Fate::Dust;
             }
@@ -1013,7 +987,7 @@ impl Shape {
     }
 }
 
-/// One owner's authored construction, law state and drawing holes. Source addresses survive splits;
+/// One owner's authored construction, law state and holes. Source addresses survive splits;
 /// ownership narrows the graph work.
 #[derive(Clone)]
 pub(crate) struct Live {
@@ -1203,6 +1177,7 @@ struct Placed {
     asking: Asking,
     /// What its joints bear at rest, which a body pressing it meets ([`bounded`]).
     preload: fracture::parts::Gravity,
+    beds: Arc<[f32]>,
 }
 
 /// A placed construction on its own ground, untouched: what every Battle starts with
@@ -1214,7 +1189,9 @@ pub(crate) struct Sited {
     construction: u16,
     live: Live,
     /// What its joints bear at rest.
-    design: Arc<fracture::parts::Assessment>,
+    preload: fracture::parts::Gravity,
+    /// Per law chunk: the pressure on its beds at rest, Pa ([`bedded`]).
+    beds: Arc<[f32]>,
     untouched: asking::Untouched,
 }
 
@@ -1231,11 +1208,14 @@ impl Sited {
         } else {
             Arc::new(fracture::parts::Assessment::at_rest(&live.structure))
         };
+        let mut preload = fracture::parts::Gravity::of(design);
+        let beds = bedded(&live, preload.get(&live.structure, &live.state)).into();
         Ok(Self {
             kind,
             construction,
             live,
-            design,
+            preload,
+            beds,
             untouched: asking::Untouched::default(),
         })
     }
@@ -1254,11 +1234,36 @@ impl Sited {
             live: self.live.clone(),
             hold: Hold::Placed(Box::new(Placed {
                 asking,
-                preload: fracture::parts::Gravity::of(self.design.clone()),
+                preload: self.preload.clone(),
+                beds: self.beds.clone(),
             })),
             origin: Vec3::ZERO,
         }
     }
+}
+
+/// Per law chunk of `live`: the press, N, that the joints it lies on and bears by carry at rest, of
+/// `preload` (positive in tension), over their area, Pa. 0 for one that has none.
+fn bedded(live: &Live, preload: &[f64]) -> Vec<f32> {
+    /// Resolution: a joint this near to level is a bed, and one past it an upright joint.
+    const LEVEL_COS: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let structure = &live.structure;
+    (0..structure.chunks.len())
+        .map(|c| {
+            let beds = || {
+                (live.state.incident(c).iter())
+                    .copied()
+                    .filter(|&j| structure.joints[j].normal.y.abs() > LEVEL_COS)
+            };
+            let pressed: f64 = beds().map(|j| (-preload[j]).max(0.0)).sum();
+            let area: f32 = beds().map(|j| structure.joints[j].area).sum();
+            if area > 0.0 {
+                pressed as f32 / area
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 pub(crate) use assessed::Assessed;
@@ -1401,6 +1406,12 @@ impl Breakage {
     /// Laws use the solver pose, never the eased display transform of a moving body.
     pub(crate) fn physics_frame(&self, (position, rotation): (&Position, &Rotation)) -> Transform {
         self.frame(&Transform::from_translation(position.0).with_rotation(rotation.0))
+    }
+
+    /// The holes of chunk `c`, in the frame of its collider ([`OccupiedCollider`]).
+    pub(crate) fn bored(&self, c: usize) -> Bored<'_> {
+        let at = self.kind.baked_centroid(c) - self.live.structure.chunks[c].centroid;
+        Bored::new(&self.live.holes[c], at)
     }
 
     /// Chunk `c`'s occupied mass about its centroid: what its body's mass sums ([`launch`]).
@@ -1579,27 +1590,68 @@ impl AdmittedPiece {
 struct RawDeposit {
     /// The game's damage model: resolved line work and momentum, preserving entrance-only shares.
     crossings: Vec<DeliveredLine>,
-    /// Each field ray's physical energy, direction, stop and blow.
+    /// Each spall ray's energy, direction and stop.
     rays: Vec<RayDeposit>,
-    /// A burst's blast: where, and its energy and charge.
-    blast: Option<(Vec3, Blast)>,
+    burst: Option<Detonation>,
     /// Owners whose standing matter a contact release freed: their laws run and they are asked anew.
     changed: Vec<Entity>,
 }
 
-/// The game's environment destruction model: a field ray's payload at its stop. A spall ray
-/// carries its share of the energy its cone carries, `strength / N` joules (no HP unit enters a
-/// field's energy), and no sourced fragment mass; a casing ray carries its share of the wall's
-/// driven energy and its ejection momentum.
+/// The game's environment destruction model: a spall ray's payload at its stop, its share of the
+/// energy its cone carries, `strength / N` joules (no HP unit enters a field's energy). Its fragments
+/// have no sourced mass, and the debris launch's impulse stays on its emitting construction
+/// (`walk::Exchange`): it pushes nothing.
 #[derive(Debug)]
 struct RayDeposit {
     end: Vec3,
     direction: Dir3,
     energy: f32,
-    blow: Vec3,
 }
 
-impl RayDeposit {
+/// A burst as the constructions meet it: its blast and its casing, both from the middle of its filler.
+/// The march throws the casing of its own record from the tip, which on a face would land every
+/// fragment at one point.
+#[derive(Debug)]
+struct Detonation {
+    at: Vec3,
+    blast: Blast,
+    casing: Vec<Fragment>,
+}
+
+impl Detonation {
+    /// How many rays leave it: the blast's, then the casing's.
+    fn rays(&self) -> usize {
+        fracture::blast_directions().len() + self.casing.len()
+    }
+
+    /// Those that may meet what `frame` holds: a ray's place among them all, its way in that frame, and
+    /// how far it goes, m.
+    fn rays_to(&self, frame: Frame) -> impl Iterator<Item = (usize, Vec3, f32)> {
+        let blast = fracture::blast_directions();
+        let blasts = (blast.iter().enumerate()).map(|(k, &(way, _))| (k, way));
+        let pieces = (self.casing.iter().enumerate())
+            .map(move |(k, piece)| (blast.len() + k, Vec3::from(piece.direction)));
+        let within = move |reach: f32| frame.may_hold(self.at, reach).then_some(reach);
+        let blasts = (within(self.blast.reach()).into_iter())
+            .flat_map(move |reach| blasts.clone().map(move |(k, way)| (k, way, reach)));
+        let pieces = (within(FIELD_REACH).into_iter())
+            .flat_map(move |reach| pieces.clone().map(move |(k, way)| (k, way, reach)));
+        (blasts.chain(pieces))
+            .filter(move |&(_, way, _)| frame.may_meet(self.at, way))
+            .map(move |(k, way, reach)| (k, frame.turn(way), reach))
+    }
+}
+
+/// One direction of a burst's casing: its share of the casing's driven energy, J, and its ejection
+/// momentum, N·s.
+#[derive(Debug)]
+struct Fragment {
+    direction: Dir3,
+    energy: f32,
+    momentum: f32,
+}
+
+impl Fragment {
     /// Normalize the recorded angular profile to the casing's one kinetic budget. DERIVED:
     /// `p = 2E / v_s`, so the summed scalar ejection momentum is `M v_s`, and none of this
     /// chemical energy returns to the airblast. The existing ring is the angular sampling
@@ -1610,17 +1662,15 @@ impl RayDeposit {
             total.is_finite() && total > 0.0,
             "a recorded burst field has a positive finite angular profile"
         );
-        field
-            .rays
-            .iter()
+        (field.rays.iter())
+            // A zero-profile angular stratum emits nothing.
+            .filter(|ray| ray.strength > 0.0)
             .map(|ray| {
                 let energy = (f64::from(burst.energy) * f64::from(ray.strength) / total) as f32;
                 Self {
-                    end: ray.end,
                     direction: ray.direction,
                     energy,
-                    blow: ray.direction
-                        * (2.0 * f64::from(energy) / f64::from(burst.sideways_speed)) as f32,
+                    momentum: (2.0 * f64::from(energy) / f64::from(burst.sideways_speed)) as f32,
                 }
             })
             .collect()
@@ -1645,6 +1695,7 @@ type Colliders<'w, 's> = Query<
 
 mod asking;
 pub(crate) mod bounded;
+mod cutting;
 pub(crate) mod felling;
 
 /// A rigid velocity field: `velocity + spin × (x − centre)`, in the frame its user names.
@@ -1666,13 +1717,17 @@ pub(crate) struct Charge {
 fn set_off(charge: On<Charge>, mut queue: ResMut<Queue>, stages: Option<Res<Stages>>) {
     let _intake = Stages::start(stages.as_deref(), Stage::Intake);
     queue.0.push(RawDeposit {
-        blast: Some((charge.at, charge.blast)),
+        burst: Some(Detonation {
+            at: charge.at,
+            blast: charge.blast,
+            casing: Vec::new(),
+        }),
         ..default()
     });
 }
 
 /// The authority's read of one march step ([`ShellMarched`]): its crossings' lines, its new
-/// cones' and its burst field's rays, and its burst's blast, queued for [`apply_deposits`]. Runs
+/// cones' rays and its burst, queued for [`apply_deposits`]. Runs
 /// at the command flush after the authority's march, before a spent shell's despawn.
 /// Replica walls change only from the authority's record.
 fn read_shell(
@@ -1696,7 +1751,6 @@ fn read_shell(
         .expect("ShellMarched's mark cursor is its log's length before the step; logs only grow");
     // The game's damage model: a burst or cone the march marks inside a tank's box loads no
     // construction (design doc §5, "Containment", `.agents/docs/design/armor-penetration-and-damage.md`).
-    let mut in_open = true;
     for mark in marks {
         if let ArmourMark::Burst {
             field_origin,
@@ -1705,12 +1759,12 @@ fn read_shell(
         } = mark
             && let Some(burst) = marched.burst
         {
-            in_open = inside.is_none();
-            deposit.blast = in_open.then(|| {
-                (
-                    *field_origin,
-                    Blast::of(burst.blast, burst.charge_radius, burst.products_momentum()),
-                )
+            deposit.burst = inside.is_none().then(|| Detonation {
+                at: *field_origin,
+                blast: Blast::of(burst.blast, burst.charge_radius, burst.products_momentum()),
+                // A source carrying no field energy emits no recorded field.
+                casing: (spall.and_then(|spall| spall.burst.as_ref()))
+                    .map_or_else(Vec::new, |field| Fragment::casing(field, &burst)),
             });
         }
     }
@@ -1727,17 +1781,10 @@ fn read_shell(
                 end: ray.end,
                 direction: ray.direction,
                 energy: ray.strength * share,
-                // The game's damage model keeps the debris launch impulse on its emitting
-                // construction (walk::Exchange); the field transports work without free bodies.
-                blow: Vec3::ZERO,
             }));
         }
-        // A source carrying no field energy emits no recorded field.
-        if let (Some(burst), Some(field), true) = (marched.burst, spall.burst.as_ref(), in_open) {
-            deposit.rays.extend(RayDeposit::casing(field, &burst));
-        }
     }
-    if !deposit.crossings.is_empty() || !deposit.rays.is_empty() || deposit.blast.is_some() {
+    if !deposit.crossings.is_empty() || !deposit.rays.is_empty() || deposit.burst.is_some() {
         queue.0.push(deposit);
     }
 }
@@ -1804,53 +1851,98 @@ impl Frame {
     }
 }
 
-/// The present blockers along a ray in the asset frame: the first standing chunk of a
-/// breakable element it enters, or an unbreakable element entered first, which stops it with no
-/// deposit. Returns the law chunk and the distance. `placed` says whether the body is the placed
-/// construction, which holds the unbreakable elements; a moving group ([`Piece`]) holds only its
-/// own chunks, and an unbreakable element stays with the placed construction.
-fn first_chunk(
-    layout: &Layout,
-    shape: &Shape,
+/// A construction's matter as a field's rays meet it, in the asset frame: its standing chunks less
+/// their holes, each hole's solid made once for all the rays.
+struct Blockers<'a> {
+    layout: &'a Layout,
+    fate: &'a [Fate],
+    /// Per law chunk.
+    holes: Vec<Vec<Solid>>,
+    /// Whether the body is the placed construction, which holds the unbreakable elements; a moving
+    /// group ([`Piece`]) holds only its own chunks, and an unbreakable element stays with the placed
+    /// construction.
     placed: bool,
-    origin: Vec3,
-    dir: Vec3,
-) -> Option<(Option<usize>, f32)> {
-    let mut best: Option<(Option<usize>, f32)> = None;
-    for (e, block) in layout.element_blocks.iter().enumerate() {
-        if block.span(origin, dir).is_none() {
-            continue;
-        }
-        let hit = match layout.elements[e] {
-            None if !placed => None,
-            None => block.entry(origin, dir).map(|t| (None, t)),
-            Some(_) => layout
-                .chunks_of(e)
-                .filter(|&c| shape.fate[c] == Fate::Standing)
-                .filter_map(|c| layout.blocks[c].entry(origin, dir).map(|t| (Some(c), t)))
-                .min_by(|a, b| a.1.total_cmp(&b.1)),
-        };
-        if let Some(hit) = hit
-            && best.is_none_or(|b| hit.1 < b.1)
-        {
-            best = Some(hit);
-        }
-    }
-    best
 }
 
-/// What a construction took of one deposit, in its frame: lines and their loads, field
-/// stops and blast hits.
+/// Where a ray meets a construction's matter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Met {
+    /// The law chunk; `None` for an unbreakable element, which stops the ray with no deposit.
+    chunk: Option<usize>,
+    distance: f32,
+    /// The matter's outward unit normal there.
+    normal: Vec3,
+}
+
+impl<'a> Blockers<'a> {
+    fn of(kind: &'a ConstructionKind, live: &'a Live, placed: bool) -> Self {
+        let holes = (live.holes.iter().enumerate())
+            .map(|(c, holes)| {
+                let centroid = kind.baked_centroid(c);
+                holes.iter().map(|hole| hole.solid(centroid)).collect()
+            })
+            .collect();
+        Self {
+            layout: &kind.layout,
+            fate: &live.state.fate,
+            holes,
+            placed,
+        }
+    }
+
+    /// The first matter on the ray from `origin` along unit `dir`.
+    fn first(&self, origin: Vec3, dir: Vec3) -> Option<Met> {
+        let layout = self.layout;
+        (layout.element_blocks.iter().enumerate())
+            .filter(|(_, block)| block.span(origin, dir).is_some())
+            .filter_map(|(e, block)| match layout.elements[e] {
+                None if !self.placed => None,
+                None => (block.entry_face(origin, dir)).map(|(distance, normal)| Met {
+                    chunk: None,
+                    distance,
+                    normal,
+                }),
+                Some(_) => (layout.chunks_of(e))
+                    .filter(|&c| self.fate[c] == Fate::Standing)
+                    .filter_map(|c| self.chunk(c, origin, dir))
+                    .min_by(|a, b| a.distance.total_cmp(&b.distance)),
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
+
+    fn chunk(&self, c: usize, origin: Vec3, dir: Vec3) -> Option<Met> {
+        let (near, far, face) = self.layout.blocks[c].cut(origin, dir, 0.0)?;
+        let holes = &self.holes[c];
+        let (distance, normal) = if holes.is_empty() {
+            (near, face)
+        } else {
+            let left = hole::left(holes, origin, dir, (f64::from(near), f64::from(far)));
+            let enters = left.first()?.enters;
+            (enters.at as f32, enters.rim.unwrap_or(face))
+        };
+        Some(Met {
+            chunk: Some(c),
+            distance,
+            normal,
+        })
+    }
+}
+
+/// What a construction took of a tick's deposits, in its frame.
 #[derive(Default)]
 struct Taken {
     /// Whether a law outside this tick's changed its state ([`RawDeposit::changed`]).
     changed: bool,
-    /// Each line's share of a chunk `(chunk, entry, end, energy J)`, which its hole reads.
-    lines: Vec<(usize, Vec3, Vec3, f32)>,
-    /// Those lines' loads, each with its share of the round's lost momentum ([`Load::line`]).
+    /// The rounds' ways and what they left at a face, in the order they were made: what cuts its holes.
+    ways: Vec<cutting::Way>,
+    pits: Vec<cutting::Pit>,
+    /// Their loads, each with its share of the round's lost momentum ([`Load::line`]).
     line_loads: Vec<Load>,
-    field: Vec<(usize, Vec3, f32, Vec3)>,
+    /// Every spall and casing ray's stop and every blast ray's.
+    field: Vec<FieldStop>,
     blast: Vec<(usize, fracture::RayHit)>,
+    /// Which of them each burst made.
+    bursts: Vec<cutting::Burst>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1981,11 +2073,12 @@ fn take_lines(
     });
     evaluated.sort_unstable_by_key(|(root, _)| *root);
     for (root, mut result) in evaluated {
-        if result.lines.is_empty() {
+        if result.line_loads.is_empty() {
             continue; // These crossings belong only to unbreakable elements, with no law input.
         }
         let into = taken.entry(root).or_default();
-        into.lines.append(&mut result.lines);
+        into.ways.append(&mut result.ways);
+        into.pits.append(&mut result.pits);
         into.line_loads.append(&mut result.line_loads);
     }
 }
@@ -2056,6 +2149,31 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
             .expect("a breakable element or chunk owns the resolved contact");
         let chord: f32 = shares.iter().map(|(_, _, _, weight)| weight).sum();
         let turned = frame.turn(impulse - entrance_impulse);
+        let (work, matter) = (energy - entrance_energy, line.crossing.chord);
+        let bores = matter > 0.0 && length > 0.0;
+        if work > 0.0 && bores {
+            let inside = a + dir * cutting::BEHIND_M;
+            let outside = |c: usize| layout.blocks[c].outside(inside);
+            let &(chunk, ..) = (shares.iter())
+                .min_by(|a, b| outside(a.0).total_cmp(&outside(b.0)))
+                .expect("a breakable element or chunk owns the resolved contact");
+            output.ways.push(cutting::Way {
+                chunk,
+                from: a,
+                to: b,
+                chord: matter,
+                energy: work,
+                push: turned.dot(dir),
+            });
+        }
+        if entrance_energy > 0.0 {
+            output.pits.push(cutting::Pit {
+                chunk: first,
+                at: a,
+                energy: entrance_energy,
+                blow: frame.turn(entrance_impulse),
+            });
+        }
         for (c, t0, t1, weight) in shares {
             // Rounding can close a single owner's line; it still takes the line whole.
             let share = if chord > 0.0 { weight / chord } else { 1.0 };
@@ -2078,39 +2196,42 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
                 entrance_energy: entry_energy,
                 entrance_momentum: entry_blow,
             };
-            output.lines.push((c, from, to, part.crossing.energy));
+            // Work with no way to bore crushes the matter it is spent on, as a fragment's does.
+            let crushed = if bores {
+                0.0
+            } else {
+                work.max(0.0) * share / layout.materials[c].crush
+            };
             output
                 .line_loads
-                .extend(resolved_line_loads(c, &layout.materials[c], &part));
+                .extend(resolved_line_loads(c, &part, crushed));
         }
     }
     output
 }
 
 /// The game's damage-model construction loads: entrance work and momentum stay at entry;
-/// the remaining work and momentum follow the chord. The line's total energy sizes its chunk's
-/// visual channel independently of how the solver samples its loads.
-fn resolved_line_loads(chunk: usize, material: &Material, line: &DeliveredLine) -> Vec<Load> {
+/// the remaining work and momentum follow the chord. A line with no length, whose work is spent at
+/// one point, crushes `crushed` m³ there.
+fn resolved_line_loads(
+    chunk: usize,
+    line: &DeliveredLine,
+    crushed: f32,
+) -> impl Iterator<Item = Load> {
     let crossing = line.crossing;
-    Load::field(
-        &[(
-            chunk,
-            crossing.entry,
-            line.entrance_energy,
-            line.entrance_momentum,
-        )],
-        |_| material.crush,
-    )
-    .into_iter()
-    .chain(Load::line(
+    let entrance = (line.entrance_energy, line.entrance_momentum);
+    let along = (crossing.energy - entrance.0, line.momentum - entrance.1);
+    Load::line(
         chunk,
-        material,
         crossing.entry,
-        crossing.end,
-        crossing.energy - line.entrance_energy,
-        line.momentum - line.entrance_momentum,
-    ))
-    .collect()
+        crossing.entry,
+        entrance.0,
+        entrance.1,
+    )
+    .chain(
+        Load::line(chunk, crossing.entry, crossing.end, along.0, along.1)
+            .map(move |load| Load { crushed, ..load }),
+    )
 }
 
 /// Effects evaluated from one owner's state; shared bodies and the record change only at commit.
@@ -2156,17 +2277,18 @@ fn evaluate_owner(
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
     let Breakage { live, hold, .. } = breakage;
-    let (blast, scabs) = blast_loads(&kind, &taken.blast, live);
-    let holes = holes_of(&kind, &taken.lines, &scabs);
-    let loads: Vec<Load> = taken
-        .line_loads
-        .iter()
-        .copied()
+    let mut loads: Vec<Load> = (taken.line_loads.iter().copied())
         .chain(Load::field(&taken.field, |c| {
             kind.layout.materials[c].crush
         }))
-        .chain(blast)
         .collect();
+    let mut blast = taken.blast.clone();
+    let beds = match hold {
+        Hold::Placed(placed) => Some(&*placed.beds),
+        Hold::Moving(_) => None,
+    };
+    let cuts = cutting::cut(&kind, live, beds, taken, &mut loads, &mut blast);
+    loads.extend(Load::blast(&blast));
     let element_of = &kind.layout.element_of;
     let (changes, asks) = match hold {
         Hold::Placed(placed) => {
@@ -2176,7 +2298,7 @@ fn evaluate_owner(
                 gone: gone.as_ref(),
                 changed: taken.changed,
             };
-            let changes = run_laws(element_of, live, judge, &loads, holes);
+            let changes = run_laws(element_of, live, judge, &loads, cuts);
             if changes.asks {
                 placed.asking.change(tick);
             }
@@ -2188,7 +2310,7 @@ fn evaluate_owner(
                 spin,
                 step,
             };
-            (run_laws(element_of, live, judge, &loads, holes), false)
+            (run_laws(element_of, live, judge, &loads, cuts), false)
         }
     };
     if let Some(owned) = moving {
@@ -2315,7 +2437,7 @@ fn apply_deposits(mut p: DepositParam) {
         take_lines(ComputeTaskPool::get(), &p, &deposit, &mut taken);
         // All deposits read the tick's intake geometry. Each owner keeps ray order;
         // nearest-stop reduction keeps source-entity order, independent of worker completion.
-        if !deposit.rays.is_empty() || deposit.blast.is_some() {
+        if !deposit.rays.is_empty() || deposit.burst.is_some() {
             let mut geometry = bevy::utils::Parallel::<Vec<OwnerGeometry>>::default();
             let stages = p.stages.as_deref();
             p.constructions
@@ -2331,19 +2453,32 @@ fn apply_deposits(mut p: DepositParam) {
                     );
                     geometry.scope(|results| results.push(result));
                 });
-            let (fields, stops) =
-                reduce_geometry(geometry.drain().collect(), deposit.blast.is_some());
-            for (root, field) in fields {
-                taken.entry(root).or_default().field.extend(field);
+            let rays = deposit.burst.as_ref().map_or(0, Detonation::rays);
+            let (fields, stops) = reduce_geometry(geometry.drain().collect(), rays);
+            for (root, stops) in fields {
+                taken.entry(root).or_default().field.extend(stops);
             }
-            if let Some((origin, blast)) = deposit.blast {
-                // Leaf brackets never overlap: the blast's casts leave the intake interval.
-                drop(intake);
-                {
+            if let Some(burst) = &deposit.burst {
+                // Leaf brackets never overlap: the burst's casts leave the intake interval.
+                drop(intake.take());
+                let struck = {
                     let _blast = Stages::start(p.stages.as_deref(), Stage::Blast);
-                    cast_blast(&mut p, stops, &mut taken, origin, blast);
-                }
+                    cast_burst(&mut p, stops, burst)
+                };
                 intake = Stages::start(p.stages.as_deref(), Stage::Intake);
+                for (root, hits) in struck {
+                    let (_, pose, breakage, ..) = (p.constructions.get(root))
+                        .expect("a burst's stops lie on its live owners");
+                    let into = taken.entry(root).or_default();
+                    let (field, blast) = (into.field.len(), into.blast.len());
+                    into.field.extend(hits.casing);
+                    into.blast.extend(hits.blast);
+                    into.bursts.push(cutting::Burst {
+                        at: Frame::of(breakage, pose).local(burst.at),
+                        field: field..into.field.len(),
+                        blast: blast..into.blast.len(),
+                    });
+                }
             }
         }
         for root in deposit.changed {
@@ -2457,36 +2592,28 @@ fn apply_deposits(mut p: DepositParam) {
     }
 }
 
-/// A blast's ray hits on one construction as its loads and scabs ([`Load::blast`]), each face's
-/// Law 2 read on its chunk's hull at authored size.
-fn blast_loads(
-    kind: &ConstructionKind,
-    hits: &[(usize, fracture::RayHit)],
-    live: &Live,
-) -> (Vec<Load>, Vec<fracture::Scab>) {
-    if hits.is_empty() {
-        return (Vec::new(), Vec::new()); // This deposit has no blast surface stops.
-    }
-    let contacts: Vec<Joint> = live.state.contacts(&live.structure).collect();
-    Load::blast(hits, |c| fracture::Backing {
-        block: &kind.layout.blocks[c],
-        material: kind.layout.materials[c],
-        contacts: &contacts,
-    })
-}
-
+/// Where a field's ray stops: its chunk, where, the energy it brings, J, and its blow, N·s.
 type FieldStop = (usize, Vec3, f32, Vec3);
 
-struct BlastStop {
+/// The matter a burst's ray meets first.
+struct BurstStop {
     distance: f32,
     /// Unbreakable elements shade the ray but receive no game-state load.
     surface: Option<fracture::BlastSurface<Stop>>,
 }
 
+/// What a burst brought one construction.
+#[derive(Default)]
+struct Struck {
+    casing: Vec<FieldStop>,
+    blast: Vec<(usize, fracture::RayHit)>,
+}
+
 struct OwnerGeometry {
     root: Entity,
     field: Vec<FieldStop>,
-    blast: Vec<(usize, BlastStop)>,
+    /// By the ray's place among the burst's ([`Detonation::rays_to`]).
+    burst: Vec<(usize, BurstStop)>,
 }
 
 fn owner_geometry(
@@ -2497,115 +2624,101 @@ fn owner_geometry(
     deposit: &RawDeposit,
     stages: Option<&Stages>,
 ) -> OwnerGeometry {
-    if !deposit
-        .rays
-        .iter()
-        .any(|ray| ray.energy > 0.0 && frame.may_hold(ray.end, STOP_TOLERANCE_M))
-        && !deposit
-            .blast
-            .is_some_and(|(origin, blast)| frame.may_hold(origin, blast.reach()))
-    {
+    let mut spall = (deposit.rays.iter())
+        .filter(|ray| ray.energy > 0.0 && frame.may_hold(ray.end, STOP_TOLERANCE_M))
+        .map(|ray| (ray, frame.local(ray.end)))
+        .peekable();
+    let mut burst = (deposit.burst.iter())
+        .flat_map(|burst| {
+            let from = frame.local(burst.at);
+            (burst.rays_to(frame)).map(move |(ray, way, reach)| (ray, from, way, reach))
+        })
+        .peekable();
+    if spall.peek().is_none() && burst.peek().is_none() {
+        // So lie most of a map's constructions, and a bounding block costs a hull.
         return OwnerGeometry {
             root,
             field: Vec::new(),
-            blast: Vec::new(),
+            burst: Vec::new(),
         };
     }
     let kind = &breakage.kind;
-    let shape = breakage.shape();
     let (lo, hi) = kind.bounds();
-    let mut field = Vec::new();
-    for ray in &deposit.rays {
-        let (end, dir, energy) = (ray.end, Vec3::from(ray.direction), ray.energy);
-        if energy == 0.0 || !frame.may_hold(end, STOP_TOLERANCE_M) {
-            continue; // A zero-profile angular stratum emits nothing, or this owner is out of reach.
-        }
-        let local = frame.local(end);
-        let slack = Vec3::splat(STOP_TOLERANCE_M);
-        if local.cmplt(lo - slack).any() || local.cmpgt(hi + slack).any() {
-            continue;
-        }
-        let turned = frame.turn(dir);
-        let back = 2.0 * STOP_TOLERANCE_M;
-        if let Some((Some(c), t)) =
-            first_chunk(&kind.layout, &shape, placed, local - turned * back, turned)
-            && (t - back).abs() <= STOP_TOLERANCE_M
-        {
-            field.push((c, local, energy, frame.turn(ray.blow)));
-        }
-    }
-    let mut faces = BTreeMap::new();
-    let mut walked = 0;
-    let blast = deposit.blast.map_or_else(Vec::new, |(origin, blast)| {
-        let reach = blast.reach();
-        let local = frame.local(origin);
-        let bounds = Block::cuboid(lo, hi);
-        fracture::blast_directions()
-            .iter()
-            .enumerate()
-            .filter_map(|(ray, &(dir, _))| {
-                if !frame.may_meet(origin, dir) {
-                    return None;
-                }
-                let turned = frame.turn(dir);
-                bounds.span(local, turned)?;
-                walked += 1;
-                let (chunk, t) = first_chunk(&kind.layout, &shape, placed, local, turned)?;
-                let distance = t;
-                if distance > reach {
-                    return None;
-                }
-                let surface = chunk.map(|c| {
-                    let block = &kind.layout.blocks[c];
-                    let (_, normal) = block
-                        .entry_face(local, turned)
-                        .expect("the ray's stop is where it enters the chunk");
-                    let shown = fracture::silhouette(
-                        faces.entry(c).or_insert_with(|| block.face_areas()),
-                        turned,
-                    );
-                    fracture::BlastSurface {
-                        target: Stop::Chunk(root, c),
-                        at: (local + turned * t),
-                        normal,
-                        direction: turned,
-                        distance,
-                        silhouette: shown,
-                        material: Some(kind.layout.materials[c]),
-                    }
-                });
-                Some((ray, BlastStop { distance, surface }))
-            })
-            .collect()
-    });
+    let bounds = Block::cuboid(lo, hi);
+    let spall: Vec<(&RayDeposit, Vec3)> = spall
+        .filter(|(_, end)| bounds.outside(*end) <= STOP_TOLERANCE_M)
+        .collect();
+    let burst: Vec<(usize, Vec3, Vec3, f32)> = burst
+        .filter(|&(_, from, way, _)| bounds.span(from, way).is_some())
+        .collect();
     if let Some(stages) = stages {
-        stages.add(Work::BlastOwnerRays, walked);
+        stages.add(Work::BlastOwnerRays, burst.len() as u64);
         if !placed {
-            stages.add(Work::BlastPieceRays, walked);
+            stages.add(Work::BlastPieceRays, burst.len() as u64);
         }
     }
-    OwnerGeometry { root, field, blast }
+    let (mut field, mut stops) = (Vec::new(), Vec::new());
+    if !spall.is_empty() || !burst.is_empty() {
+        let matter = Blockers::of(kind, &breakage.live, placed);
+        for (ray, end) in spall {
+            let way = frame.turn(ray.direction.into());
+            let back = 2.0 * STOP_TOLERANCE_M;
+            if let Some(Met {
+                chunk: Some(c),
+                distance,
+                ..
+            }) = matter.first(end - way * back, way)
+                && (distance - back).abs() <= STOP_TOLERANCE_M
+            {
+                field.push((c, end, ray.energy, Vec3::ZERO));
+            }
+        }
+        let mut faces = BTreeMap::new();
+        for (ray, from, way, reach) in burst {
+            let Some(Met {
+                chunk,
+                distance,
+                normal,
+            }) = (matter.first(from, way)).filter(|met| met.distance <= reach)
+            else {
+                continue; // It flies past.
+            };
+            let surface = chunk.map(|c| {
+                let areas = (faces.entry(c)).or_insert_with(|| kind.layout.blocks[c].face_areas());
+                fracture::BlastSurface {
+                    target: Stop::Chunk(root, c),
+                    at: from + way * distance,
+                    normal,
+                    direction: way,
+                    distance,
+                    silhouette: fracture::silhouette(areas, way),
+                    material: Some(kind.layout.materials[c]),
+                }
+            });
+            stops.push((ray, BurstStop { distance, surface }));
+        }
+    }
+    OwnerGeometry {
+        root,
+        field,
+        burst: stops,
+    }
 }
 
-/// Strict distance comparison retains the first source entity on a tie, matching deposit order.
+/// Every owner's spall stops, and where each of a burst's `rays` stops first. Strict distance comparison
+/// retains the first source entity on a tie, matching deposit order.
 fn reduce_geometry(
     mut owners: Vec<OwnerGeometry>,
-    blast: bool,
-) -> (Vec<(Entity, Vec<FieldStop>)>, Vec<Option<BlastStop>>) {
+    rays: usize,
+) -> (Vec<(Entity, Vec<FieldStop>)>, Vec<Option<BurstStop>>) {
     owners.sort_unstable_by_key(|owner| owner.root);
-    let mut stops: Vec<Option<BlastStop>> = if blast {
-        std::iter::repeat_with(|| None)
-            .take(fracture::blast_directions().len())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut stops: Vec<Option<BurstStop>> = std::iter::repeat_with(|| None).take(rays).collect();
     let mut fields = Vec::new();
     for owner in owners {
         if !owner.field.is_empty() {
             fields.push((owner.root, owner.field));
         }
-        for (ray, candidate) in owner.blast {
+        for (ray, candidate) in owner.burst {
             let nearest = &mut stops[ray];
             if nearest
                 .as_ref()
@@ -2620,27 +2733,31 @@ fn reduce_geometry(
 
 /// Each chunk and body collider takes the share of its rays' cones its silhouette intercepts
 /// ([`fracture::intercepted`]): a chunk's from its faces, a collider's from its bounds, the
-/// silhouette of the box that holds it. A collider holding `origin` shades nothing and takes
-/// nothing. A burst inside a tank's box is never cast ([`read_shell`]).
-fn cast_blast(
+/// silhouette of the box that holds it. A collider holding the burst shades nothing and takes
+/// nothing. Its casing stops on whatever it meets and loads the constructions alone: a tank takes it
+/// in the march. A burst inside a tank's box is never cast ([`read_shell`]). Returns what each owner
+/// took.
+fn cast_burst(
     p: &mut DepositParam,
-    stops: Vec<Option<BlastStop>>,
-    taken: &mut BTreeMap<Entity, Taken>,
-    origin: Vec3,
-    blast: Blast,
-) {
-    let reach = blast.reach();
-    let near = moving_near(p, origin, reach);
+    stops: Vec<Option<BurstStop>>,
+    burst: &Detonation,
+) -> BTreeMap<Entity, Struck> {
+    let (origin, blast) = (burst.at, burst.blast);
+    let near = moving_near(p, origin, blast.reach());
     let surfaces = SpatialQueryFilter::from_mask(SURFACES);
     let inside = p.spatial.point_intersections(origin, &surfaces);
     let surfaces = surfaces.with_excluded_entities(inside);
-    // A construction's colliders are its walk's ([`first_chunk`]); every other surface stops a ray.
+    // A construction's colliders are its walk's ([`Blockers`]); every other surface stops a ray.
     let meets = |collider: Entity| {
         near.binary_search(&collider).is_ok()
             || !p
                 .collider_of
                 .get(collider)
                 .is_ok_and(|of| p.constructions.contains(of.body))
+    };
+    let before = |way: Dir3, far: f32| {
+        let (spatial, surfaces) = (&p.spatial, &surfaces);
+        spatial.cast_ray_predicate(origin, way, far, true, surfaces, &meets)
     };
     let mut stops = stops.into_iter();
     let mut casts = 0;
@@ -2649,15 +2766,9 @@ fn cast_blast(
             .next()
             .expect("geometry supplies one stop per declared blast ray");
         casts += 1;
-        let surface = p.spatial.cast_ray_predicate(
-            origin,
-            Dir3::new(dir).expect("the blast field's directions are unit"),
-            stop.as_ref().map_or(reach, |stop| stop.distance),
-            true,
-            &surfaces,
-            &meets,
-        );
-        if let Some(hit) = surface {
+        let way = Dir3::new(dir).expect("the blast field's directions are unit");
+        let far = (stop.as_ref()).map_or(blast.reach(), |stop| stop.distance);
+        if let Some(hit) = before(way, far) {
             let aabb = p
                 .aabbs
                 .get(hit.entity)
@@ -2681,12 +2792,27 @@ fn cast_blast(
         }
         stop?.surface
     });
+    let mut owners = BTreeMap::<Entity, Struck>::new();
+    for (piece, stop) in burst.casing.iter().zip(stops) {
+        let Some(surface) = stop.and_then(|stop| stop.surface) else {
+            continue; // It flies past every breakable matter.
+        };
+        casts += 1;
+        if before(piece.direction, surface.distance).is_some() {
+            continue;
+        }
+        let Stop::Chunk(root, c) = surface.target else {
+            unreachable!("geometry walks constructions alone");
+        };
+        let blow = surface.direction * piece.momentum;
+        (owners.entry(root).or_default().casing).push((c, surface.at, piece.energy, blow));
+    }
     if let Some(stages) = p.stages.as_deref() {
         stages.add(Work::BlastCasts, casts);
     }
     for (target, hit) in hits {
         match target {
-            Stop::Chunk(root, c) => taken.entry(root).or_default().blast.push((c, hit)),
+            Stop::Chunk(root, c) => owners.entry(root).or_default().blast.push((c, hit)),
             Stop::Body(collider) => {
                 let of = p
                     .collider_of
@@ -2700,120 +2826,15 @@ fn cast_blast(
             }
         }
     }
+    owners
 }
 
-/// What a blast ray stopped on ([`cast_blast`]): a construction's law chunk, or a moving body's
+/// What a burst's ray stopped on ([`cast_burst`]): a construction's law chunk, or a moving body's
 /// collider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Stop {
     Chunk(Entity, usize),
     Body(Entity),
-}
-
-/// The holes one deposit cuts (module doc), each with its law chunk, in the baked chunk's frame
-/// ([`Hole`]); `lines` and the blast's `scabs` ([`Load::blast`]) in the construction frame at
-/// authored size. Each holds the volume its load takes from the chunk's pool: a line's, its
-/// energy over the crush energy ([`Material::crush`]); a scab's, its mass over the density. A
-/// line's channel runs along its chord, its radius the narrower of the cylinder about the chord
-/// and the ball that hold that volume (so a chord grazing a corner never cuts a disc wider than
-/// the ball); a scab's dish is a ball about the back point it leaves whose half holds it. A
-/// blast's face cuts none: its zone empties the pools of the cells nearest it in turn and may only
-/// wear the last, which is drawn whole ([`fracture::strike`]). ASSUMED: a channel's section is a
-/// circle and its width the energy's alone, not the round's diameter; a dish's centre lies on the
-/// chunk's face, so half its ball is in the chunk.
-fn holes_of(
-    kind: &ConstructionKind,
-    lines: &[(usize, Vec3, Vec3, f32)],
-    scabs: &[fracture::Scab],
-) -> Vec<(usize, Hole)> {
-    use std::f32::consts::PI;
-    let layout = &kind.layout;
-    let material = |c: usize| layout.materials[c];
-    let centroid =
-        |c: usize| Vec3::from_array(kind.asset.chunks[layout.chunks[c] as usize].centroid);
-    let channels = lines.iter().filter_map(|&(c, from, to, energy)| {
-        let volume = energy / material(c).crush;
-        let ball = (0.75 * volume / PI).cbrt();
-        let radius = (volume / (PI * from.distance(to))).sqrt().min(ball);
-        let block = &layout.blocks[c];
-        let (from, to) = open_ends(&block.planes, &block.points, from, to);
-        Hole::cut(centroid(c), from, to, radius).map(|hole| (c, hole))
-    });
-    let dishes = scabs.iter().filter_map(|scab| {
-        let radius = (1.5 * scab.mass / material(scab.chunk).density / PI).cbrt();
-        Hole::cut(centroid(scab.chunk), scab.at, scab.at, radius).map(|hole| (scab.chunk, hole))
-    });
-    channels.chain(dishes).collect()
-}
-
-impl Hole {
-    /// What a round crushed of `block`, whose chunk's centroid is `centroid`: the middle of it, and how
-    /// much, m³. It is [`holes_of`] read backwards, to the millimetre a hole is kept to. `None` of a
-    /// blast's dish: that matter was thrown out whole.
-    #[cfg_attr(
-        not(feature = "audio"),
-        expect(dead_code, reason = "only the sound asks what a round spent")
-    )]
-    pub(crate) fn crushed(&self, centroid: Vec3, block: &Block) -> Option<(Vec3, f32)> {
-        if self.from == self.to {
-            return None;
-        }
-        let m = |mm: [i16; 3]| centroid + Vec3::from(mm.map(f32::from)) / 1000.0;
-        let (from, to) = (m(self.from), m(self.to));
-        // The ends lie past the faces ([`open_ends`]).
-        let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
-        for &(normal, offset) in &block.planes {
-            let (out, over) = (normal.dot(from) - offset, normal.dot(to - from));
-            if over < 0.0 {
-                enters = enters.max(-out / over);
-            } else if over > 0.0 {
-                leaves = leaves.min(-out / over);
-            }
-        }
-        let leaves = leaves.max(enters);
-        let radius = f32::from(self.radius) / 1000.0;
-        let long = (leaves - enters) * from.distance(to);
-        // Cut as wide as the narrower of a cylinder and a ball that hold it: the larger of the two.
-        let volume = std::f32::consts::PI * radius * radius * long.max(4.0 / 3.0 * radius);
-        Some((from.lerp(to, enters.midpoint(leaves)), volume))
-    }
-}
-
-/// Resolution: endpoints within a millimetre of a rounded hull face use the full along-face
-/// opening. This bounds the f32 baked-plane tolerance, never a material or hole-size choice.
-const ON_FACE_M: f32 = 1e-3;
-
-/// The first of a hull's `planes` that `p`, a hole's end, lies on or past ([`ON_FACE_M`]).
-pub(crate) fn on_face(planes: &[(Vec3, f32)], p: Vec3) -> Option<(Vec3, f32)> {
-    (planes.iter().copied()).find(|(n, o)| n.dot(p) >= o - ON_FACE_M)
-}
-
-/// A channel's ends `from`–`to` in a chunk whose hull has `planes` and whose matter reaches `corners`,
-/// each end on the hull moved out along the line to the farthest corner. Inside the chunk the capsule
-/// a [`Hole`] draws is then the cylinder about the line: every point of the matter projects between
-/// the ends, so its distance to the segment is its distance to the line, and each face the line
-/// crosses opens across the cylinder's whole ellipse, with no rim closed by the capsule's rounded
-/// end. An end inside the hull (a round at rest there) stays, so its channel stays closed there. The
-/// ends lie within the matter's width of it.
-pub(crate) fn open_ends(
-    planes: &[(Vec3, f32)],
-    corners: &[Vec3],
-    from: Vec3,
-    to: Vec3,
-) -> (Vec3, Vec3) {
-    let Some(along) = (to - from).try_normalize() else {
-        return (from, to);
-    };
-    let (low, high) = corners
-        .iter()
-        .map(|p| (*p - from).dot(along))
-        .fold((0.0_f32, from.distance(to)), |(low, high), s| {
-            (low.min(s), high.max(s))
-        });
-    (
-        on_face(planes, from).map_or(from, |_| from + along * low),
-        on_face(planes, to).map_or(to, |_| from + along * high),
-    )
 }
 
 /// One owner's recorded causes and released groups in this tick.
@@ -2858,24 +2879,26 @@ fn let_go(live: &mut Live, gone: &fracture::carry::Gone) -> Vec<usize> {
     parted
 }
 
-/// Apply one tick's loads and holes, then its judge's verdict ([`Judge`]), and record what failed
-/// together. Holes are view-only; removal consumes their volume pool. Connectivity follows topology
-/// changes.
+/// Apply one tick's loads, after the openings it cut (`cuts`, [`cutting::cut`]), then its judge's verdict
+/// ([`Judge`]), and record what failed together. Connectivity follows topology changes.
 pub(crate) fn run_laws(
     element_of: &[u16],
     live: &mut Live,
     judge: Judge,
     loads: &[Load],
-    mut holes: Vec<(usize, Hole)>,
+    cuts: Cuts,
 ) -> Changes {
-    let struck = fracture::strike(&live.structure, &mut live.state, loads);
-    holes.retain(|&(c, hole)| {
-        let kept = live.state.standing(c) && live.holes[c].len() < HOLES_PER_CHUNK;
-        if kept {
-            live.holes[c].push(hole);
-        }
-        kept
-    });
+    let mut struck = fracture::strike(&live.structure, &mut live.state, loads);
+    struck.worn.extend(cuts.worn);
+    let left: BTreeMap<usize, Vec3> = cuts.dusted.into_iter().collect();
+    struck.dusted.extend(left.keys());
+    struck.worn.sort_unstable();
+    struck.worn.dedup();
+    struck.worn.retain(|&c| live.state.standing(c));
+    struck.dusted.sort_unstable();
+    let holes: Vec<(usize, Hole)> = (cuts.holes.into_iter())
+        .filter(|&(c, _)| live.state.standing(c))
+        .collect();
     let loads: Vec<Load> = loads
         .iter()
         .filter(|load| live.state.standing(load.chunk))
@@ -2940,6 +2963,7 @@ pub(crate) fn run_laws(
         .chain(&struck.dusted)
         .chain(groups.iter().flatten())
         .copied()
+        .chain(holes.iter().map(|&(c, _)| c))
         .chain(cracked_sides)
         .map(|c| usize::from(element_of[c]))
         .filter(|&e| !live.swapped[e])
@@ -2962,7 +2986,11 @@ pub(crate) fn run_laws(
         })
         .map(|c| Event::Wear(c as u16))
         .collect();
-    events.extend(struck.dusted.iter().map(|&c| Event::Dust(c as u16)));
+    events.extend(struck.dusted.iter().map(|c| {
+        let velocity = left.get(c).copied().unwrap_or(Vec3::ZERO);
+        // A speed past the `i16` range saturates.
+        Event::Dust(*c as u16, velocity.round().to_array().map(|v| v as i16))
+    }));
     events.extend(holes.iter().map(|&(c, hole)| Event::Hole(c as u16, hole)));
     events.extend(struck.cracked.iter().chain(&parted).map(|&j| {
         let wire = RecordJoint(live.structure.wire(j));

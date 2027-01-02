@@ -144,8 +144,8 @@ impl Span {
         let mut wires = Vec::new();
         for (first, second) in first.iter().zip(&second) {
             for k in 0..first.len().max(second.len()) {
-                let of = |(least, most): (f32, f32), what| {
-                    least + (most - least) * told((poles[0].number.into(), wires.len(), what))
+                let of = |(least, most): (f32, f32), what: usize| {
+                    least + (most - least) * told((usize::from(poles[0].number), wires.len(), what))
                 };
                 wires.push(Wire {
                     ends: [
