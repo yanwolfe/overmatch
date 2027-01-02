@@ -42,7 +42,7 @@ macro_rules! shade {
 
 shade! {
     /// Of `assets/shaders/pen_cam_body.wesl`.
-    BodyShade: lit gloss lamp glass behind inner quiet held held_light heat channel rim rim_from pop seam
+    BodyShade: lit gloss lamp glass behind inner quiet held held_light heat channel rim rim_from pop seam painted hollow
 }
 
 shade! {

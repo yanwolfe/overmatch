@@ -26,14 +26,33 @@ pub enum Way {
     Cut { plate: usize },
     /// The tank from outside, and the round off it at the line's arc length `turn`.
     Bounce { turn: f32 },
-    /// The tank opened beside a bounce, in the plane of the angle the round came at to the face of this `normal`, out of
-    /// it. The record's line is that of the round's middle and turns `lift` over the face (m); this plan's line lies so
-    /// much lower, where the round's side went, so that it turns where the two touched: [`Plan::entry`].
-    Angle { turn: f32, normal: Vec3, lift: f32 },
-    /// The tank from outside: the shot took nothing that lies in it.
-    Outside,
-    /// The tank as glass round what the shot took HP from.
-    Glass,
+    /// A bounce by the angle the round came at to the face of this `normal`, out of it: the tank from outside, or where it
+    /// `is_cut`, opened in the plane of that angle. The record's line is that of the round's middle and turns `lift` over
+    /// the face (m); this plan's line lies so much lower, where the round's side went, so that it turns where the two
+    /// touched: [`Plan::entry`].
+    Angle {
+        turn: f32,
+        normal: Vec3,
+        lift: f32,
+        is_cut: bool,
+    },
+    /// The tank from outside: the shot took nothing that lies in it. Where it `is_cut`, opened along the path too.
+    Outside { is_cut: bool },
+    /// The tank as glass round what the shot took HP from; where it `is_cut`, opened along the path in place of that.
+    Glass { is_cut: bool },
+}
+
+impl Way {
+    /// Whether the tank is opened.
+    pub(super) fn is_cut(self) -> bool {
+        match self {
+            Self::Cut { .. } => true,
+            Self::Bounce { .. } => false,
+            Self::Angle { is_cut, .. } | Self::Outside { is_cut } | Self::Glass { is_cut } => {
+                is_cut
+            }
+        }
+    }
 }
 
 /// The record, prepared for drawing.
@@ -294,13 +313,15 @@ impl Plan {
             })
             .collect();
         let way = match (verdict, held, bounce) {
-            _ if boxes.iter().any(BoxPlan::put_out) => Way::Glass,
+            _ if boxes.iter().any(BoxPlan::put_out) => Way::Glass { is_cut: false },
             (ShotVerdict::NonPen, Some(plate), _) if report.burst.is_none() => Way::Cut { plate },
             (ShotVerdict::Ricochet, _, Some(bounce)) => Way::Bounce {
                 turn: line.arc_at_time(bounce.t),
             },
-            (ShotVerdict::NonPen, ..) if !boxes.iter().any(BoxPlan::struck) => Way::Outside,
-            _ => Way::Glass,
+            (ShotVerdict::NonPen, ..) if !boxes.iter().any(BoxPlan::struck) => {
+                Way::Outside { is_cut: false }
+            }
+            _ => Way::Glass { is_cut: false },
         };
         Self {
             way,
@@ -326,23 +347,44 @@ impl Plan {
         }
     }
 
-    /// Whether the tank is seen from outside, or cut open, and not as glass.
+    /// Whether the picture is about what is on the tank and not in it.
     pub fn is_outside(&self) -> bool {
-        !matches!(self.way, Way::Glass)
+        !matches!(self.way, Way::Glass { .. })
     }
 
-    /// The plan of `report` as the page after the battle has it: a bounce by its angle, and all else as the corner does.
-    pub(super) fn on_page(report: &PenetrationReport) -> Self {
+    /// Whether `report` tells the most of a tank that is opened: a plate held the round, or it came off one.
+    pub(super) fn is_of_plate(report: &PenetrationReport) -> bool {
+        matches!(Self::new(report).way, Way::Cut { .. } | Way::Bounce { .. })
+    }
+
+    /// The plan of `report` as the page after the battle has it, the tank opened or not: a bounce by its angle, and any other
+    /// as the corner does, or opened along the path.
+    pub(super) fn on_page(report: &PenetrationReport, is_cut: bool) -> Self {
         let plan = Self::new(report);
-        let (Way::Bounce { turn }, Some(bounce)) = (plan.way, report.ricochets.first()) else {
-            return plan;
+        let way = match plan.way {
+            Way::Bounce { turn } => return plan.by_angle(turn, report, is_cut),
+            Way::Cut { .. } if !is_cut => Way::Outside { is_cut },
+            Way::Outside { .. } => Way::Outside { is_cut },
+            Way::Glass { .. } => Way::Glass { is_cut },
+            way @ (Way::Cut { .. } | Way::Angle { .. }) => way,
         };
+        Self { way, ..plan }
+    }
+
+    /// Of a round that `report` has come off a plate at `turn`: [`Way::Angle`].
+    fn by_angle(self, turn: f32, report: &PenetrationReport, is_cut: bool) -> Self {
+        let bounce = (report.ricochets.first()).expect("a bounce is told of a record that has one");
         let normal = Vec3::from(bounce.normal).normalize();
-        let lift = (plan.line.at(turn) - Vec3::from(bounce.point)).dot(normal);
+        let lift = (self.line.at(turn) - Vec3::from(bounce.point)).dot(normal);
         let mut plan = Self {
-            way: Way::Angle { turn, normal, lift },
+            way: Way::Angle {
+                turn,
+                normal,
+                lift,
+                is_cut,
+            },
             struck: Some(body_of(&bounce.volume).to_owned()),
-            ..plan
+            ..self
         };
         for point in &mut plan.line.points {
             *point -= normal * lift;
@@ -354,7 +396,7 @@ impl Plan {
     /// The plan of `report` over a tank shown as glass, whatever the corner makes of it.
     pub fn through_glass(report: &PenetrationReport) -> Self {
         Self {
-            way: Way::Glass,
+            way: Way::Glass { is_cut: false },
             ..Self::new(report)
         }
     }
@@ -449,8 +491,13 @@ pub(super) mod tests {
                     bounced += 1;
                 }
                 Way::Angle { .. } => panic!("{stem}: an angle is the page's alone"),
-                Way::Outside => assert!(!plan.boxes.iter().any(BoxPlan::struck), "{stem}"),
-                Way::Glass => glass += 1,
+                Way::Outside { is_cut } => {
+                    assert!(!is_cut && !plan.boxes.iter().any(BoxPlan::struck), "{stem}")
+                }
+                Way::Glass { is_cut } => {
+                    assert!(!is_cut, "{stem}: a section is the page's alone");
+                    glass += 1;
+                }
             }
         }
         assert!(

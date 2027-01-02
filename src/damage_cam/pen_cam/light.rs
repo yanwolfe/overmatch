@@ -207,7 +207,7 @@ pub(super) fn way_from(plan: &Plan) -> f32 {
     let from = match plan.way {
         Way::Bounce { turn } | Way::Angle { turn, .. } => turn - look.before_near_m.0.0,
         Way::Cut { .. } => plan.contact_arc - look.before_near_m.0.0,
-        Way::Outside | Way::Glass => plan.contact_arc - look.before_m.0.0,
+        Way::Outside { .. } | Way::Glass { .. } => plan.contact_arc - look.before_m.0.0,
     };
     from.max(0.0)
 }
@@ -333,7 +333,7 @@ impl Moment<'_> {
                 (arc.min(turn + look.after_bounce_m.0.0), None)
             }
             Way::Cut { .. } => (arc, Some(&look.cut)),
-            Way::Outside | Way::Glass => (arc, None),
+            Way::Outside { .. } | Way::Glass { .. } => (arc, None),
         };
         let is_small = plan.calibre < look.small_below_mm.0.0 * 1e-3;
         let of_round = if is_small {
@@ -355,7 +355,7 @@ impl Moment<'_> {
         if end <= start {
             return;
         }
-        let is_hot = matches!(plan.way, Way::Glass | Way::Outside);
+        let is_hot = matches!(plan.way, Way::Glass { .. } | Way::Outside { .. });
         let contact = is_hot.then_some(plan.contact_arc);
         let mut stops: Vec<f32> = (line.arc.iter().copied())
             .chain(contact)

@@ -173,12 +173,17 @@ fn row(
     });
 }
 
-fn pick(click: On<PointerClick>, rows: Query<&Row>, mut pages: Query<&mut HitsPage>) {
+fn pick(
+    click: On<PointerClick>,
+    rows: Query<&Row>,
+    hits: Res<HitsTaken>,
+    mut pages: Query<&mut HitsPage>,
+) {
     if click.button == PointerButton::Primary {
         let Row(nth) = rows
             .get(click.entity)
             .expect("each row is observed by itself");
-        pages.single_mut().expect(ONE).chosen = *nth;
+        pages.single_mut().expect(ONE).pick(&hits, *nth);
     }
 }
 
@@ -193,7 +198,7 @@ pub(super) fn light(
     mut rows: Query<(&Row, &Hovered, &mut BackgroundColor)>,
 ) {
     let look = &overlay::get().lobby;
-    let chosen = pages.single().expect(ONE).chosen;
+    let chosen = pages.single().expect(ONE).picked.hit;
     for (row, hovered, mut ground) in &mut rows {
         let fill = match (row.0 == chosen, hovered.get()) {
             (true, _) => overlay::color(look.button_srgba),
@@ -211,7 +216,7 @@ pub(super) fn follow(
     mut lists: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<Rows>>,
     mut followed: Local<Option<usize>>,
 ) {
-    let chosen = pages.single().expect(ONE).chosen;
+    let chosen = pages.single().expect(ONE).picked.hit;
     if *followed == Some(chosen) {
         return;
     }

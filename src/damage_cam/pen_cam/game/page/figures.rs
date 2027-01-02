@@ -133,15 +133,7 @@ impl Figures {
             struck: struck.map_or_else(String::new, |node| named(kind, node)),
             at: plan.entry,
             along: plan.line.way((arc - BEFORE).max(0.0)),
-            about: match plan.way {
-                Way::Cut { .. } => plan.line.at(plan.line.length()),
-                Way::Angle { turn, normal, .. } => {
-                    let away = plan.line.way(turn);
-                    let scar = (away - normal * away.dot(normal)).normalize_or_zero();
-                    plan.entry + scar * page_look().verdict.along_scar_m.0.0
-                }
-                Way::Bounce { .. } | Way::Outside | Way::Glass => plan.entry,
-            },
+            about: about(plan),
             plates: layers.into_iter().map(|layer| layer.says(kind)).collect(),
             went,
             round: RoundSays {
@@ -408,6 +400,19 @@ fn parts(
         }
     };
     plan.boxes.iter().enumerate().map(part).collect()
+}
+
+/// [`Figures::about`] in the picture of `plan`.
+pub(super) fn about(plan: &Plan) -> Vec3 {
+    match plan.way {
+        Way::Cut { .. } => plan.line.at(plan.line.length()),
+        Way::Angle { turn, normal, .. } => {
+            let away = plan.line.way(turn);
+            let scar = (away - normal * away.dot(normal)).normalize_or_zero();
+            plan.entry + scar * page_look().verdict.along_scar_m.0.0
+        }
+        Way::Bounce { .. } | Way::Outside { .. } | Way::Glass { .. } => plan.entry,
+    }
 }
 
 /// What the player reads for one in a rack.

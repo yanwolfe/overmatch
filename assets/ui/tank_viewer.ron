@@ -375,6 +375,8 @@
             rim_from: ([0.55, 0.95], Taste("hit: over the faces that turn away")),
             pop: ([1.5, 0.75, 0.4], Taste("hit: the orange a part lights up in the moment it loses HP")),
             seam: ([0.035, 0.006, 0.008], Taste("hit: the dark red of the line between two red shapes")),
+            painted: ([0.38, 0.55, 0.5, 0.5], Taste("hit: a tank's inside as it is painted, in a light that reaches into it: so bright, dark paint raised this much toward light paint, its colours half as strong, for red is for what is out of action, and far behind the cut with half its light")),
+            hollow: ([0.55], Taste("hit: and darker where the cut lets one look into a thing")),
         ),
         // And `assets/shaders/pen_cam_light.wesl`.
         strokes: (

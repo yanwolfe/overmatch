@@ -208,7 +208,7 @@ impl Solid {
                 Some(plate().map_or_else(|| Target::Other(named(kind, body.node)), Target::Plate))
             }
         };
-        let is_glass = exhibit.plan.way == Way::Glass;
+        let is_glass = exhibit.plan.way == (Way::Glass { is_cut: false });
         let first = match look {
             Look::Gone => return None,
             Look::Hull { .. } if !matches!(is, Some(Target::Plate(_))) => return None,
@@ -216,13 +216,16 @@ impl Solid {
                 is_clear: false, ..
             } if is_glass => First::Struck,
             Look::Struck { is_clear: true, .. } | Look::Still(_) => First::Glass,
-            Look::Hull { .. } | Look::Paint { .. } | Look::Quiet(_) | Look::Struck { .. } => {
-                First::Plain
-            }
+            Look::Hull { .. }
+            | Look::Paint { .. }
+            | Look::Quiet(_)
+            | Look::Painted(_)
+            | Look::Struck { .. } => First::Plain,
         };
+        let is_closing = matches!(look, Look::Paint { .. } | Look::Quiet(_) | Look::Painted(_));
         Some(Self {
             shape: Shape::of(body),
-            is_cut: matches!(look, Look::Paint { .. } | Look::Quiet(_)) && body.part != Part::Crew,
+            is_cut: is_closing && body.part != Part::Crew,
             first,
             is,
         })
@@ -306,7 +309,7 @@ pub(super) fn tell(
         return; // Nothing is in the picture.
     };
     let (card, mut tip, mut node) = tips.single_mut().expect(ONE);
-    let of = (shown.pointing.now.as_ref()).map(|(target, _)| (shown.hit, target.clone()));
+    let of = (shown.pointing.now.as_ref()).map(|(target, _)| (shown.of.hit, target.clone()));
     if tip.of == of {
         return;
     }
@@ -482,6 +485,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::damage_cam::pen_cam::Behind;
     use crate::damage_cam::pen_cam::plan::tests::{Library, Record};
 
     fn until<T>(mut is: impl FnMut() -> Option<T>) -> T {
@@ -521,14 +525,21 @@ mod tests {
         bevy::tasks::AsyncComputeTaskPool::get_or_init(default);
         let size = Vec2::new(1600.0, 1000.0); // Fixture.
         let (mut plates, mut parts) = (0, 0);
-        for Record {
-            stem, report, kind, ..
-        } in Library::load().records
+        let records = Library::load().records;
+        let pictures = (records.iter()).flat_map(|record| {
+            [Behind::Closed, Behind::DamageModel].map(|behind| (record, behind))
+        });
+        for (
+            Record {
+                stem, report, kind, ..
+            },
+            behind,
+        ) in pictures
         {
-            let exhibit = Exhibit::on_page(kind, &report);
+            let exhibit = Exhibit::on_page(kind, report, behind);
             let told = until(|| exhibit.telling.told());
             let (plan, eye) = (&exhibit.plan, told.eyes.close);
-            let figures = Figures::of(kind, &report, plan, &told.traces.pieces, false);
+            let figures = Figures::of(kind, report, plan, &told.traces.pieces, false);
             let mut pointing = Pointing::begin(kind, &report.stance, &exhibit, &figures);
             until(|| (!pointing.solids.made().is_empty()).then_some(()));
             let cut = pointing.cut;
@@ -555,7 +566,7 @@ mod tests {
                 if let Look::Struck {
                     is_clear: false, ..
                 } = look
-                    && plan.way == Way::Glass
+                    && plan.way == (Way::Glass { is_cut: false })
                 {
                     let found = finds(face_of(&body, &eye));
                     assert!(

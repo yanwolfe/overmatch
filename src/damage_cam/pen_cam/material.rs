@@ -32,6 +32,8 @@ pub(super) enum Pass {
     Backing,
     /// What is no glass.
     Solid,
+    /// What lies behind a cut as it is painted ([`super::form::painted`]), in a mesh that is no body of the table's.
+    Painted,
     /// The dark line round a part that is out of action.
     Seam,
     /// The depth of the glass in the tank, then the nearest of it.
@@ -43,9 +45,10 @@ pub(super) enum Pass {
 }
 
 impl Pass {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Backing,
         Self::Solid,
+        Self::Painted,
         Self::Seam,
         Self::StillVeil,
         Self::StillGlass,
@@ -58,7 +61,7 @@ impl Pass {
     fn bias(self) -> f32 {
         match self {
             Self::Backing => -16.0,
-            Self::Solid | Self::Seam => -8.0,
+            Self::Solid | Self::Painted | Self::Seam => -8.0,
             Self::StillVeil => 8.0,
             Self::StillGlass => 16.0,
             Self::TankVeil => 24.0,
@@ -144,28 +147,37 @@ impl Material for BodyMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let pass = key.bind_group_data;
-        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+        let (place, normal) = (
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
-            ATTRIBUTE_SWELL.at_shader_location(2),
-            ATTRIBUTE_RECORD.at_shader_location(3),
-        ])?];
-        let number = ShaderDefVal::UInt("PASS".into(), pass as u32);
-        descriptor.vertex.shader_defs.push(number.clone());
+        );
+        descriptor.vertex.buffers = vec![if pass == Pass::Painted {
+            let colour = Mesh::ATTRIBUTE_COLOR.at_shader_location(2);
+            layout.0.get_layout(&[place, normal, colour])?
+        } else {
+            let swell = ATTRIBUTE_SWELL.at_shader_location(2);
+            let body = ATTRIBUTE_RECORD.at_shader_location(3);
+            layout.0.get_layout(&[place, normal, swell, body])?
+        }];
+        let defs = [
+            ShaderDefVal::UInt("PASS".into(), pass as u32),
+            ShaderDefVal::Bool("PAINTED".into(), pass == Pass::Painted),
+        ];
+        descriptor.vertex.shader_defs.extend(defs.clone());
         // Only the back of a swollen body shows round it.
         descriptor.primitive.cull_mode = (pass == Pass::Seam).then_some(Face::Front);
         let depth = descriptor.depth_stencil.as_mut();
         depth.expect("a view has its depth").depth_write_enabled = Some(match pass {
-            Pass::Solid | Pass::Seam | Pass::StillVeil | Pass::TankVeil => true,
+            Pass::Solid | Pass::Painted | Pass::Seam | Pass::StillVeil | Pass::TankVeil => true,
             Pass::Backing | Pass::StillGlass | Pass::TankGlass => false,
         });
         let fragment = (descriptor.fragment.as_mut()).expect("a mesh has a fragment stage");
-        fragment.shader_defs.push(number);
+        fragment.shader_defs.extend(defs);
         for target in &mut fragment.targets {
             let target = target.as_mut().expect("a view has its colour");
             match pass {
                 Pass::Backing => target.blend = Some(ONCE),
-                Pass::Solid | Pass::Seam => target.blend = None,
+                Pass::Solid | Pass::Painted | Pass::Seam => target.blend = None,
                 Pass::StillVeil | Pass::TankVeil => target.write_mask = ColorWrites::empty(),
                 Pass::StillGlass | Pass::TankGlass => target.blend = Some(GLASS),
             }

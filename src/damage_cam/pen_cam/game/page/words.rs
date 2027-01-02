@@ -860,6 +860,7 @@ mod tests {
     #[test]
     fn a_bounce_s_angle_stands_on_the_point_that_was_touched() {
         let size = Vec2::new(1600.0, 1000.0); // Fixture.
+        let mut bounces = 0;
         for (
             Record {
                 stem,
@@ -871,8 +872,9 @@ mod tests {
         ) in &*ON_PAGE
         {
             let Way::Angle { turn, normal, .. } = plan.way else {
-                panic!("{stem}: a bounce without its angle");
+                continue;
             };
+            bounces += 1;
             let figures = Figures::of(kind, report, plan, &[], false);
             let met = figures.angle.as_ref().expect("a bounce has its angle");
             assert!(plan.line.at(turn).distance(met.at) < 1e-4, "{stem}");
@@ -906,6 +908,6 @@ mod tests {
             assert!(arm.angle_to(way - at).abs() < 2e-2, "{stem}");
             assert!(arm.length() > 0.5 * radius, "{stem}: seen from its edge");
         }
-        assert!(!ON_PAGE.is_empty(), "a recorded round bounced");
+        assert!(bounces > 0, "a recorded round bounced");
     }
 }

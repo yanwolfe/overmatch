@@ -49,7 +49,9 @@ pub(crate) use card::{card, cross, fact};
 #[cfg(test)]
 pub(crate) use damage::{BeltGlass, Glass, PartLook};
 pub(crate) use damage::{Block, DrawnAsMet, Standing, damage_model};
-use inside::Insides;
+#[cfg(test)]
+pub(crate) use inside::read as read_insides;
+pub(crate) use inside::{Insides, PaintedPiece, Painting};
 pub(crate) use look::{
     BodyShade, HitClock, HitEyes, StrokeLook, StrokeShade, colour, damage_tones, glass_light,
     ground, hit_look, light, line_ink, page_look, quiet_ink, tip_look,
@@ -62,7 +64,7 @@ pub(crate) use pointing::{Look, Pick, Sight, Sighted, tip};
 pub(crate) use section::{CutPlane, cut_face};
 #[cfg(test)]
 pub(crate) use section::{put_back, take_off};
-pub(crate) use view::{ResetView, View, pill, tab, views};
+pub(crate) use view::{ResetView, Tab, View, pill, tab, views};
 
 /// The root of the tank on view, which carries its [`Kind`].
 #[derive(Component)]

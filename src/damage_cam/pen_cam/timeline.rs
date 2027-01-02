@@ -104,7 +104,7 @@ impl Pace {
             hold: 0.0,
             long: Self::LONG_PAST,
             still: Some(match plan.way {
-                Way::Angle { turn, .. } => plan.end_arc.min(turn + past),
+                Way::Bounce { turn } | Way::Angle { turn, .. } => plan.end_arc.min(turn + past),
                 _ => plan.end_arc,
             }),
         }

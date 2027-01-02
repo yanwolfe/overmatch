@@ -3,9 +3,9 @@
 //!
 //! It opens over the Garage, where there are hits to look at ([`button`]), and closes back to it. The picture is the
 //! corner's without its clock ([`Exhibit::on_page`]), drawn by the same stage as large as the window leaves room, and
-//! seen from where the player's hand puts the eye. In battle a hit is told without a number; here the [`figures`] say
-//! what held or did not, [`words`] stand them in the picture, [`pointing`] has the rest at the mouse, and [`list`] is the
-//! way from one hit to the next.
+//! seen from where the player's hand puts the eye, the tank closed or cut open ([`Section`]). In battle a hit is told
+//! without a number; here the [`figures`] say what held or did not, [`words`] stand them in the picture, [`pointing`] has
+//! the rest at the mouse, and [`list`] is the way from one hit to the next.
 
 mod figures;
 mod list;
@@ -23,16 +23,17 @@ use bevy::window::PrimaryWindow;
 use self::figures::Figures;
 use self::pointing::Pointing;
 use super::super::framing::Eye;
+use super::super::plan::Plan;
 use super::super::stage::{self, StageCamera};
 use super::super::timeline::{Pace, verdict_color};
-use super::super::{Corner, Exhibit, Showing, Surface, hud};
+use super::super::{Behind, Corner, Exhibit, Showing, Surface, hud};
 use super::Rig;
 use crate::damage_cam::ShotVerdict;
 use crate::damage_cam::hits::HitsTaken;
 use crate::garage::popover::{self, Keeps, Popover};
 use crate::garage::{BareRoom, Covers, Drawn, filled, nearest_and_steepest, wheeled};
 use crate::overlay::look as overlay;
-use crate::tank_viewer::{ground, page_look, pill, quiet_ink, tab};
+use crate::tank_viewer::{Insides, Tab, ground, page_look, pill, quiet_ink, tab};
 use crate::ui_font::{UiFonts, font};
 
 const ONE: &str = "a page is spawned whole, with one of each";
@@ -41,16 +42,59 @@ const ONE: &str = "a page is spawned whole, with one of each";
 #[derive(Component)]
 #[require(Covers)]
 pub(super) struct HitsPage {
-    /// The hit picked, by its place in the list, which stays as it is while the page is open.
-    chosen: usize,
-    /// That hit, from when it began to be worked out.
-    told: Option<(usize, Exhibit)>,
-    /// The one in the picture: until the one picked is worked out, the one before.
+    picked: Pick,
+    /// That, from when it began to be worked out.
+    told: Option<(Pick, Exhibit)>,
+    /// What is in the picture: until what is picked is worked out, what was before.
     shown: Option<Shown>,
 }
 
-struct Shown {
+/// What the player wants to see.
+#[derive(Clone, Copy, PartialEq)]
+struct Pick {
+    /// By its place in the list, which stays as it is while the page is open.
     hit: usize,
+    section: Section,
+}
+
+impl Pick {
+    fn of(hits: &HitsTaken, hit: usize) -> Self {
+        let (taken, _) = (hits.iter().nth(hit)).expect("the page picks a hit of the list");
+        let section = if Plan::is_of_plate(&taken.report) {
+            Section::DamageModel
+        } else {
+            Section::Off
+        };
+        Self { hit, section }
+    }
+
+    /// Its own turn of the stage's.
+    fn turn(self) -> usize {
+        self.hit * Section::ALL.len() + self.section as usize
+    }
+}
+
+/// What of the tank is seen with the hit. On the button that picks it.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+enum Section {
+    /// As the corner showed it: its paint, or glass round what lost HP.
+    Off,
+    /// Cut open along the round's way, and behind that what a round meets.
+    DamageModel,
+    /// Or what lies there as it is painted.
+    Interior,
+}
+
+impl Section {
+    const ALL: [(Self, &str); 3] = [
+        (Self::Off, "OFF"),
+        (Self::DamageModel, "DAMAGE MODEL"),
+        (Self::Interior, "INTERIOR"),
+    ];
+}
+
+struct Shown {
+    of: Pick,
     figures: Figures,
     eye: Eye,
     /// Where the eye began.
@@ -59,6 +103,15 @@ struct Shown {
     whole: Eye,
     places: words::Places,
     pointing: Pointing,
+}
+
+impl HitsPage {
+    /// Another hit is shown as tells the most of it.
+    fn pick(&mut self, hits: &HitsTaken, hit: usize) {
+        if hit != self.picked.hit {
+            self.picked = Pick::of(hits, hit);
+        }
+    }
 }
 
 impl Shown {
@@ -143,7 +196,7 @@ fn open(
     let images = shop.images();
     let root = (
         HitsPage {
-            chosen: 0,
+            picked: Pick::of(&hits, 0),
             told: None,
             shown: None,
         },
@@ -217,10 +270,26 @@ fn over_picture(picture: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 bottom: edge,
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::Center,
+                column_gap: edge,
                 ..default()
             },
         ))
         .with_children(|row| {
+            pill(row).with_children(|pill| {
+                pill.spawn((
+                    Text::new("Section"),
+                    font(&fonts.body, look.small_px.0.0),
+                    TextColor(quiet_ink()),
+                    Node {
+                        align_self: AlignSelf::Center,
+                        margin: UiRect::horizontal(edge),
+                        ..default()
+                    },
+                ));
+                for (section, label) in Section::ALL {
+                    tab(pill, fonts, label).insert(section).observe(cut);
+                }
+            });
             pill(row).with_children(|pill| {
                 tab(pill, fonts, "RESET VIEW").observe(reset);
             });
@@ -240,6 +309,7 @@ pub(super) fn drive() -> ScheduleConfigs<ScheduleSystem> {
 pub(super) fn dress() -> ScheduleConfigs<ScheduleSystem> {
     (
         (words::place, pointing::follow).chain(),
+        light,
         list::light,
         list::follow,
     )
@@ -254,12 +324,28 @@ pub(super) fn clear(_gone: On<Remove<HitsPage>>, mut rig: Rig) {
 /// The arrows go from one hit to the next.
 fn step(keys: Res<ButtonInput<KeyCode>>, hits: Res<HitsTaken>, mut pages: Query<&mut HitsPage>) {
     let mut page = pages.single_mut().expect(ONE);
-    let last = hits.iter().count() - 1;
+    let (last, now) = (hits.iter().count() - 1, page.picked.hit);
     if keys.just_pressed(KeyCode::ArrowDown) {
-        page.chosen = (page.chosen + 1).min(last);
+        page.pick(&hits, (now + 1).min(last));
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
-        page.chosen = page.chosen.saturating_sub(1);
+        page.pick(&hits, now.saturating_sub(1));
+    }
+}
+
+fn cut(click: On<PointerClick>, sections: Query<&Section>, mut pages: Query<&mut HitsPage>) {
+    if click.button == PointerButton::Primary {
+        let section = (sections.get(click.entity)).expect("each button is observed by itself");
+        pages.single_mut().expect(ONE).picked.section = *section;
+    }
+}
+
+fn light(pages: Query<&HitsPage>, mut tabs: Query<(&Section, &mut Tab)>) {
+    let picked = pages.single().expect(ONE).picked;
+    for (section, mut tab) in &mut tabs {
+        tab.set_if_neq(Tab {
+            on: *section == picked.section,
+        });
     }
 }
 
@@ -267,14 +353,15 @@ fn step(keys: Res<ButtonInput<KeyCode>>, hits: Res<HitsTaken>, mut pages: Query<
 fn show(
     mut pages: Query<&mut HitsPage>,
     notes: Query<Entity, With<Notes>>,
-    (hits, fonts): (Res<HitsTaken>, Res<UiFonts>),
+    (hits, fonts, insides): (Res<HitsTaken>, Res<UiFonts>, Res<Insides>),
     mut rig: Rig,
 ) {
     let page = &mut *pages.single_mut().expect(ONE);
-    if (page.shown.as_ref()).is_some_and(|shown| shown.hit == page.chosen) {
+    let picked = page.picked;
+    if (page.shown.as_ref()).is_some_and(|shown| shown.of == picked) {
         return;
     }
-    let (hit, is_last) = (hits.iter().nth(page.chosen)).expect("the page picks a hit of the list");
+    let (hit, is_last) = (hits.iter().nth(picked.hit)).expect("the page picks a hit of the list");
     let report = &hit.report;
     let kind = rig.kind(
         report
@@ -282,15 +369,39 @@ fn show(
             .as_deref()
             .expect("a match's record names its tank"),
     );
-    if (page.told.as_ref()).is_none_or(|(of, _)| *of != page.chosen) {
-        page.told = Some((page.chosen, Exhibit::on_page(kind, report)));
+    if (page.told.as_ref()).is_none_or(|(of, _)| *of != picked) {
+        let behind = match picked.section {
+            Section::Off => Behind::Closed,
+            Section::DamageModel => Behind::DamageModel,
+            Section::Interior => Behind::Painted(insides.painting(kind)),
+        };
+        page.told = Some((picked, Exhibit::on_page(kind, report, behind)));
     }
     let (_, exhibit) = page.told.as_ref().expect("it has just begun");
     let Some(told) = exhibit.telling.told() else {
         return; // It is being worked out.
     };
-    let pieces = &told.traces.pieces;
-    let figures = Figures::of(kind, report, &exhibit.plan, pieces, is_last);
+    let (opens, whole) = (told.eyes.close, told.eyes.whole);
+    let about = figures::about(&exhibit.plan);
+    let same = (page.shown.as_mut()).filter(|shown| shown.of.hit == picked.hit);
+    if let Some(shown) = same {
+        // Once a hand has turned the tank, the eye stays where it is.
+        if shown.eye == shown.opens && shown.eye != opens {
+            (shown.eye, shown.places) = (opens, default());
+        }
+        (shown.opens, shown.whole) = (opens, whole);
+        shown.figures.about = about;
+        shown.pointing = Pointing::begin(kind, &report.stance, exhibit, &shown.figures);
+        shown.of = picked;
+        rig.exhibits.0 = vec![exhibit.clone()];
+        return;
+    }
+    // All but that are those of the hit, however the tank is shown.
+    let plan = Plan::on_page(report, true);
+    let figures = Figures {
+        about,
+        ..Figures::of(kind, report, &plan, &told.traces.pieces, is_last)
+    };
     let pointing = Pointing::begin(kind, &report.stance, exhibit, &figures);
     let Rig {
         commands,
@@ -303,12 +414,12 @@ fn show(
         .despawn_children()
         .with_children(|notes| words::write(notes, &fonts, shop.images(), &figures));
     page.shown = Some(Shown {
-        hit: page.chosen,
+        of: picked,
         pointing,
         figures,
-        eye: told.eyes.close,
-        opens: told.eyes.close,
-        whole: told.eyes.whole,
+        eye: opens,
+        opens,
+        whole,
         places: default(),
     });
     exhibits.0 = vec![exhibit.clone()];
@@ -339,7 +450,7 @@ fn lay(
     corner.set_if_neq(Corner {
         showing: shown.map(|shown| Showing {
             record: 0,
-            turn: shown.hit,
+            turn: shown.of.turn(),
             c: Pace::LONG_PAST,
             opacity: 1.0,
             scale: 1.0,
@@ -389,10 +500,13 @@ fn reset(click: On<PointerClick>, mut pages: Query<&mut HitsPage>) {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::super::super::CornerRig;
     use super::super::super::plan::Way;
     use super::super::tests::{corner_app_with, step};
     use super::*;
+    use crate::battle_mode::Lineup;
     use crate::damage_cam::delivery::ExplanationKey;
     use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK, report};
     use crate::damage_cam::hits::TakenHit;
@@ -432,22 +546,28 @@ mod tests {
         let screen = screen.id();
         app.insert_resource(fonts)
             .insert_resource(hits)
-            .init_resource::<UiScale>();
+            .init_resource::<UiScale>()
+            .insert_resource(Lineup::of_every_shipped_kind());
+        app.world_mut()
+            .run_system_once(crate::tank_viewer::read_insides)
+            .unwrap();
         app.world_mut().flush();
         let button = (app.world().get::<Children>(screen)).map(|children| children[0]);
         (app, button)
     }
 
-    /// Frames until the page shows the `nth` hit, in a picture laid out at `size`; the way it is told.
-    fn shows(app: &mut App, nth: usize, size: Vec2) -> Way {
+    /// Frames until the page shows what is picked, in a picture laid out at `size`; the way it is told.
+    fn shows(app: &mut App, size: Vec2) -> Way {
         let begun = Instant::now();
         loop {
             let world = app.world_mut();
             let mut pictures = world.query_filtered::<&mut ComputedNode, With<Picture>>();
             pictures.single_mut(world).unwrap().size = size;
             step(app);
-            let showing = app.world().resource::<Corner>().showing;
-            if let Some(showing) = showing.filter(|showing| showing.turn == nth) {
+            let world = app.world_mut();
+            let picked = world.query::<&HitsPage>().single(world).unwrap().picked;
+            let showing = world.resource::<Corner>().showing;
+            if let Some(showing) = showing.filter(|showing| showing.turn == picked.turn()) {
                 assert!(matches!(showing.surface, Surface::Page(..)));
                 return app.world().resource::<super::super::Exhibits>().0[0]
                     .plan
@@ -459,8 +579,9 @@ mod tests {
     }
 
     /// A player with hits to look at has a way to them and back: the page opens on the first, goes on by the arrows, draws
-    /// a bounce by its angle as large as it is laid out, and leaves nothing of itself. Without hits there is no button.
-    /// Mutants: a button that leads nowhere; a picture of the corner's size; a stage left standing under the next match.
+    /// a bounce by its angle as large as it is laid out, closes the tank where the player has the section off, and leaves
+    /// nothing of itself. Without hits there is no button. Mutants: a button that leads nowhere; a picture of the corner's
+    /// size; a section that stays from one hit to the next; a stage left standing under the next match.
     #[test]
     fn the_page_opens_over_the_hits_and_leaves_nothing_behind() {
         assert!(screen(&[]).1.is_none(), "a button without a hit");
@@ -468,8 +589,11 @@ mod tests {
         app.world_mut().trigger(primary_click(button.unwrap()));
         app.world_mut().flush();
         let size = Vec2::new(900.0, 700.0); // Fixture.
-        let first = shows(&mut app, 0, size);
-        assert!(matches!(first, Way::Angle { .. }), "{first:?}");
+        let first = shows(&mut app, size);
+        assert!(
+            first.is_cut() && matches!(first, Way::Angle { .. }),
+            "{first:?}"
+        );
         let world = app.world_mut();
         let mut cameras = world.query_filtered::<&RenderTarget, With<StageCamera>>();
         let target = cameras.single(world).unwrap().clone();
@@ -477,9 +601,21 @@ mod tests {
         let images = world.resource::<Assets<Image>>();
         assert_eq!(images.get(image).unwrap().size(), size.as_uvec2());
 
+        let mut sections = world.query::<(Entity, &Section)>();
+        let (off, _) = (sections.iter(world))
+            .find(|(_, section)| **section == Section::Off)
+            .unwrap();
+        world.trigger(primary_click(off));
+        let closed = shows(&mut app, size);
+        assert!(
+            !closed.is_cut() && matches!(closed, Way::Angle { .. }),
+            "{closed:?}"
+        );
+
+        let world = app.world_mut();
         let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
         keys.press(KeyCode::ArrowDown);
-        let second = shows(&mut app, 1, size);
+        let second = shows(&mut app, size);
         assert!(matches!(second, Way::Cut { .. }), "{second:?}");
 
         let world = app.world_mut();

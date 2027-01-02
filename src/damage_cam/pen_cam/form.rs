@@ -1,19 +1,24 @@
 //! Each tank as the picture of a hit draws it: its bodies ([`super::bodies`]) as two meshes, what one sees of it from
 //! outside and what stands in it, made once, while the game loads. A vertex names its body, and the stage's table
-//! poses and colours bodies ([`super::material`]), so a picture of any shot is the same few draws. The
-//! game's damage model, game state only.
+//! poses and colours bodies ([`super::material`]), so a picture of any shot is the same few draws. What is made for one
+//! picture is the faces of its cut, and the inside behind that as it is painted ([`painted`]). The game's damage model,
+//! game state only.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine3A;
 use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexFormat};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 
 use super::bodies::{self, Body, Part};
-use super::telling::Cut;
+use super::material::Pass;
+use super::telling::{Cut, Look};
 use crate::bake::MeshGeometry;
 use crate::battle_mode::Lineup;
+use crate::damage_cam::{Stance, shapes};
 use crate::kind::{Kind, KindId};
+use crate::tank_viewer::{PaintedPiece, Painting};
 use crate::track::belt_draw::ATTRIBUTE_RECORD;
 
 /// The way a vertex moves as its body swells, a unit: one way for all that lie in one place, or the body would tear.
@@ -119,13 +124,91 @@ pub(super) fn face_number(cut: Cut, most: usize) -> u32 {
     (most + cut as usize) as u32
 }
 
-/// A body of every layout the stage draws, for the warm-up.
-pub(super) fn specimen() -> Mesh {
-    faces(
-        Vec3::Z,
-        &[(Cut::Plain, vec![[Vec3::ZERO, Vec3::X, Vec3::Y]])],
-        0,
-    )
+/// The inside of a tank of `kind` that stands so, as `painting` has it, in the record's frame: what lies behind the cut of
+/// a picture that draws the tank's `bodies` by `looks`; and by their numbers, whether that has them too. What the hit
+/// changed is left to the damage model, and crew that the picture leaves out are not there.
+pub(super) fn painted(
+    kind: &Kind,
+    stance: &Stance,
+    painting: &Painting,
+    bodies: &[Body],
+    looks: &[(Affine3A, Look)],
+) -> (Mesh, Vec<bool>) {
+    let (words, year) = (kind.words(), kind.id().year);
+    let components = bodies.iter().filter_map(|body| {
+        let name = body.component.filter(|_| body.part != Part::Shell)?;
+        let spot = bodies::spot(kind, body.node)
+            .expect("the words of a kind name every volume of its sheet");
+        Some((body, name, spot))
+    });
+    let components: Vec<_> = components.collect();
+    let (geometry, stands) = (kind.body().geometry(), shapes::nodes(kind, stance));
+    let own = |node: &str| geometry.by_name.get(node).map(|&at| stands[at]);
+    let coat = kind.livery().paints()[0].coat.truncate();
+    let (mut all, mut is_in) = (Paints::default(), vec![false; bodies.len()]);
+    for piece in painting.pieces(own, coat) {
+        let Some((spot, _)) = words.piece(year, &piece.node) else {
+            continue; // Of another year.
+        };
+        // A component is a piece of a part, or all of them.
+        let of = (components.iter()).filter(|(_, name, of)| *of == spot || *name == spot.part);
+        let of: Vec<&Body> = of.map(|(body, ..)| *body).collect();
+        let look = |body: &&Body| looks[body.number].1;
+        if (of.iter().map(look)).any(|look| matches!(look, Look::Struck { .. } | Look::Gone)) {
+            continue;
+        }
+        for body in &of {
+            is_in[body.number] = true;
+        }
+        all.add(piece, of.iter().any(|body| body.part == Part::Crew));
+    }
+    (all.mesh(), is_in)
+}
+
+#[derive(Default)]
+struct Paints {
+    places: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    /// Linear, and 1 on what a cut goes through.
+    colours: Vec<Vec4>,
+    triangles: Vec<u32>,
+}
+
+impl Paints {
+    fn add(&mut self, piece: PaintedPiece, is_whole: bool) {
+        let first = self.places.len() as u32;
+        let is_cut = f32::from(u8::from(!is_whole));
+        self.places.extend(piece.places);
+        self.normals.extend(piece.normals);
+        (self.colours).extend(piece.colours.iter().map(|colour| colour.extend(is_cut)));
+        (self.triangles).extend(piece.triangles.iter().map(|corner| first + corner));
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.places)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
+        .with_inserted_indices(Indices::U32(self.triangles))
+    }
+}
+
+/// What `pass` draws, laid out as all it draws is, for the warm-up.
+pub(super) fn specimen(pass: Pass) -> Mesh {
+    let corners = [Vec3::ZERO, Vec3::X, Vec3::Y];
+    if pass == Pass::Painted {
+        return Paints {
+            places: corners.to_vec(),
+            normals: vec![Vec3::Z; 3],
+            colours: vec![Vec4::ONE; 3],
+            triangles: vec![0, 1, 2],
+        }
+        .mesh();
+    }
+    faces(Vec3::Z, &[(Cut::Plain, vec![corners])], 0)
 }
 
 #[derive(Default)]

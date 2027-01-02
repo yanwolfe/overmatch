@@ -57,15 +57,18 @@ enum Half {
     Inside,
     /// What a cut leaves.
     Faces,
+    /// What lies behind it as it is painted.
+    Painted,
 }
 
 /// Every pass over every half that has a body for it.
-const PASSES: [(Pass, Half); 10] = [
+const PASSES: [(Pass, Half); 11] = [
     (Pass::Backing, Half::Outside),
     (Pass::Backing, Half::Inside),
     (Pass::Solid, Half::Outside),
     (Pass::Solid, Half::Inside),
     (Pass::Solid, Half::Faces),
+    (Pass::Painted, Half::Painted),
     (Pass::Seam, Half::Inside),
     (Pass::StillVeil, Half::Inside),
     (Pass::StillGlass, Half::Inside),
@@ -82,12 +85,12 @@ impl Drawer {
     fn is_for(self, way: Way, surface: Surface) -> bool {
         let Self(pass, half) = self;
         match (way, pass) {
-            (Way::Glass, Pass::Backing) => matches!(surface, Surface::World(_)),
-            (Way::Glass, Pass::Solid) => half == Half::Inside,
-            (Way::Glass, _) => true,
-            (Way::Cut { .. } | Way::Angle { .. }, Pass::Solid) => true,
-            (Way::Bounce { .. } | Way::Outside, Pass::Solid) => half != Half::Faces,
-            (Way::Cut { .. } | Way::Bounce { .. } | Way::Angle { .. } | Way::Outside, _) => false,
+            (_, Pass::Painted) => way.is_cut(),
+            (Way::Glass { is_cut: false }, Pass::Backing) => matches!(surface, Surface::World(_)),
+            (Way::Glass { is_cut: false }, Pass::Solid) => half == Half::Inside,
+            (Way::Glass { is_cut: false }, _) | (Way::Glass { .. }, Pass::Seam) => true,
+            (_, Pass::Solid) => way.is_cut() || half != Half::Faces,
+            _ => false,
         }
     }
 }
@@ -327,11 +330,13 @@ pub(super) fn rebuild(
         .cut
         .as_ref()
         .map(|cut| meshes.add(form::faces(cut.plane.out, &cut.faces, forms.most)));
+    let painted = (told.painted.as_ref()).map(|painted| meshes.add(painted.clone()));
     for (entity, drawer, mut visibility) in &mut drawers {
         let mesh = match drawer.1 {
             Half::Outside => Some(outside),
             Half::Inside => Some(inside),
             Half::Faces => faces.as_ref(),
+            Half::Painted => painted.as_ref(),
         };
         let mesh = mesh.filter(|_| drawer.is_for(exhibit.plan.way, showing.surface));
         visibility.set_if_neq(match mesh {
@@ -592,8 +597,12 @@ impl Scene<'_> {
         header.cut = Some(cut.plane.out.extend(cut.plane.at + self.cut_off()));
         (header.stop, header.along, header.left) = (cut.stop, cut.along, cut.left);
         header.dims = self.push * look.dims.0.0;
+        let channel = match plan.way {
+            Way::Cut { .. } | Way::Glass { .. } => self.channel(),
+            Way::Bounce { .. } | Way::Angle { .. } | Way::Outside { .. } => Vec::new(),
+        };
         if !self.is_held() {
-            return (header, Vec::new());
+            return (header, channel);
         }
         let line = &plan.line;
         let since = c - moment.pace.corner(line.time_at(line.length()));
@@ -603,11 +612,19 @@ impl Scene<'_> {
         if since > 0.0 {
             header.heat = (-since * look.channel_cools_per_s.0.0).exp();
         }
-        let arc = moment.arc();
-        let first = plan.crossings[0].entry_arc.min(arc);
+        (header, channel)
+    }
+
+    /// The corners of the round's way from the first plate it went into; none where it met no plate.
+    fn channel(&self) -> Vec<Vec3> {
+        let (plan, arc) = (self.moment.plan, self.moment.arc());
+        let Some(first) = plan.crossings.first() else {
+            return Vec::new();
+        };
+        let (line, first) = (&plan.line, first.entry_arc.min(arc));
         let between = (line.arc.iter()).filter(|&&at| at > first + 1e-4 && at < arc - 1e-4);
-        let channel = [first].into_iter().chain(between.copied()).chain([arc]);
-        (header, channel.map(|arc| line.at(arc)).collect())
+        let arcs = [first].into_iter().chain(between.copied()).chain([arc]);
+        arcs.map(|arc| line.at(arc)).collect()
     }
 
     fn drawn(&self, look: Look) -> Drawn {
@@ -619,7 +636,7 @@ impl Scene<'_> {
             edges,
         };
         match look {
-            Look::Gone => Drawn::Gone,
+            Look::Gone | Look::Painted(_) => Drawn::Gone,
             Look::Paint { is_bare: true } => Drawn::Paint(light(tank.bare.1.0)),
             Look::Paint { is_bare: false } => {
                 Drawn::Paint(self.kind.livery().paints()[0].coat.truncate())
@@ -711,17 +728,27 @@ mod tests {
     /// barrel over bright ground too. Mutant: a way without one of its passes, a half without its backing.
     #[test]
     fn every_body_shown_has_a_pass_that_draws_it() {
+        let corner = TOLD.iter().map(|told| (told, false));
         for (
-            Record {
-                stem,
-                report,
-                plan,
-                kind,
-            },
-            told,
-        ) in TOLD.iter().chain(&*ON_PAGE)
+            (
+                Record {
+                    stem,
+                    report,
+                    plan,
+                    kind,
+                },
+                told,
+            ),
+            stands,
+        ) in corner.chain(ON_PAGE.iter().map(|told| (told, true)))
         {
-            let pace = Pace::of(plan);
+            let (pace, moments) = if stands {
+                (Pace::still(plan), vec![Pace::LONG_PAST])
+            } else {
+                let pace = Pace::of(plan);
+                let moments = vec![0.0, pace.contact, pace.hold];
+                (pace, moments)
+            };
             let halves: Vec<Half> = (bodies::of(kind, &report.stance).iter())
                 .map(|body| {
                     if form::is_outside(body) {
@@ -731,7 +758,7 @@ mod tests {
                     }
                 })
                 .collect();
-            for c in [0.0, pace.contact, pace.hold] {
+            for c in moments {
                 let moment = Moment {
                     plan,
                     traces: &told.traces,

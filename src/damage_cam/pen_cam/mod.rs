@@ -47,6 +47,7 @@ use self::telling::Telling;
 use self::timeline::Pace;
 use crate::damage_cam::PenetrationReport;
 use crate::kind::Kind;
+use crate::tank_viewer::Painting;
 
 /// The game's damage-model view may be unmounted during loading or teardown. Multiple viewers
 /// for one declared role are a construction bug and must never be read as that pending state.
@@ -106,6 +107,14 @@ pub enum Lit {
     Part(usize),
 }
 
+/// What of a tank the page shows behind a cut.
+enum Behind {
+    /// It is not cut.
+    Closed,
+    DamageModel,
+    Painted(Painting),
+}
+
 /// One record as the stage draws it.
 pub struct Exhibit {
     /// The struck tank's.
@@ -135,17 +144,24 @@ impl Exhibit {
         Self {
             kind: kind.share(),
             pace: Arc::new(Pace::of(&plan)),
-            telling: Telling::begin(kind.share(), report.clone(), Arc::clone(&plan)),
+            telling: Telling::begin(kind.share(), report.clone(), Arc::clone(&plan), None),
             plan,
         }
     }
 
     /// Begin to tell `report`, of a tank of `kind`, as the page after the battle has it, which stands still.
-    fn on_page(kind: &Kind, report: &PenetrationReport) -> Self {
-        let plan = Plan::on_page(report);
+    fn on_page(kind: &Kind, report: &PenetrationReport, behind: Behind) -> Self {
+        let (is_cut, painting) = match behind {
+            Behind::Closed => (false, None),
+            Behind::DamageModel => (true, None),
+            Behind::Painted(painting) => (true, Some(painting)),
+        };
+        let plan = Arc::new(Plan::on_page(report, is_cut));
         Self {
+            kind: kind.share(),
             pace: Arc::new(Pace::still(&plan)),
-            ..Self::begin(kind, report, plan)
+            telling: Telling::begin(kind.share(), report.clone(), Arc::clone(&plan), painting),
+            plan,
         }
     }
 }

@@ -125,8 +125,8 @@ fn log_presence(
             Way::Cut { .. } => "Cut",
             Way::Bounce { .. } => "Bounce",
             Way::Angle { .. } => "Angle",
-            Way::Outside => "Outside",
-            Way::Glass => "Glass",
+            Way::Outside { .. } => "Outside",
+            Way::Glass { .. } => "Glass",
         };
         let surface = match showing.surface {
             Surface::Corner => "Corner",
@@ -1066,7 +1066,11 @@ mod tests {
         let verdict = |app: &App| {
             let xray = app.world().resource::<xray::XRayState>();
             let plan = &xray.exhibit().expect("the x-ray draws a record").plan;
-            assert_eq!(plan.way, Way::Glass, "over the whole tank");
+            assert_eq!(
+                plan.way,
+                Way::Glass { is_cut: false },
+                "over the whole tank"
+            );
             plan.verdict
         };
         assert_eq!(verdict(&app), ShotVerdict::Penetration, "the crossing");
