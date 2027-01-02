@@ -53,7 +53,7 @@ pub(super) fn nonnegative(value: &f32) -> Result<(), &'static str> {
         Err("nonnegative")
     }
 }
-pub(super) fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
+pub(crate) fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
     positive(&value.x)?;
     positive(&value.y)?;
     positive(&value.z)
@@ -93,7 +93,7 @@ pub(super) fn positive_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive(&value.0)?;
     positive(&value.1)
 }
-pub(super) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
+pub(crate) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive_pair(value)?;
     if value.0 <= value.1 {
         Ok(())
@@ -108,7 +108,7 @@ fn count(value: &u32) -> Result<(), &'static str> {
         Err("a positive count")
     }
 }
-fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
+pub(crate) fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
     if value.0 > 0 && value.0 <= value.1 {
         Ok(())
     } else {

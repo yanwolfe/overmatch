@@ -1994,8 +1994,8 @@ fn present_record(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
                     let c = usize::from(c);
-                    let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
-                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
+                    let rises = rubble.raise(&breakage.crush(c, lay), level, tick);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), rises));
                 }
                 Event::Dust(c, left) => tell(crumbs::Broke::Dust(
                     usize::from(c),
@@ -2676,6 +2676,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<ShownFill>()
         .init_resource::<Runs>()
         .add_message::<crumbs::BreakShown>()
+        .add_message::<crumbs::CameLoose>()
         .add_message::<pressed::SoleLaid>()
         .add_message::<StepShown>()
         .add_observer(show_specimens)

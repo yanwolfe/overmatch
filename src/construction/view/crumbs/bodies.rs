@@ -13,6 +13,9 @@
 //! - **Bodies find no hold on each other**: they part by equal pushes, and one on top slides off.
 //! - **Under a track** one goes into the brick or is squeezed out sideways. Caught for the substance's
 //!   `crushed_s` it is brick ([`End::Crushed`]).
+//! - **A hard landing parts one**: each holds up to a landing speed of its own ([`New::holds_m_s`],
+//!   [`End::Parted`]).
+//! - **Too many at rest** and the oldest melt into what they lie on ([`Bodies::make_room`]).
 //! - **At rest it is still**, and costs nothing, until what bears it moves, a body it touches wakes or
 //!   ends, something is pushed into it or rubble rises under it. On one whole piece alone, or on a tank
 //!   alone, it rides with that.
@@ -20,11 +23,14 @@
 use bevy::math::{DVec3, Mat3, Vec3A};
 use bevy::prelude::*;
 
-use super::matter::Matter;
+use super::beds::FRESH_S;
+use super::fine::Floor;
+use super::flight::SPIN_RAD_S;
+use super::matter::{self, Matter};
 use super::motion::{self, BEARING_COS, Bounds, Site, Step};
 use crate::construction::fracture::Block;
-use crate::fill::ShownGround;
 use crate::track::derive::G;
+use crate::vfx::ViewRng;
 
 /// Resolution: one step of a body, s: at 120 a second a fall from a wall's height goes under 4 cm a step,
 /// a third of the thinnest clump.
@@ -89,12 +95,8 @@ const NEAR_M: f32 = 0.15;
 /// Resolution: two points of a body nearer than this are met as one, m.
 const SAME_POINT_M: f32 = 0.035;
 
-/// Resolution: how many bodies may move at once: past it a crushed chunk's clumps are loose bricks from
-/// the start. DERIVED: what 10 chunks leave, at 12 each ([`KEPT`]), for a guessed 1.8 ms a frame.
-pub(super) const MOVING: usize = 128;
-/// Resolution: how many bodies there may be, half-size pieces and clumps: those of some 40 chunks of a
-/// brick house. MEASURED: 879 and 2,804 of the 303 of `town_house`, each crushed alone on level ground.
-const KEPT: usize = 512;
+/// Resolution: how long one takes to melt into what it lies on, s.
+const MELTS_S: f32 = 2.0;
 
 /// A body's pose: where its middle lies, and its turn from the frame it was cut in.
 type Pose = Isometry3d;
@@ -161,6 +163,19 @@ impl Solid {
         span(self.points.iter().map(|&p| frame * (p + self.centre)))
     }
 
+    /// The turning, rad/s, that a push to `by` leaves in it, the frame it was cut in turned by `turn`: it
+    /// takes the push at one of its points on the side that comes from.
+    pub(super) fn spun(&self, turn: Quat, by: Vec3, rng: &mut ViewRng) -> Vec3 {
+        let own = turn.inverse() * by;
+        let side: Vec<Vec3> = (self.points.iter().copied())
+            .filter(|point| point.dot(own) < 0.0)
+            .collect();
+        // A push to nowhere has no side.
+        let from = side.get((rng.next_f32() * side.len() as f32) as usize);
+        let spin = from.map_or(Vec3::ZERO, |from| self.unspin * from.cross(own));
+        (turn * spin).clamp_length_max(SPIN_RAD_S)
+    }
+
     /// How deep `at`, in its own frame, lies in it, and the outward normal of the face it is nearest.
     fn deep(&self, at: Vec3) -> Option<(f32, Vec3)> {
         if at.length_squared() > self.reach * self.reach {
@@ -175,6 +190,11 @@ fn span(points: impl Iterator<Item = Vec3>) -> (f32, f32) {
     points.fold((f32::NEG_INFINITY, f32::INFINITY), |(top, low), p| {
         (top.max(p.y), low.min(p.y))
     })
+}
+
+/// Whether what reaches `reach` about `at` lies wholly before one of `planes`: it touches nothing they bound.
+fn clear_of(planes: &[(Vec3, f32)], at: Vec3, reach: f32) -> bool {
+    (planes.iter()).any(|&(normal, offset)| normal.dot(at) - offset > reach)
 }
 
 /// How deep `at` lies behind all of `planes`, and the normal of the nearest of the first `open`.
@@ -284,7 +304,7 @@ impl Stander<'_> {
 /// What the bodies meet in a frame.
 pub(super) struct Around<'a> {
     pub(super) sites: &'a [Site],
-    pub(super) ground: ShownGround<'a>,
+    pub(super) ground: Floor<'a>,
     /// The soles and hulls of the tanks near.
     pub(super) steel: &'a [Stander<'a>],
     /// The nodes of the rubble's surface that rose in it, world plan.
@@ -376,7 +396,9 @@ impl<'a> Movers<'a> {
 pub(super) enum End {
     /// Crushed in turn: it is its bricks.
     Crushed,
-    /// Covered by rubble, or off the map.
+    /// It landed harder than it holds.
+    Parted,
+    /// Covered by rubble, molten into what it lay on, or off the map.
     Hidden,
 }
 
@@ -407,6 +429,11 @@ enum State {
         deep: f32,
         /// On its one bearer alone, whose every motion it takes.
         rides: bool,
+    },
+    /// Sinking into what it lay on, so fast, for so much longer.
+    Melting {
+        m_s: f32,
+        left_s: f32,
     },
 }
 
@@ -457,6 +484,8 @@ pub(super) struct New {
     /// How its middle moves, m/s, and its turning, rad/s.
     pub(super) velocity: Vec3,
     pub(super) spin: Vec3,
+    /// The hardest landing it stays whole in, m/s.
+    pub(super) holds_m_s: f32,
 }
 
 /// One half-size piece or clump.
@@ -478,6 +507,11 @@ pub(super) struct Body {
     velocity: Vec3,
     /// Its turning, rad/s, world.
     spin: Vec3,
+    holds_m_s: f32,
+    /// What the hardest landing of this frame brought down, J.
+    blow: f32,
+    /// On the running clock, s.
+    born_s: f32,
     /// Its speeds as the step began.
     came: (Vec3, Vec3),
     /// Its inverse angular inertia in the world, kg⁻¹ m⁻².
@@ -508,15 +542,8 @@ fn turning(before: Quat, after: Quat) -> Vec3 {
     (if by.w < 0.0 { -by } else { by }).to_scaled_axis()
 }
 
-/// The height of the loose brick at `at` and its normal, where it stands over the terrain.
-fn rubble(ground: ShownGround, at: Vec2) -> Option<(f32, Vec3)> {
-    let (height, rise) = ground.rubble.facet(at)?;
-    (height > ground.terrain.height_at(at.x, at.y))
-        .then(|| (height, Vec3::new(-rise.x, 1.0, -rise.y).normalize()))
-}
-
 impl Body {
-    fn new(id: u32, new: New, ground: ShownGround) -> Self {
+    fn new(id: u32, born_s: f32, new: New, ground: Floor) -> Self {
         let New {
             of,
             half,
@@ -526,6 +553,7 @@ impl Body {
             frame,
             velocity,
             spin,
+            holds_m_s,
         } = new;
         let pose = Isometry3d::new(frame * solid.centre, frame.rotation);
         let mut body = Self {
@@ -540,6 +568,9 @@ impl Body {
             before: pose,
             velocity,
             spin,
+            holds_m_s,
+            blow: 0.0,
+            born_s,
             came: (velocity, spin),
             unspin: Mat3::ZERO,
             beds: vec![0.0; solid.points.len()],
@@ -576,11 +607,13 @@ impl Body {
     }
 
     /// Loose brick lies as deep about it as it stands in it now.
-    fn bed(&mut self, ground: ShownGround) {
+    fn bed(&mut self, ground: Floor) {
         let sinks = self.matter.shed.sinks_m;
         for k in 0..self.beds.len() {
             let at = self.pose * self.solid.points[k];
-            let deep = rubble(ground, at.xz()).map_or(0.0, |(height, _)| height - at.y);
+            let deep = ground
+                .rubble(at.xz())
+                .map_or(0.0, |(height, _)| height - at.y);
             self.beds[k] = self.beds[k].max(deep).max(sinks);
         }
     }
@@ -593,6 +626,17 @@ impl Body {
     /// Where the frame it was cut in stands.
     pub(super) fn frame(&self) -> Isometry3d {
         self.pose * Isometry3d::from_translation(-self.solid.centre)
+    }
+
+    /// Its turning, rad/s.
+    pub(super) fn spin(&self) -> Vec3 {
+        self.spin
+    }
+
+    /// As fast as all of it would have landed to bring down what its hardest landing of this frame did,
+    /// m/s.
+    pub(super) fn landed_m_s(&self) -> f32 {
+        (2.0 * self.blow / self.kg).sqrt()
     }
 
     /// How its point at world `at` moves, m/s.
@@ -696,6 +740,9 @@ impl Body {
             return;
         }
         let back = pose.inverse();
+        if clear_of(&shape.planes, back * self.at(), self.solid.reach) {
+            return;
+        }
         let mut met = false;
         for k in 0..self.solid.points.len() + shape.points.len() {
             // Its own points in the thing, then the thing's in it.
@@ -740,12 +787,13 @@ impl Body {
         }
     }
 
-    fn meet_ground(&mut self, ground: ShownGround) {
+    fn meet_ground(&mut self, ground: Floor) {
         for k in 0..self.solid.points.len() {
             let at = self.pose * self.solid.points[k];
-            let floor = ground.terrain.height_at(at.x, at.z);
+            let floor = ground.terrain(at.xz());
             // Brick gives under it as deep as it lies, and no deeper.
-            let brick = rubble(ground, at.xz())
+            let brick = ground
+                .rubble(at.xz())
                 .map(|(height, normal)| (height - self.beds[k], normal))
                 .filter(|(stands, _)| *stands > floor);
             let over = brick.map_or(floor, |(stands, _)| stands) - at.y;
@@ -755,7 +803,7 @@ impl Body {
             let (normal, most, restitution) = match brick {
                 Some((_, normal)) => (normal, RUBBLE_DEEP_M, 0.0),
                 None => {
-                    let normal = motion::slope(ground, at.xz());
+                    let normal = motion::slope(|at| ground.height_at(at), at.xz());
                     (normal, DEEP_M, self.matter.shed.restitution)
                 }
             };
@@ -827,7 +875,10 @@ impl Body {
         let (mut sunk, mut wedged) = (0, self.found.caught > CAUGHT_M);
         for k in 0..self.beds.len() {
             let at = self.pose * self.solid.points[k];
-            let deep = rubble(around.ground, at.xz()).map_or(0.0, |(height, _)| height - at.y);
+            let deep = around
+                .ground
+                .rubble(at.xz())
+                .map_or(0.0, |(height, _)| height - at.y);
             let gives = if pressed {
                 deep
             } else {
@@ -836,7 +887,7 @@ impl Body {
             self.beds[k] = gives.max(shed.sinks_m);
             sunk += u32::from(deep > 2.0 * shed.sinks_m);
             if self.found.closed > 0.0 {
-                let floor = around.ground.terrain.height_at(at.x, at.z);
+                let floor = around.ground.terrain(at.xz());
                 wedged |= at.y < floor - CAUGHT_M;
             }
         }
@@ -904,7 +955,7 @@ impl Body {
     }
 
     fn wake(&mut self) {
-        if !self.moving() {
+        if matches!(self.state, State::Still { .. }) {
             self.state = State::Moving;
             self.woke = true;
             self.calm_s = 0.0;
@@ -963,9 +1014,11 @@ impl Body {
 
     /// Rubble rose where it lies: brick that comes to lie round one half buried leaves it where it is,
     /// and lifts any other.
-    fn raised(&mut self, ground: ShownGround) {
+    fn raised(&mut self, ground: Floor) {
         let middle = self.at();
-        let over = rubble(ground, middle.xz()).is_some_and(|(height, _)| height > middle.y);
+        let over = ground
+            .rubble(middle.xz())
+            .is_some_and(|(height, _)| height > middle.y);
         if over {
             self.bed(ground);
         } else {
@@ -973,10 +1026,43 @@ impl Body {
         }
     }
 
+    /// Lets it sink into what it lies on.
+    fn melt(&mut self) {
+        let (top, low) = self.span();
+        self.state = State::Melting {
+            m_s: (top - low) / MELTS_S,
+            left_s: MELTS_S,
+        };
+    }
+
+    /// Sinks on through `dt`, if it melts.
+    fn sink(&mut self, dt: f32) {
+        if let State::Melting { m_s, left_s } = &mut self.state {
+            *left_s -= dt;
+            self.pose.translation.y -= *m_s * dt;
+            self.before = self.pose;
+        }
+    }
+
+    /// Why it is no more after this frame, if it is not.
+    fn ends(&self, ground: Floor) -> Option<End> {
+        let molten = matches!(self.state, State::Melting { left_s, .. } if left_s <= 0.0);
+        if molten || self.hidden(ground) {
+            Some(End::Hidden)
+        } else if self.caught_s > self.matter.shed.crushed_s {
+            Some(End::Crushed)
+        } else {
+            (self.landed_m_s() > self.holds_m_s).then_some(End::Parted)
+        }
+    }
+
     /// Whether rubble lies over it, or nothing under it.
-    fn hidden(&self, ground: ShownGround) -> bool {
+    fn hidden(&self, ground: Floor) -> bool {
         let at = self.at().xz();
-        !ground.contains(at) || rubble(ground, at).is_some_and(|(height, _)| height > self.span().0)
+        !ground.contains(at)
+            || ground
+                .rubble(at)
+                .is_some_and(|(height, _)| height > self.span().0)
     }
 
     /// Draws it `share` of the way through its last step, on a thread [`THREAD_M`] long.
@@ -1016,30 +1102,35 @@ pub(super) struct Bodies {
     ended: Vec<u32>,
     /// Time not yet stepped, s.
     left: f32,
+    /// The running clock, s.
+    clock_s: f32,
 }
 
 impl Bodies {
     /// A new body: its number.
-    pub(super) fn add(&mut self, new: New, ground: ShownGround) -> u32 {
+    pub(super) fn add(&mut self, new: New, ground: Floor) -> u32 {
         let id = self.made;
         self.made += 1;
-        self.all.push(Body::new(id, new, ground));
+        self.all.push(Body::new(id, self.clock_s, new, ground));
         id
     }
 
-    /// Once there are more than [`KEPT`], those behind `eye` go, the oldest first, and then the oldest
-    /// of all: their numbers.
-    pub(super) fn make_room(&mut self, eye: &GlobalTransform) -> Vec<u32> {
-        let unseen = |body: &Body| (body.at() - eye.translation()).dot(*eye.forward()) < 0.0;
-        let over = self.all.len().saturating_sub(KEPT);
-        let gone: Vec<u32> = (0..over)
-            .map(|_| {
-                let at = self.all.iter().position(unseen).unwrap_or(0);
-                self.all.remove(at).id
-            })
-            .collect();
-        self.ended.extend(&gone);
-        gone
+    /// Once there are more than are kept, lets the oldest at rest melt. Not the farthest: a tank hides behind
+    /// what lies by it, and whoever looks at it from afar would see past that.
+    pub(super) fn make_room(&mut self) {
+        self.keep(matter::limits().kept);
+    }
+
+    fn keep(&mut self, most: usize) {
+        let melting = |body: &&Body| matches!(body.state, State::Melting { .. });
+        let stay = self.all.len() - self.all.iter().filter(melting).count();
+        // In the order they were made.
+        let rested = (self.all.iter_mut())
+            .filter(|body| matches!(body.state, State::Still { .. }))
+            .filter(|body| self.clock_s - body.born_s > FRESH_S);
+        for body in rested.take(stay.saturating_sub(most)) {
+            body.melt();
+        }
     }
 
     pub(super) fn moving(&self) -> usize {
@@ -1053,36 +1144,34 @@ impl Bodies {
         around: &Around,
         mut landed: impl FnMut(&Body, f32),
     ) -> Vec<(Body, End)> {
+        self.clock_s += around.step.dt;
         self.stir(around);
         self.left += around.step.dt;
         let steps = ((self.left / STEP_S) as usize).min(STEPS);
         self.left = (self.left - steps as f32 * STEP_S).min(STEP_S);
-        let mut blows = vec![0.0_f32; self.all.len()];
+        for body in &mut self.all {
+            body.blow = 0.0;
+            body.sink(around.step.dt);
+        }
         if steps > 0 && self.moving() > 0 {
             let mut round = Round::of(&self.all, around);
             for k in 0..steps {
                 let share = (k + 1) as f32 / steps as f32;
-                if self.one(&round, around, share, &mut blows) {
+                if self.one(&round, around, share) {
                     round = Round::of(&self.all, around);
                 }
             }
         }
-        for (body, blow) in self.all.iter_mut().zip(blows) {
+        for body in &mut self.all {
             body.draw((self.left / STEP_S).min(1.0));
-            if blow > 0.0 {
-                landed(body, blow);
+            if body.blow > 0.0 {
+                landed(body, body.blow);
             }
         }
-        let end = |body: &Body| {
-            if body.caught_s > body.matter.shed.crushed_s {
-                Some(End::Crushed)
-            } else {
-                body.hidden(around.ground).then_some(End::Hidden)
-            }
-        };
-        let ended: Vec<(Body, End)> = (self.all.extract_if(.., |body| end(body).is_some()))
+        let ends = |body: &Body| body.ends(around.ground);
+        let ended: Vec<(Body, End)> = (self.all.extract_if(.., |body| ends(body).is_some()))
             .map(|body| {
-                let end = end(&body).expect("it has just ended");
+                let end = ends(&body).expect("it has just ended");
                 (body, end)
             })
             .collect();
@@ -1103,7 +1192,7 @@ impl Bodies {
             }
             let bears = |what: What| match &body.state {
                 State::Still { on, .. } => on.iter().any(|on| on.what == what),
-                State::Moving => false,
+                State::Moving | State::Melting { .. } => false,
             };
             let met = (moved.about(body.at(), body.solid.reach))
                 .filter(|stander| !bears(stander.what))
@@ -1126,7 +1215,7 @@ impl Bodies {
     }
 
     /// One step; whether one at rest woke in it.
-    fn one(&mut self, round: &Round, around: &Around, share: f32, blows: &mut [f32]) -> bool {
+    fn one(&mut self, round: &Round, around: &Around, share: f32) -> bool {
         let all = &mut self.all;
         let poses: Vec<(&Stander, Isometry3d)> = (round.standers.iter())
             .map(|stander| (stander, stander.at(share)))
@@ -1150,7 +1239,8 @@ impl Bodies {
             }
         }
         for (i, _) in moving {
-            blows[*i] = blows[*i].max(all[*i].settle());
+            let body = &mut all[*i];
+            body.blow = body.settle().max(body.blow);
         }
         for knock in knocks {
             let (i, j) = knock.pair;
@@ -1175,6 +1265,10 @@ impl Bodies {
 fn part((i, a): (usize, &mut Body), (j, b): (usize, &mut Body), knocks: &mut Vec<Knock>) -> bool {
     let reach = a.solid.reach + b.solid.reach;
     if a.at().distance_squared(b.at()) > reach * reach {
+        return false;
+    }
+    let own = b.pose.inverse_transform_point(a.at());
+    if clear_of(&b.solid.planes, own.into(), a.solid.reach) {
         return false;
     }
     let (mut woke, mut met) = (false, false);
@@ -1337,8 +1431,8 @@ impl<'a> Round<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fine::Fine;
     use super::*;
-    use crate::fill::ShownFill;
     use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid};
 
     /// Fixture: a frame at 60 Hz, a masonry block 0.5 by 0.25 by 0.4 m, level ground at 0.
@@ -1355,7 +1449,7 @@ mod tests {
 
     struct Bench {
         terrain: HeightGrid,
-        rubble: ShownFill,
+        fine: Fine,
         bodies: Bodies,
         now: u32,
     }
@@ -1365,7 +1459,7 @@ mod tests {
         fn with(frame: Isometry3d) -> Self {
             let mut bench = Self {
                 terrain: HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT),
-                rubble: ShownFill::default(),
+                fine: Fine::default(),
                 bodies: Bodies::default(),
                 now: 0,
             };
@@ -1375,7 +1469,7 @@ mod tests {
 
         /// Another block, let go at `frame`.
         fn let_go(&mut self, frame: Isometry3d) {
-            let matter = super::super::matter::matter("Brick").expect("the shipped brick");
+            let matter = matter::matter("Brick").expect("the shipped brick");
             let solid = Solid::of(&block(SIDES));
             let new = New {
                 of: (Entity::PLACEHOLDER, 0),
@@ -1386,12 +1480,9 @@ mod tests {
                 frame,
                 velocity: Vec3::ZERO,
                 spin: Vec3::ZERO,
+                holds_m_s: f32::INFINITY,
             };
-            let ground = ShownGround {
-                terrain: &self.terrain,
-                rubble: &self.rubble.0,
-            };
-            self.bodies.add(new, ground);
+            self.bodies.add(new, self.fine.floor(&self.terrain));
         }
 
         /// One frame in which a shoe of `shape` goes from `last` to `now`; how the body ended, if it
@@ -1415,10 +1506,7 @@ mod tests {
             }];
             let around = Around {
                 sites: &[],
-                ground: ShownGround {
-                    terrain: &self.terrain,
-                    rubble: &self.rubble.0,
-                },
+                ground: self.fine.floor(&self.terrain),
                 steel: &steel,
                 rose: &[],
                 step: Step {
@@ -1463,6 +1551,44 @@ mod tests {
             }
             assert_eq!(bench.body().drawn, lay, "{tilt}");
         }
+    }
+
+    /// A HARD LANDING PARTS WHAT HOLDS LESS, AND AN EASY ONE DOES NOT: lumps that all stayed whole, or all
+    /// burst at a touch, would show that nothing holds them. Mutants: what it brought down read as a speed
+    /// without its mass; one pressed at rest parted.
+    #[test]
+    fn a_body_parts_in_a_landing_harder_than_it_holds() {
+        let far = Isometry3d::from_translation(Vec3::X * 20.0);
+        let sole = Shape::shoe(0.3, 0.07, 0.1);
+        // Fixture: set down flat from 2 cm and from a metre; the fall ends at 0.6 and at 4.4 m/s.
+        for (high, parts) in [(0.02, None), (1.0, Some(End::Parted))] {
+            let foot = Vec3::Y * (SIDES.y / 2.0 + high);
+            let mut bench = Bench::with(Isometry3d::from_translation(foot));
+            bench.bodies.all[0].holds_m_s = 1.5;
+            let ended = (0..240).find_map(|_| bench.frame(&sole, (far, far)));
+            assert_eq!(ended, parts, "from {high} m");
+        }
+    }
+
+    /// WHAT IS TOO MANY AT REST SINKS OUT OF SIGHT, THE OLDEST FIRST, and never at once: one that vanished
+    /// would be seen to. Mutants: the newest taken; one gone in the frame it was chosen in.
+    #[test]
+    fn the_oldest_at_rest_melts() {
+        let far = Isometry3d::from_translation(Vec3::Z * 20.0);
+        let sole = Shape::shoe(0.3, 0.07, 0.1);
+        let lies = |x: f32| Isometry3d::from_translation(Vec3::new(x, SIDES.y / 2.0, 0.0));
+        let mut bench = Bench::with(lies(0.0));
+        bench.let_go(lies(5.0));
+        // Past the time in which one is fresh.
+        for _ in 0..(2.0 * FRESH_S / DT) as usize {
+            bench.frame(&sole, (far, far));
+        }
+        assert_eq!(bench.bodies.moving(), 0);
+        bench.bodies.keep(1);
+        assert_eq!(bench.frame(&sole, (far, far)), None, "gone at once");
+        let ended = (0..(2.0 * MELTS_S / DT) as usize).find_map(|_| bench.frame(&sole, (far, far)));
+        assert_eq!(ended, Some(End::Hidden));
+        assert!(bench.bodies.all.len() == 1 && bench.body().at().x > 4.0);
     }
 
     /// ONE ON A TANK THAT STANDS COMES TO REST AS ON ANYTHING, AND FALLS ONCE THE TANK IS GONE FROM UNDER
@@ -1556,7 +1682,7 @@ mod tests {
     fn a_body_leaves_no_faster_than_what_struck_it() {
         let ram = Shape::of(&block(Vec3::new(1.0, 1.0, 1.0)));
         let bounce = {
-            let matter = super::super::matter::matter("Brick").expect("the shipped brick");
+            let matter = matter::matter("Brick").expect("the shipped brick");
             1.0 + matter.shed.restitution
         };
         for mps in [0.5, 2.0, 8.0] {

@@ -1,6 +1,7 @@
 //! What an opening throws out of the back of a wall, in the game's environment destruction (game state
 //! only), view only: how much, from where and how fast, read from the record's own entries
-//! ([`Broke::Hole`], [`Broke::Dust`]) and told to what draws it ([`ThrownOut`]).
+//! ([`Broke::Hole`], [`Broke::Dust`]) and told to what draws it: the units it was laid of ([`CameLoose`]),
+//! and its dust, with the splinters of what is laid of none ([`ThrownOut`]).
 //!
 //! What a round crushed in its channel is not thrown, nor what the entry rounds to no speed.
 //! ACCEPTED: each player's machine throws its own. They push nothing, add no ground and agree on no
@@ -9,12 +10,16 @@
 use bevy::prelude::*;
 
 use super::DrawnPieces;
-use super::crumbs::{BreakShown, Broke};
+use super::crumbs::{BreakShown, Broke, CameLoose};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::Breakage;
 use crate::construction::hole::Solid;
 use crate::substances::{SubstanceRegistry, SurfaceFeedback};
 use crate::vfx::ThrownOut;
+
+/// How far aside a unit goes over how far on: as an opening widens, a metre aside a metre deep
+/// ([`crate::construction::fracture::opening::flare`]).
+const SPREADS: f32 = 1.0;
 
 /// What leaves a wall, and how far about there the opening it left by reaches, m.
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +75,22 @@ impl Lost {
         (m3 > 0.0).then_some((c, Self { out, reach }))
     }
 
+    /// Its units, as close together as they were laid and clear of the wall, `of` the chunk they are of.
+    fn units(&self, of: (Entity, usize)) -> CameLoose {
+        let ThrownOut {
+            at, velocity, m3, ..
+        } = self.out;
+        let reach = (3.0 * m3 / (4.0 * std::f32::consts::PI)).cbrt();
+        CameLoose {
+            of,
+            at: at + velocity.normalize() * reach,
+            reach,
+            m3,
+            velocity,
+            spreads: SPREADS,
+        }
+    }
+
     /// The two as one, where they are of one matter and leave side by side, the same way: as all does of one
     /// opening, whatever chunks it was cut in.
     fn with(&self, other: &Self) -> Option<Self> {
@@ -105,6 +126,7 @@ pub(super) fn throw(
     mut breaks: MessageReader<BreakShown>,
     constructions: Query<(&Breakage, &Transform)>,
     pieces: DrawnPieces,
+    mut units: MessageWriter<CameLoose>,
     mut commands: Commands,
 ) {
     let mut openings: Vec<Lost> = Vec::new();
@@ -118,6 +140,9 @@ pub(super) fn throw(
         let frame = (pieces.frame(shown.construction, c)).unwrap_or(stands.to_isometry());
         lost.out.at = frame * lost.out.at;
         lost.out.velocity = frame.rotation * lost.out.velocity;
+        if !lost.out.chips {
+            units.write(lost.units((shown.construction, c)));
+        }
         let one = (openings.iter_mut()).find_map(|one| one.with(&lost).map(|both| (one, both)));
         match one {
             Some((one, both)) => *one = both,
@@ -131,18 +156,24 @@ pub(super) fn throw(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
     use crate::construction::hole::Cut;
     use crate::construction::tests::shipped_library;
 
+    #[derive(Resource, Default)]
+    struct Told(Vec<ThrownOut>);
+
     /// WHAT LEAVES A WALL IS WHAT IT LOST, ONCE: what an opening through a wall of many chunks throws is the
-    /// matter it took but for what a round crushed, as one thing at the opening's back, at its speed.
-    /// Mutants: a cloud a chunk; a round's own dust thrown with the bricks; one that leaves by the front.
-    /// Fixture: a burst's breach and a round's hole through the shipped brick wall.
+    /// matter it took but for what a round crushed, one cloud at the opening's back, at its speed; and a wall
+    /// laid of bricks gives all of it as bricks, from behind the wall, and no splinters. Of what broke long
+    /// ago nothing flies. Mutants: a cloud a chunk; a round's own dust thrown with the bricks; bricks that
+    /// start in the wall or leave by the front. Fixture: a burst's breach and a round's hole through the
+    /// shipped brick wall.
     #[test]
     fn an_opening_throws_what_it_took_as_one() {
         let kind = shipped_library().get("wall_brick").expect("it is shipped");
-        let breakage = Breakage::new(kind.clone(), 3);
         for (front, back, speed, burst) in [(0.26, 0.7, 12.0, true), (0.05, 0.3, 13.0, false)] {
             let cut = Cut {
                 from: Vec3::new(0.5, 1.5, -0.125),
@@ -152,27 +183,60 @@ mod tests {
                 speed,
                 burst,
             };
-            let mut lost: Vec<Lost> = Vec::new();
             let mut took = 0.0;
+            let mut broke = Vec::new();
             for (c, block) in kind.layout.blocks.iter().enumerate() {
                 let centroid = kind.baked_centroid(c);
                 let hole = cut.hole(centroid).expect("it opens");
-                let Some(of_it) = hole.solid(centroid).takes(block, &[]) else {
-                    continue;
-                };
-                took += of_it.1 - hole.crushed(centroid, block).map_or(0.0, |(_, m3)| m3);
-                let broke = Broke::Hole(c, hole, of_it);
-                lost.extend(Lost::of(&broke, &breakage).map(|(_, lost)| lost));
+                if let Some(of_it) = hole.solid(centroid).takes(block, &[]) {
+                    took += of_it.1 - hole.crushed(centroid, block).map_or(0.0, |(_, m3)| m3);
+                    broke.push(Broke::Hole(c, hole, of_it));
+                }
             }
-            assert!(lost.len() > 1, "the fixture crosses chunks");
-            let all = (lost.into_iter())
-                .reduce(|all, lost| all.with(&lost).expect("one opening's"))
-                .expect("it took something")
-                .out;
-            assert!((all.m3 / took - 1.0).abs() < 1e-3, "{} of {took}", all.m3);
-            assert!((all.velocity - Vec3::Z * speed).length() < 0.01 * speed);
-            assert!((all.at.z - cut.to.z).abs() < 0.01, "{} at its back", all.at);
-            assert!(all.at.distance(cut.to) < back, "{} in it", all.at);
+            assert!(broke.len() > 1, "the fixture crosses chunks");
+            let thrown = |age_ticks: f64| {
+                let mut world = World::new();
+                world.init_resource::<Messages<BreakShown>>();
+                world.init_resource::<Messages<CameLoose>>();
+                world.init_resource::<Told>();
+                world.add_observer(|out: On<ThrownOut>, mut told: ResMut<Told>| told.0.push(*out));
+                let breakage = Breakage::new(kind.clone(), 3);
+                let construction = world.spawn((breakage, Transform::IDENTITY)).id();
+                for broke in broke.clone() {
+                    world.write_message(BreakShown {
+                        construction,
+                        broke,
+                        age_ticks,
+                    });
+                }
+                world.run_system_once(throw).expect("it runs");
+                let units: Vec<CameLoose> = world
+                    .resource_mut::<Messages<CameLoose>>()
+                    .drain()
+                    .collect();
+                (units, std::mem::take(&mut world.resource_mut::<Told>().0))
+            };
+            let (units, clouds) = thrown(0.0);
+            let [cloud] = clouds[..] else {
+                panic!("one cloud an opening: {clouds:?}");
+            };
+            assert!((cloud.m3 / took - 1.0).abs() < 1e-3, "{cloud:?} of {took}");
+            assert!((cloud.velocity - Vec3::Z * speed).length() < 0.01 * speed);
+            assert!(
+                (cloud.at.z - cut.to.z).abs() < 0.01,
+                "{cloud:?} at its back"
+            );
+            assert!(cloud.at.distance(cut.to) < back, "{cloud:?} in it");
+            assert!(!cloud.chips, "bricks are no splinters");
+            let loose: f32 = units.iter().map(|units| units.m3).sum();
+            assert!((loose / took - 1.0).abs() < 1e-3, "{loose} of {took}");
+            for units in &units {
+                let clear = units.at.z - units.reach - cut.to.z;
+                assert!(clear > -0.01, "{units:?} starts in the wall");
+                assert!(units.velocity.z > 0.0, "{units:?}");
+            }
+            let (units, clouds) = thrown(1e6);
+            assert!(units.is_empty() && clouds.is_empty());
         }
     }
 }
