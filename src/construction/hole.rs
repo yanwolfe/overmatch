@@ -25,7 +25,7 @@ use super::fracture::{Block, opening, plane_axes};
 
 /// Resolution: how far an opening square to its wall goes on past the faces it opens, m: over the
 /// millimetre its ends are kept to and the facets of a bake.
-const PAST_M: f64 = 5e-3;
+pub(crate) const PAST_M: f64 = 5e-3;
 
 /// Resolution: the least stretch of a line, m, that a hole takes or leaves: a hole is kept to the
 /// millimetre, so a thinner one is rounding.

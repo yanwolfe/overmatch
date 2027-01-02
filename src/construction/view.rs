@@ -84,7 +84,7 @@ use super::breakage::{
 };
 use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
-use super::hole::{self, Hole, Made, Solid};
+use super::hole::{self, Hole, Made, PAST_M, Solid};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
@@ -3641,26 +3641,36 @@ pub(crate) mod tests {
     }
 
     /// THE SHADER READS THE TABLE AS IT IS WRITTEN: its cap on a chunk's holes, by which it sizes its arrays, how
-    /// many records what a chunk is laid of takes, and what says that a hole takes the coat alone. Another of the
-    /// first two reads holes and planes from the wrong records, of the last cuts chunks that stand whole.
+    /// many records what a chunk is laid of takes, what says that a hole takes the coat alone, and how far before the
+    /// struck face a hole begins. Another of the first two reads holes and planes from the wrong records, of the third
+    /// cuts chunks that stand whole, of the last draws the struck face wider open than it is.
     #[test]
     fn the_shader_reads_as_many_records_as_are_written() {
         let kind = bare_house();
-        for (file, what, count) in [
-            ("construction_holes", "HOLES_PER_CHUNK", HOLES_PER_CHUNK),
-            ("construction_holes", "COAT_ONLY", COAT_ONLY),
+        for (file, what, value) in [
+            (
+                "construction_holes",
+                "HOLES_PER_CHUNK",
+                format!("u32 = {HOLES_PER_CHUNK}u"),
+            ),
+            (
+                "construction_holes",
+                "COAT_ONLY",
+                format!("u32 = {COAT_ONLY}u"),
+            ),
+            ("construction_holes", "PAST_M", format!("f32 = {PAST_M}")),
             (
                 "construction_torn",
                 "LAID_RECORDS",
-                laid(&kind, 0, Vec3::ZERO).len(),
+                format!("u32 = {}u", laid(&kind, 0, Vec3::ZERO).len()),
             ),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("assets/shaders/{file}.wesl"));
             let shader = std::fs::read_to_string(path).expect("the shader");
             assert!(
-                shader.contains(&format!("const {what}: u32 = {count}u;")),
-                "{file}: {what} is not {count}"
+                shader.contains(&format!("const {what}: {value};")),
+                "{file}: {what} is not {value}"
             );
         }
     }

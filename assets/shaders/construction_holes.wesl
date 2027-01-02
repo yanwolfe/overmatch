@@ -78,6 +78,9 @@ const THROWN: u32 = 2u;
 // Added to that, where it is no hole of this chunk's, which stands whole there and only loses its coat.
 const COAT_ONLY: u32 = 3u;
 
+// How far before the face it opens a burst's begins, m; a round's begins its front's radius before it, and no less.
+const PAST_M: f32 = 0.005;
+
 // A hole, as the table holds it.
 struct Solid {
     start: vec3<f32>,
@@ -207,10 +210,8 @@ fn thrown_from(hole: Solid, crushed: bool, place: vec3<f32>) -> f32 {
     return select(-1e30, hole.flares + surface.broken_m * noise_at(place.xy / (2.0 * surface.broken_m)).x, crushed);
 }
 
-// What the hole throws out of `row` (`given`).
-fn thrown(hole: Solid, across: Across, laid: Laid, size: vec2<f32>, row: vec2<i32>) -> Given {
-    // It leaves whole, as much of it as the hole is wide at its middle: where the hole widens, the steps of the
-    // rows then lie as far inside its edge as outside.
+// What the hole throws out of `row` (`given`), beside its bore where that was `crushed`.
+fn thrown(hole: Solid, crushed: bool, across: Across, laid: Laid, size: vec2<f32>, row: vec2<i32>) -> Given {
     let line = vec3(0.0, (vec2<f32>(row) + 0.5) * size) - across.start;
     // Where on it the hole's axis is nearest.
     let along_row = across.axis.x;
@@ -222,7 +223,16 @@ fn thrown(hole: Solid, across: Across, laid: Laid, size: vec2<f32>, row: vec2<i3
     if along < -0.5 * size.y || along > hole.length + size.y {
         return NOTHING;
     }
-    let radius = radius_of(hole, along);
+    // It leaves whole, as much of it as the hole is wide at its middle: where the hole widens, the steps of the
+    // rows then lie as far inside its edge as outside. The struck row goes by its face, for what the hole's front
+    // lets through is all that gets through.
+    let half_row = 0.5 * size.y * abs(across.axis.z);
+    let face = select(max(hole.front, PAST_M), PAST_M, hole.sort == THROWN) * abs(across.axis.z);
+    let struck = line.z * sign(across.axis.z) - 0.5 * size.y <= face + ON_SURFACE_M;
+    let radius = radius_of(hole, along - select(0.0, half_row, struck));
+    if crushed && radius <= hole.front {
+        return NOTHING;
+    }
     let long = longer(laid, radius);
     let beside = long * long * max(dot(to, to) - along * along, 0.0);
     if beside >= radius * radius {
@@ -345,7 +355,7 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
             }
             if !crushed || hole.slope > 0.0 {
                 let across = Across(place_of(laid, hole.start), way_of(laid, hole.axis));
-                let goes = thrown(hole, across, laid, size, row);
+                let goes = thrown(hole, crushed, across, laid, size, row);
                 let span = edge_at(laid, goes, here.yz);
                 let rate = dot(d, hole.axis);
                 let begins = thrown_from(hole, crushed, here);
