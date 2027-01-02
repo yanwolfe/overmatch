@@ -336,6 +336,7 @@ look_table! { pub(crate) ConstructionHoles {
     broken_m: f32 => positive,
     chipped_m: f32 => nonnegative,
     bedded_share: f32 => fraction,
+    bed_steep: f32 => fraction,
     unit_apart: f32 => fraction,
     chips: f32 => fraction,
     chip_m: f32 => positive,

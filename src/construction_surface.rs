@@ -472,6 +472,9 @@ pub(crate) struct SurfaceParams {
     pub stripped: f32,
     pub splinter_strays: f32,
     pub splinter_strays_m: f32,
+    pub bed_steep: f32,
+    pub grains_per_m: Vec3,
+    pub grains: Vec3,
     pub coat_soil: Vec3,
     pub coat_damp: Vec3,
     pub coat_splash: Vec3,
@@ -496,6 +499,7 @@ impl SurfaceParams {
         let coat_look = crate::vfx::construction_coat();
         let hole_look = crate::vfx::construction_holes();
         let mend_look = crate::vfx::construction_mends();
+        let (grains_per_m, grains) = crate::construction::view::crumbs::grains();
         let (layers, washes) = laid_out(palette());
         Self {
             twig_cutoff: 0.0,
@@ -556,6 +560,9 @@ impl SurfaceParams {
             stripped: hole_look.stripped,
             splinter_strays: hole_look.splinter_strays,
             splinter_strays_m: hole_look.splinter_strays_m,
+            bed_steep: hole_look.bed_steep,
+            grains_per_m,
+            grains,
             coat_soil: coat_look.soil_linear,
             coat_damp: coat_look.damp_linear,
             coat_splash: coat_look.splash_linear,

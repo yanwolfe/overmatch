@@ -81,6 +81,7 @@
         broken_m: (0.022, Taste("a hole's edge: how far a broken brick's end juts out and in, either way")),
         chipped_m: (0.004, Taste("a hole's edge: and the end of one beside which a whole one came out, chipped alone")),
         bedded_share: (0.58, Taste("a hole's edge: the share of a bared joint that mortar still covers")),
+        bed_steep: (0.25, Taste("a hole's edge: how steep the lumps stand in which mortar tears off a bed, a hand and a finger wide, their height over their width")),
         unit_apart: (0.18, Taste("a hole's edge: how far the light and the dark bricks in it lie apart, either way, a share of the light they throw back")),
         chips: (0.3, Taste("a hole's edge: how far what a round crushed breaks off to either side of an even bore, a share of its radius; also how far a broken bit leans")),
         chip_m: (0.02, Taste("a hole's edge: how large such a bit is")),

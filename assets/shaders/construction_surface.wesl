@@ -306,8 +306,8 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         if walled || bared {
             pbr_input.diffuse_occlusion = vec3(1.0);
             if of_units(laid) {
-                let fired = mix(pbr_input.material.base_color.rgb, laid.core, torn.core) * torn.light;
-                pbr_input.material.base_color = vec4(mix(fired, mortar.rgb, torn.mortar), 1.0);
+                let fired = mix(pbr_input.material.base_color.rgb, laid.core * torn.grain, torn.core) * torn.light;
+                pbr_input.material.base_color = vec4(mix(fired, mortar.rgb * torn.grain, torn.mortar), 1.0);
             } else {
                 let grain = select(wall_place.xy + wall_place.xz * vec2(0.0, 1.0), wall_grain, walled);
                 let split = split_wood(laid.core, grain, footprint);

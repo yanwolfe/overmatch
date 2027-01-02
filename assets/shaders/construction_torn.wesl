@@ -120,6 +120,31 @@ fn stripped(laid: Laid, at: vec3<f32>, struck: f32) -> bool {
     return struck < surface.stripped * (0.5 + 0.35 * wide + 0.25 * fine);
 }
 
+// `place` along the two axes that a side facing `way` runs along: the run or, on an end, the depth first.
+fn on_side(place: vec3<f32>, way: vec3<f32>) -> vec2<f32> {
+    let side = abs(way);
+    return select(select(place.xy, place.xz, side.y > side.z), place.zy, side.x > max(side.y, side.z));
+}
+
+// How a bared side facing `way` leans at `place`, to one unit along `way`: mortar tears off in lumps.
+fn lumps_on(place: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
+    let side = abs(way);
+    let at = on_side(place, way);
+    let sizes = surface.grains_per_m;
+    let lean = -surface.bed_steep * (noise_at(at * sizes.x).yz + noise_at(at * sizes.y + 3.1).yz);
+    let level = select(vec3(lean, 0.0), vec3(lean.x, 0.0, lean.y), side.y > side.z);
+    return select(level, vec3(0.0, lean.y, lean.x), side.x > max(side.y, side.z));
+}
+
+// What the light of a bared side is multiplied by `at` a place on it: grained in three sizes, each until a pixel,
+// `footprint` m wide, spans it.
+fn grained(at: vec2<f32>, footprint: f32) -> f32 {
+    let sizes = surface.grains_per_m;
+    let shown = 1.0 - smoothstep(vec3(0.25), vec3(0.75), footprint * sizes);
+    let grains = vec3(noise_at(at * sizes.x).x, noise_at(at * sizes.y + 7.7).x, noise_at(at * sizes.z + 17.0).x);
+    return max(1.0 + dot(surface.grains * shown, grains), 0.0);
+}
+
 // How matter shows where it gave.
 struct Torn {
     // The place on the picture of its own face to show, m along the run and up.
@@ -129,6 +154,8 @@ struct Torn {
     mortar: f32,
     // What its light is multiplied by: no two units were fired alike.
     light: f32,
+    // And that of its core and its mortar, of which there is no picture.
+    grain: f32,
 }
 
 // The share of a bared joint that mortar still covers `at` a place along it, m: in patches as large as a unit is
@@ -160,9 +187,10 @@ fn torn_at(laid: Laid, place: vec3<f32>, way: vec3<f32>, crushed: bool, joint_m:
     let blur = max(footprint, 1e-4);
     let at_joint = 1.0 - smoothstep(vec3(0.5 * joint_m - blur), vec3(0.5 * joint_m + blur), from_joint);
     let side = abs(way);
-    // What is left of its bed on a unit that came out whole, along the two axes that the side runs along.
-    let on_side = select(select(place.xy, place.xz, side.y > side.z), place.zy, side.x > max(side.y, side.z));
-    let bedded = bedded_at(laid, on_side + own);
+    let at = on_side(place, way);
+    torn.grain = grained(at, footprint);
+    // What is left of its bed on a unit that came out whole.
+    let bedded = bedded_at(laid, at + own);
     if crushed {
         torn.picture = middle.xy + 0.5 * off.zy;
         torn.core = 1.0;

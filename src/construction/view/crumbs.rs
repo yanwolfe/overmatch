@@ -1635,6 +1635,12 @@ fn drive(
     rubble.lay_bare();
 }
 
+/// The sizes that the tone of broken masonry varies in, a metre, and how far each darkens or lightens it.
+pub(crate) fn grains() -> (Vec3, Vec3) {
+    let look = matter::look();
+    (look.grains_per_m, look.grains)
+}
+
 /// Small rubble, on every root that draws. Beside the constructions' own view, which a headless
 /// track fixture mounts without it.
 pub(crate) fn plugin(app: &mut App) {

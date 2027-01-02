@@ -30,7 +30,7 @@ import constants::MATERIAL_BIND_GROUP;
 
 import bevy_pbr::render::{mesh_functions, mesh_view_bindings::view};
 import super::construction_bindings::surface;
-import super::construction_torn::{edge_at, given, Given, Laid, LAID_RECORDS, of_units, place_of, row_size, strips_at, way_of};
+import super::construction_torn::{edge_at, given, Given, Laid, LAID_RECORDS, lumps_on, of_units, place_of, row_size, strips_at, way_of};
 import super::noise::noise_at;
 
 @group(MATERIAL_BIND_GROUP) @binding(105) var<storage, read> hole_table: array<vec4<f32>>;
@@ -136,13 +136,14 @@ fn floored(hole: Solid, laid: Laid, off: vec3<f32>) -> f32 {
         return hole.length;
     }
     let chips = noise_at(bits_at(laid, off, min(hole.front, hole.length))).x;
-    let even = hole.length * (1.0 + surface.chips * chips);
-    if of_units(laid) {
-        return even;
-    }
-    // A splinter comes up to the face at both its ends: a third deeper in the middle, it takes as much.
-    let out = way_of(laid, off).x / (longer(laid, hole.front) * hole.front);
-    return even * 4.0 / 3.0 * max(1.0 - out * out, 0.0);
+    return hole.length * (1.0 + surface.chips * chips);
+}
+
+// The same `at` a place along a splinter torn out over `span`: it comes up to the face at both its ends, and half as
+// deep again in the middle it takes as much.
+fn torn_to(hole: Solid, laid: Laid, off: vec3<f32>, at: f32, span: vec2<f32>) -> f32 {
+    let out = (2.0 * at - span.x - span.y) / max(span.y - span.x, ON_SURFACE_M);
+    return floored(hole, laid, off) * 1.5 * max(1.0 - out * out, 0.0);
 }
 
 // Whether the crushed bore holds `p`.
@@ -316,6 +317,8 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
     // What the ray met last: an end or a side of a row, or the wall of a crushed bore.
     var met = vec3(0.0);
     var by = HOLES_PER_CHUNK;
+    // Whether that was where what a round crushed ends and the rest was thrown, or what closes a pit.
+    var on_floor = false;
     var gave = NOTHING;
     for (var rows = 0u; rows < ROWS && t < out; rows++) {
         let inside = t + ON_SURFACE_M;
@@ -334,6 +337,7 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
                 if ends > to {
                     to = ends;
                     by = k;
+                    on_floor = false;
                 }
             }
             if !crushed || hole.slope > 0.0 {
@@ -345,7 +349,7 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
                 let inner = p + inside * d - hole.start;
                 let deep = dot(inner, hole.axis);
                 let off = inner - deep * hole.axis;
-                let closed = hole.sort == BLIND && deep > floored(hole, laid, off);
+                let closed = hole.sort == BLIND && deep > torn_to(hole, laid, off, here.x, span);
                 if here.x > span.x && here.x < span.y && deep > begins && !closed {
                     // Its end, where the even one is met, then where the uneven one is there.
                     var ends = 1e30;
@@ -357,8 +361,13 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
                     // Toward the face the round came by, what it did not throw; the other way, what closes it.
                     var floors = select(1e30, inside + (begins - deep) / min(rate, -PARALLEL), rate < -PARALLEL);
                     if hole.sort == BLIND && rate > PARALLEL {
-                        let there = off + (hole.length - deep) / rate * (d - rate * hole.axis);
-                        floors = inside + max(floored(hole, laid, there) - deep, 0.0) / rate;
+                        // Where an even floor is met, then where the uneven one is there.
+                        var on = (hole.length - deep) / rate;
+                        for (var look = 0u; look < 2u; look++) {
+                            let there = off + on * (d - rate * hole.axis);
+                            on = max(torn_to(hole, laid, there, here.x + on * way.x, span) - deep, 0.0) / rate;
+                        }
+                        floors = inside + on;
                     }
                     let leaves = min(min(ends, floors), min(sides.x, sides.y));
                     if leaves > to {
@@ -369,8 +378,8 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
                             met = vec3(-sign(way.x), 0.0, 0.0);
                             gave = goes;
                         } else if floors <= leaves {
-                            met = way_of(laid, hole.axis);
                             by = k;
+                            on_floor = true;
                         } else if sides.x < sides.y {
                             met = vec3(0.0, -sign(way.y), 0.0);
                         } else {
@@ -410,14 +419,17 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
         let hole = solid_at(cut + 3u * by);
         let along = dot(leave - hole.start, hole.axis);
         let off = leave - hole.start - along * hole.axis;
-        let on_side = crushes(hole, laid, size) && length(off) > chipped(hole, off, along) - 2.0 * ON_SURFACE_M;
+        let beside = !on_floor && length(off) > chipped(hole, off, along) - 2.0 * ON_SURFACE_M;
         let floor_way = select(-hole.axis, hole.axis, hole.sort != BLIND);
-        let even = select(floor_way, -off / max(length(off), PARALLEL), on_side && along < hole.flares + surface.broken_m);
+        let even = select(floor_way, -off / max(length(off), PARALLEL), beside);
         // Each bit broke its own way, and a strip along its grain.
         let bit = bits_at(laid, leave, surface.chip_m);
         let along_it = select(0.0, noise_at(bit + 7.3).x, of_units(laid));
         let tilt = vec3(along_it, noise_at(bit).x, noise_at(bit + 3.7).x);
         met = normalize(way_of(laid, even) + surface.chips * tilt);
+    }
+    if of_units(laid) {
+        met = normalize(met + lumps_on(place + t * way, met));
     }
     let normal = met.x * laid.run.xyz + met.y * laid.up.xyz + met.z * laid.into.xyz;
     hit.at = (mesh_functions::get_world_from_local(instance_index) * vec4(leave, 1.0)).xyz;

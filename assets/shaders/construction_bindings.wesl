@@ -114,6 +114,10 @@ struct SurfaceParams {
     stripped: f32,
     splinter_strays: f32,
     splinter_strays_m: f32,
+    bed_steep: f32,
+    // The sizes the tone of broken masonry varies in, a metre, and how far each goes (`crumbs.ron`).
+    grains_per_m: vec3<f32>,
+    grains: vec3<f32>,
     coat_soil: vec3<f32>,
     coat_damp: vec3<f32>,
     coat_splash: vec3<f32>,
