@@ -1,0 +1,191 @@
+name: Look (never merged)
+on:
+  push:
+    branches: [try/look-bricks-after4]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [tests]
+    name: check (${{ matrix.task }})
+    steps:
+      # LFS on R2 via committed `.lfsconfig` (RO). checkout `lfs: true` ignores
+      # `.lfsconfig` and still hits GitHub — so pull after checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2
+
+      # One entry, read by every job that compiles on this OS: `shared-key` replaces the job id
+      # rust-cache otherwise puts in the key. The clippy lane alone saves it, because it alone holds
+      # both halves: what clippy checks (.rmeta) and what the asset tools' tests link (codegen). An
+      # entry with one half leaves the other to be compiled in every run. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ matrix.task == 'clippy' && github.ref == 'refs/heads/main' }}
+
+      # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
+      # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
+      # against the committed Cargo.lock, so CI is reproducible and fails loudly if
+      # the lockfile drifts from Cargo.toml.
+      # One feature variant: lightyear compiles unconditionally (the PVP client is the product), and
+      # `--all-targets` covers every bin whose required features are on. `dev_ui` (both sandbox
+      # bins, bevy_egui) is named here because cargo SKIPS a bin whose `required-features` are off —
+      # without it those bins were never linted. An additive feature: the game library plus the
+      # developer tools and their optional dependencies.
+      # The retired `--no-default-features` pair proved the sim didn't depend on netcode; that guard
+      # now lives in `src/net/tests/net_boundary.rs` (a source scan) + `src/headless_test.rs`
+      # (boots the sim with no netcode mounted) — no second full build required.
+      # `--workspace`: the game and the asset tools (`tools/`), one feature set, so the game library
+      # compiles once for both.
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
+
+      # The bakes' determinism and invariants. They link the game library, which the game's own tests
+      # do not: in this lane its compile (8 min, MEASURED, run 52796386944) runs beside theirs.
+      - name: The asset tools' tests
+        if: matrix.task == 'clippy'
+        run: cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+
+      # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
+      # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
+      # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
+      - name: Far-shape measure
+        if: matrix.task == 'tests'
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check numpy
+          python3 scripts/lod/test_refusals.py
+
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone: every script
+      # that ends in `drawn.main`.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: for script in $(grep -l 'drawn\.main(' scripts/prop/*.py); do python3 "$script" --check || exit 1; done
+
+      # Clippy's feature set, so the dependencies are compiled once for both lanes.
+      - name: Tests
+        if: matrix.task == 'tests'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export OUT="$RUNNER_TEMP/look"; mkdir -p "$OUT"
+          game() {
+            local i="$RUNNER_TEMP/game.index" k a; cp "$(git rev-parse --git-path index)" "$i"
+            for a in src assets vendor .cargo Cargo.toml Cargo.lock build.rs rust-toolchain.toml; do GIT_INDEX_FILE=$i git add -A -- "$a" 2>/dev/null || true; done
+            k=$({ GIT_INDEX_FILE=$i git ls-files -s -- src assets vendor .cargo Cargo.toml Cargo.lock build.rs rust-toolchain.toml; echo "$*"; } | sha256sum | cut -c1-24)
+            a=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=game-$k&per_page=5" --jq '[.artifacts[]|select((.expired|not) and .workflow_run.head_repository_id==.workflow_run.repository_id)][0].id // empty' || true)
+            if [ -n "$a" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$a/zip" > "$RUNNER_TEMP/game.zip" && mkdir -p target/debug && unzip -o -q "$RUNNER_TEMP/game.zip" -d target/debug; then chmod +x target/debug/overmatch; echo "LOOK the game is the one built before for these sources"; return 0; fi
+            command cargo "$@" || return 1
+            mkdir -p "$RUNNER_TEMP/game"; cp target/debug/overmatch "$RUNNER_TEMP/game/"; echo "GAME_KEY=$k" >> "$GITHUB_ENV"
+          }
+          cargo() { case " $* " in *" --release "*|*" --profile"*|*" --bin overmatch-server "*|*sandbox*) command cargo "$@";; " build "*" --bin overmatch "*) game "$@";; *) command cargo "$@";; esac; }
+          # Bricks that come to lie on each other, and broken edges without dots: a village house felled, driven into, and hit by one round (the game's environment destruction, game state only).
+          set +e
+          export BEVY_ASSET_ROOT="$PWD" OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 OVERMATCH_CONFIG_DIR="$RUNNER_TEMP/config"; mkdir -p "$OVERMATCH_CONFIG_DIR"
+          python3 picloose/hook.py && cp picloose/probe_fell.rs src/ || { echo "LOOK hook failed"; exit 1; }
+          cargo build --locked --workspace --features dev_ui --bin overmatch > "$OUT/build.log" 2>&1 || { grep -aE -A8 '^error' "$OUT/build.log" | head -80 | sed 's/^/LOOK /'; exit 1; }
+          echo "LOOK built"
+          python3 -m pip install --quiet --disable-pip-version-check pillow
+          cat > "$RUNNER_TEMP/plans.py" <<'PY'
+          """Writes the capture plans: <out folder>."""
+          import json, math, pathlib, sys
+          from PIL import Image
+          out = pathlib.Path(sys.argv[1])
+          level = json.load(open("assets/maps/hreblyn/level.json"))
+          picture = Image.open("assets/maps/hreblyn/terrain_height.png"); decode = level["terrain"]["heightmap"]
+          half, scale = decode["world_extent_xz"]["maximum"][0], decode["height_decode"]["scale_m"]
+          def ground(x, z):
+              at = [round((v + half) / (2 * half) * (picture.width - 1)) for v in (x, z)]
+              return picture.getpixel(tuple(at)) / 65535 * scale
+          def placed(one):
+              x, _, z = one["translation"]; yaw = 2 * math.atan2(one["rotation"][1], one["rotation"][3])
+              return x, z, yaw
+          # The house: its west wall's two wide piers, a metre and a half each, 25 cm of brick.
+          X, Z, yaw = placed(next(o for o in level["instances"] if o["id"] == "house_0034"))
+          def world(p):
+              a, up, b = p
+              return (round(X + a * math.cos(yaw) + b * math.sin(yaw), 3), round(ground(X, Z) + up, 3), round(Z - a * math.sin(yaw) + b * math.cos(yaw), 3))
+          def house(name, round_, at, eye, look, times):
+              (out / f"{name}.ron").write_text(f"""(frames: (out: "{out}/{name}.png", scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.1, size: (1440, 810), at: {times},
+            camera: Pose(eye: {world(eye)}, look: {world(look)})), scene: (sky: "grey_noon"),
+            wall: (house: "house_0034", shots: [Round(round: "{round_}", at: 2.0, aim: (at: {at}, toward: (1.0, 0.0, 0.0)))]))\n""")
+          spot = (-2.0, 1.2, -2.25)
+          house("crack", "88mm_HE", spot, (-7.6, 1.9, -4.6), (-4.2, 1.5, -2.25), [2.2, 3.0, 5.0])
+          house("cracknear", "88mm_HE", spot, (-5.3, 1.7, -4.4), (-4.2, 1.5, -3.6), [3.0, 5.0])
+          house("floor", "88mm_HE", spot, (-3.9, 1.9, -4.3), (-0.6, 0.4, -1.9), [2.2, 2.4, 5.0])
+          house("floornear", "88mm_HE", spot, (-2.4, 1.3, -3.6), (-1.2, 0.1, -2.2), [5.0, 8.0])
+          def felled(name, at, step, eye, look, keys=""):
+              (out / f"{name}.ron").write_text(f"""(frames: (out: "{out}/{name}.png", scale_factor: 1.0, ui: false, gizmos: false, step_s: {step}, size: (1440, 810), at: {at},
+            camera: Pose(eye: {eye}, look: {look})), keys: [{keys}], scene: (sky: "grey_noon"))\n""")
+          felled("fell", [2.5, 3.0, 3.5, 4.5, 6.0, 10.0], 0.05, (3.0, 42.5, -722.0), (14.0, 38.5, -704.0))
+          felled("gable", [2.2, 2.5, 3.0, 3.5, 10.0], 0.05, (1.0, 39.3, -709.0), (8.0, 39.3, -704.0))
+          felled("driven", [6.4667, 6.6, 6.8667, 7.1333, 7.5333, 9.0], 0.0166667, (11.2, 38.5, -707.5), (8.3, 37.3, -705.5), "(key: KeyW, from: 1.0, to: 13.0)")
+          PY
+          python3 "$RUNNER_TEMP/plans.py" "$OUT"
+          run() { # name, start, more
+            local n=$1 b c=0; b=$(date +%s)
+            env $3 OVERMATCH_START="$2" OVERMATCH_CAPTURE="$OUT/$n.ron" timeout 5400 xvfb-run -a -s "-screen 0 1280x720x24" target/debug/overmatch --offline > "$OUT/$n.log" 2>&1 || c=$?
+            python3 - "$OUT" "$n" <<'PY'
+          import pathlib, sys
+          from PIL import Image
+          for p in sorted(pathlib.Path(sys.argv[1]).glob(sys.argv[2] + "-*.png")):
+              Image.open(p).convert("RGB").save(p.with_suffix(".jpg"), quality=92)
+              if sys.argv[2] not in ("fell", "gable"): p.unlink()
+          PY
+            echo "LOOK $n exit $c after $(($(date +%s)-b)) s, $(ls "$OUT" | grep -c "^$n-.*jpg") pictures"
+            grep -aiE 'panicked|shader.*error|first built in' -A4 "$OUT/$n.log" | head -12 | cut -c1-500 | sed 's/^/LOOK   /'
+          }
+          F="PROBE_FELL=house_0055 PROBE_FELL_AT=2.0"
+          H=-503,44,184
+          run fell "-8,-704.5,90" "$F" & run floor $H ""; wait
+          run driven "-8,-704.5,90" "PROBE_DARK=5.0" & run floornear $H ""; wait
+          true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: ${{ runner.temp }}/look
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GAME_KEY != ''
+        with:
+          name: game-${{ env.GAME_KEY }}
+          path: ${{ runner.temp }}/game
+          retention-days: 2
+          overwrite: true
