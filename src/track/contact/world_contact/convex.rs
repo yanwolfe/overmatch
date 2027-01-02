@@ -125,9 +125,30 @@ impl ClippedFace {
     }
 }
 
+/// `Resolution`: m; how far past the footprint's side a whole triangle stands before it is left out
+/// unclipped. Far over the rounding of its corners and of the points clipping would make from them
+/// (some 1e-5 m), so clipping would have left nothing of it either.
+const CLEAR: f32 = 1e-3;
+
+/// The entry faces of a hull's boundary `triangles` inside `slab`'s envelope.
 pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFace> {
     let mut faces = Vec::new();
-    for &[a, b, c] in triangles {
+    // Most triangles end outside the envelope: only one that is kept allocates.
+    let (mut polygon, mut clipped) = (Vec::new(), Vec::new());
+    'triangles: for &[a, b, c] in triangles {
+        let flat = [a, b, c].map(|p| {
+            let r = p - slab.origin;
+            Vec2::new(r.dot(slab.axis), r.dot(slab.lat))
+        });
+        let low = flat[0].min(flat[1]).min(flat[2]);
+        let high = flat[0].max(flat[1]).max(flat[2]);
+        if low.x > slab.len + CLEAR
+            || high.x < -CLEAR
+            || low.y > slab.lateral.1 + CLEAR
+            || high.y < slab.lateral.0 - CLEAR
+        {
+            continue; // Past one side of the footprint: clipping there leaves nothing.
+        }
         let cross = (b - a).cross(c - a);
         let radial = cross.dot(slab.out);
         if radial >= 0.0 {
@@ -143,25 +164,13 @@ pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFac
             normal.is_finite() && depth.is_finite(),
             "a finite convex entry face must define a finite unit normal and depth plane"
         );
-        let mut polygon: Vec<_> = [a, b, c]
-            .map(|p| {
-                let r = p - slab.origin;
-                Vec3::new(r.dot(slab.axis), r.dot(slab.lat), 1.0)
-            })
-            .into();
-        if signed_area(&polygon) < 0.0 {
-            polygon.reverse();
+        let mut ends = flat.map(|p| p.extend(1.0));
+        if signed_area(&ends) < 0.0 {
+            ends.reverse();
         }
-        // Original triangle edges remain valid half-planes even when clipping creates nearly
-        // coincident vertices. Reconstructing edges from that polygon can cut away real area.
-        let mut planes: Vec<_> = polygon
-            .iter()
-            .zip(polygon.iter().cycle().skip(1))
-            .take(polygon.len())
-            .map(|(a, b)| a.cross(*b))
-            .collect();
         let envelope = [Vec3::Z * slab.reach - depth, depth + Vec3::Z * slab.travel];
-        planes.extend(envelope);
+        polygon.clear();
+        polygon.extend(ends);
         for plane in [
             Vec3::X,
             Vec3::new(-1.0, 0.0, slab.len),
@@ -170,7 +179,11 @@ pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFac
             envelope[0],
             envelope[1],
         ] {
-            polygon = clip(&polygon, plane);
+            clip_into(&polygon, plane, &mut clipped);
+            std::mem::swap(&mut polygon, &mut clipped);
+            if polygon.is_empty() {
+                continue 'triangles;
+            }
         }
         let area = signed_area(&polygon);
         if area == 0.0 {
@@ -179,11 +192,14 @@ pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFac
         if area < 0.0 {
             polygon.reverse();
         }
+        // Original triangle edges remain valid half-planes even when clipping creates nearly
+        // coincident vertices. Reconstructing edges from that polygon can cut away real area.
+        let edges = [0, 1, 2].map(|k| ends[k].cross(ends[(k + 1) % 3]));
         faces.push(ClippedFace {
-            polygon,
+            polygon: polygon.clone(),
             depth,
             normal,
-            planes,
+            planes: edges.into_iter().chain(envelope).collect(),
         });
     }
     faces
@@ -1284,6 +1300,41 @@ mod tests {
             clip_faces(&triangles, &slab).is_empty(),
             "surface beyond free travel"
         );
+    }
+
+    /// The belt stands on a piece that reaches under the shoe from one side only. Mutants: a side's
+    /// test turned round, or read off another side's bound, leaves that face out.
+    #[test]
+    fn a_face_across_any_side_of_the_footprint_is_read() {
+        // Fixture: a footprint with four different sides, and a level face 4 cm wide.
+        let slab = Slab {
+            origin: Vec3::new(3.0, 0.0, -2.0),
+            axis: Vec3::X,
+            lat: Vec3::Z,
+            out: Vec3::NEG_Y,
+            len: 0.2,
+            lateral: (-0.3, 0.4),
+            face: 0.0,
+            reach: 0.5,
+            travel: 0.1,
+        };
+        let sides = [
+            (Vec3::new(0.0, 0.0, 0.1), Vec3::NEG_X),
+            (Vec3::new(slab.len, 0.0, 0.1), Vec3::X),
+            (Vec3::new(0.1, 0.0, slab.lateral.0), Vec3::NEG_Z),
+            (Vec3::new(0.1, 0.0, slab.lateral.1), Vec3::Z),
+        ];
+        for (side, beyond) in sides {
+            for (past, read) in [(0.0, 1), (0.05, 0)] {
+                let face = [(-0.02, -0.02), (0.0, 0.02), (0.02, -0.02)]
+                    .map(|(x, z)| slab.origin + side + beyond * past + Vec3::new(x, 0.0, z));
+                assert_eq!(
+                    clip_faces(&[face], &slab).len(),
+                    read,
+                    "{past} m past {side}"
+                );
+            }
+        }
     }
 
     /// Fixture: 512 shipped construction chunks, smallest first, rotated and scattered under one

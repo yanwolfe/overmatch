@@ -215,7 +215,7 @@ impl ConstructionKind {
             equilibrium,
         } = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
-        let kind = Self {
+        Ok(Self {
             hulls,
             element_hulls,
             dressing: OnceLock::new(),
@@ -230,9 +230,7 @@ impl ConstructionKind {
             parts,
             equilibrium,
             carry: Asked::default(),
-        };
-        view::refuse_folds(&kind)?;
-        Ok(kind)
+        })
     }
 
     /// The centroid law chunk `c` was baked with, whole, however its site foots it: what its holes are
@@ -351,9 +349,10 @@ impl ConstructionKind {
 }
 
 /// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, against the shipped
-/// substances and attachment kinds, at its authored size, and whether its joints hold it
-/// ([`ConstructionKind::carry`]): what the bake runs on each asset before it writes it, so a refusal
-/// stops there in the game's own words.
+/// substances and attachment kinds, at its authored size, and what follows from the shipped files alone and
+/// is too dear for every load: whether its joints hold it ([`ConstructionKind::carry`]), and that no break
+/// folds a face its relief draws ([`view::refuse_folds`]). The bake runs it on each asset before it writes
+/// it, so a refusal stops there in the game's own words.
 pub fn admit(id: &str, text: &str) -> Result<(), String> {
     admitted(id, text).map(drop)
 }
@@ -366,6 +365,7 @@ fn admitted(id: &str, text: &str) -> Result<ConstructionKind, String> {
         Attachments::shipped_static(),
     )?;
     kind.carried()?;
+    view::refuse_folds(&kind)?;
     Ok(kind)
 }
 
@@ -412,7 +412,7 @@ pub fn admit_halves(id: &str, text: &str, halves: &str) -> Result<(), String> {
 pub(crate) struct ConstructionLibrary {
     kinds: BTreeMap<String, Arc<ConstructionKind>>,
     /// The texts the kinds were read from, in id order, for the map's content digest.
-    texts: Vec<String>,
+    texts: Vec<Arc<str>>,
 }
 
 impl ConstructionLibrary {
@@ -430,7 +430,7 @@ impl ConstructionLibrary {
                 ConstructionKind::resolve(id, &text, registry, attachments).unwrap_or_else(|err| {
                     panic!("construction: {}: {err}; {BAKE_AGAIN}", path.display())
                 });
-            library.texts.push(text);
+            library.texts.push(text.into());
             library.kinds.insert(id.to_owned(), Arc::new(kind));
         }
         library
@@ -472,7 +472,7 @@ impl ConstructionLibrary {
 
     /// The bytes of every file the library was read from, in id order.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &[u8]> {
-        self.texts.iter().map(String::as_bytes)
+        self.texts.iter().map(|text| text.as_bytes())
     }
 }
 

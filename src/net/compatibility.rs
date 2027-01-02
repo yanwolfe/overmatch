@@ -86,7 +86,7 @@ impl Compatibility {
                 version: super::CLIENT_VERSION.to_owned(),
                 wire: PROTOCOL_FINGERPRINT,
                 content: [
-                    ("map", crate::map::content_digest(&root)),
+                    ("map", crate::map::shipped().digest),
                     ("materials", bytes_digest(crate::substances::MATERIALS_RON)),
                     (
                         "tank",
@@ -548,7 +548,7 @@ mod tests {
                 .get(key)
                 .unwrap_or_else(|| panic!("the record states `{key}`"))
         };
-        assert_eq!(stated("map"), crate::map::content_digest(&root));
+        assert_eq!(stated("map"), crate::map::shipped().digest);
         assert_eq!(
             stated("tank"),
             tank_digest(
