@@ -54,8 +54,8 @@
 //!   `ui` hides every UI node, which removes the UI's extraction and drawing but not its layout
 //!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
 //!   free feature. Never part of a shipped measurement: the picture changes.
-//!   `inset_half`, `inset_bloom` price the pen cam corner's parts while it shows
-//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size, no bloom on its camera.
+//!   `inset_half` prices the pen cam corner's pixels while it shows
+//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size.
 //!   `terrain_patches`, `terrain_furrows`, `terrain_churned`, `terrain_wet` and `terrain_snow` each take one
 //!   of the laws of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
@@ -94,7 +94,6 @@ use bevy::render::view::RetainedViewEntity;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use serde_json::json;
 
-use crate::render_policy::CameraProfile;
 use crate::terrain_blend::TerrainAblate;
 use crate::trace::{JsonlSink, role_path};
 
@@ -114,7 +113,6 @@ pub(crate) struct Ablate {
     tank_casters: bool,
     /// The pen cam inset's target at half size.
     pub(crate) inset_half: bool,
-    inset_bloom: bool,
     /// The terrain material's shader-def levers; read when `world` builds the material.
     pub(crate) terrain: TerrainAblate,
     /// Four tufts for each of the map's.
@@ -122,7 +120,7 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 16] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
@@ -133,7 +131,6 @@ static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     }),
     ("tank-casters", |ablate| ablate.tank_casters = true),
     ("inset_half", |ablate| ablate.inset_half = true),
-    ("inset_bloom", |ablate| ablate.inset_bloom = true),
     ("terrain_patches", |ablate| ablate.terrain.patches = true),
     ("terrain_furrows", |ablate| ablate.terrain.furrows = true),
     ("terrain_churned", |ablate| ablate.terrain.churned = true),
@@ -349,23 +346,11 @@ fn ablation_instruments(app: &mut App) {
 fn ablate_camera_features(
     mut commands: Commands,
     ablate: Res<Ablate>,
-    cameras: Query<
-        (
-            Entity,
-            Has<Bloom>,
-            Has<DepthPrepass>,
-            Option<&CameraProfile>,
-        ),
-        With<Camera3d>,
-    >,
+    cameras: Query<(Entity, Has<Bloom>, Has<DepthPrepass>), With<Camera3d>>,
 ) {
-    for (camera, bloom, depth_prepass, profile) in &cameras {
+    for (camera, bloom, depth_prepass) in &cameras {
         if ablate.bloom && bloom {
             commands.entity(camera).remove::<Bloom>();
-        }
-        if ablate.inset_bloom && bloom && matches!(profile, Some(CameraProfile::PenCamInset)) {
-            commands.entity(camera).remove::<Bloom>();
-            info!("render_cost: inset_bloom: bloom removed from the pen cam inset camera {camera}");
         }
         if ablate.depth_prepass && depth_prepass {
             commands.entity(camera).remove::<DepthPrepass>();

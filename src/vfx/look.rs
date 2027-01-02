@@ -229,10 +229,8 @@ pub(super) fn trail() -> &'static TrailLook {
 }
 
 look_table! { pub(crate) DiagramLook {
-    lead_m: f32 => nonnegative,
     run_out_m: f32 => nonnegative,
     reach_calibres: f32 => positive,
-    line_floor: f32 => fraction,
 }}
 pub(crate) fn diagram() -> &'static DiagramLook {
     &load().diagram
@@ -459,10 +457,8 @@ mod tests {
     fn presentation_is_required_and_checked_before_play() {
         parse(DATA).unwrap();
         for field in [
-            "lead_m",
             "run_out_m",
             "reach_calibres",
-            "line_floor",
             "half_width_m",
             "standoff_m",
             "color_srgb",

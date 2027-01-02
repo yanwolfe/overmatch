@@ -131,10 +131,8 @@
         rise_mps: (0.15, Taste("dust over broken masonry: ASSUMED rise (m/s): under a hand's width a second, so it stays by the ground")),
     ),
     diagram: (
-        lead_m: (1.5, Taste("damage-model diagram: ASSUMED metres of incoming line before contact")),
         run_out_m: (1.5, Taste("damage-model diagram: ASSUMED metres of outgoing line beyond the tank")),
         reach_calibres: (20.0, Taste("damage-model diagram: ASSUMED framing reach in calibres")),
-        line_floor: (0.35, Taste("damage-model diagram: ASSUMED minimum line brightness for legibility")),
     ),
     impact: (
         debris_gravity: ((0.0, -9.81, 0.0), Derived("conventional standard gravity 9.80665 m/s2, rounded to 9.81; downward world Y")),

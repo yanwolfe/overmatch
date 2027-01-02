@@ -1,32 +1,23 @@
-//! A struck tank's component shapes, resolved by name from its [`Kind`]: the record names a
-//! component and this module answers with its real mesh.
+//! How a struck tank stood in a record, in the record's frame (the hull node's, the rig contract's
+//! `Hull`): every servo the tank file declares turned to its angle, its node's local rotation
+//! [`servo_pose`] of its authored rest, exactly as the sim poses it, every recoiling barrel as far
+//! back, every breech block shut or open, and every node under one following ([`nodes`]).
 //!
-//! The source is the one the sim builds its trimesh colliders from: the kind's geometry, extracted
-//! from its sim artifact (`<id>.sim.glb`, beside `<id>.tank.ron`), whose ballistic primitives are
-//! the component volumes, triangle for triangle, and the shells of its racks
-//! ([`crate::tank::stowed`]). A shape is stated in the record's frame (the hull node's, the rig
-//! contract's `Hull`), with the tank as it stood in the record ([`Stance`]): every servo the tank
-//! file declares turned to its angle, its node's local rotation [`servo_pose`] of its authored rest,
-//! exactly as the sim poses it, every recoiling barrel as far back, every breech block shut or open,
-//! and every node under one following.
-//! Generic over any tank file; nothing here names a vehicle.
+//! The geometry is the one the sim builds its trimesh colliders from, extracted from the kind's sim
+//! artifact (`<id>.sim.glb`, beside `<id>.tank.ron`). Generic over any tank file; nothing here names a
+//! vehicle.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::collections::BTreeMap;
 
 use bevy::math::Affine3A;
 use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
 
-use avian3d::parry::query::{Ray, RayCast, RayCullingMode};
-use avian3d::parry::shape::TriMesh;
-
-use crate::bake::{MeshGeometry, NodeGeometry, TankGeometry};
-use crate::damage_cam::{PenetrationReport, Stance};
+use crate::bake::{NodeGeometry, TankGeometry};
+use crate::damage_cam::Stance;
 use crate::kind::Kind;
 use crate::shooting::BACK;
 use crate::spec::{ComponentSpec, TankSpec, VolumeSpec};
-use crate::substances::Matter;
 use crate::tank::{ServoRole, servo_pose};
 
 /// The node every tank file's rig names its hull: the record's frame.
@@ -36,11 +27,11 @@ pub(crate) const HULL_NODE: &str = "Hull";
 /// crew station's face comes out within a few hundredths of itself.
 const FACE_CELL_M: f32 = 0.02;
 
-/// One component's real shape: its triangles in the record's frame.
+/// A component's real shape: its triangles in the record's frame.
 #[derive(Clone, Debug)]
-pub struct ComponentShape {
-    pub positions: Vec<Vec3>,
-    pub indices: Vec<u32>,
+pub(crate) struct ComponentShape {
+    pub(crate) positions: Vec<Vec3>,
+    pub(crate) indices: Vec<u32>,
 }
 
 impl ComponentShape {
@@ -66,7 +57,7 @@ impl ComponentShape {
     }
 
     /// Its vertices' bounds in the record's frame, low and high corners.
-    pub fn bounds(&self) -> (Vec3, Vec3) {
+    fn bounds(&self) -> (Vec3, Vec3) {
         let (lo, hi) = self.positions.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
             |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -80,7 +71,7 @@ impl ComponentShape {
 
     /// Its mean face (m²): the mean of what it covers seen along each of the record frame's three
     /// axes, so for a box the mean of its faces.
-    pub fn mean_face(&self) -> f32 {
+    fn mean_face(&self) -> f32 {
         let (lo, hi) = self.bounds();
         let along: [fn(Vec3) -> Vec2; 3] = [|p| p.yz(), |p| p.zx(), |p| p.xy()];
         let faces = along.map(|flat| {
@@ -112,247 +103,23 @@ impl ComponentShape {
     }
 
     /// The centre of its vertices' bounds.
-    pub fn center(&self) -> Vec3 {
+    #[cfg(test)]
+    pub(crate) fn center(&self) -> Vec3 {
         let (lo, hi) = self.bounds();
         0.5 * (lo + hi)
     }
 }
 
-/// A shell in its place, for [`TankShapes`]: whether it `met` the record's shot.
-struct Shell<'a> {
-    name: &'a str,
-    on: &'a str,
-    stands: Transform,
-    mesh: &'a MeshGeometry,
-    met: bool,
-}
-
-/// Every component and stowed shell of a tank by name, posed for one record, the whole tank's
-/// bounds, and its hard bodies.
-#[derive(Clone, Debug, Default)]
-pub struct TankShapes {
-    by_name: HashMap<String, ComponentShape>,
-    /// The low and high corners, in the record's frame, of every ballistic primitive of every node
-    /// (armour and components alike) as posed, and of the tracks; `None` when there is none.
-    bounds: Option<(Vec3, Vec3)>,
-    hard: Option<Arc<HardBodies>>,
-    /// Its crew stations' mean face at rest ([`Kind::crew_face`]).
-    crew_face: Option<f32>,
-}
-
-/// Every hard ballistic primitive of a tank, posed for one record, as one triangle mesh: the
-/// bodies a field's direction is stopped by, at the first it enters
-/// (`ballistics::resolve::field_direction`), which a witness never is. Each primitive is one body, a closed shell wound outward (the manifold
-/// gate's certificate), so a line enters a body through a face it meets head-on
-/// (`normal · direction < 0`) and leaves it through one it meets from behind. The mesh's bounding
-/// volume hierarchy is built on the first cast, so shapes that are never cast against cost none.
-pub struct HardBodies {
-    vertices: Vec<Vec3>,
-    triangles: Vec<[u32; 3]>,
-    mesh: OnceLock<Option<TriMesh>>,
-}
-
-impl HardBodies {
-    /// The bodies of `triangles` over `vertices` (record frame).
-    pub fn new(vertices: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Self {
-        Self {
-            vertices,
-            triangles,
-            mesh: OnceLock::new(),
-        }
+/// The component `name` of a tank of `kind` that stands so.
+#[cfg(test)]
+pub(crate) fn component(kind: &Kind, stance: &Stance, name: &str) -> ComponentShape {
+    let (geometry, poses) = (kind.body().geometry(), nodes(kind, stance));
+    let mut shape = ComponentShape::none();
+    for (_, node, _) in (components(kind.sheet()).into_iter()).filter(|(of, ..)| *of == name) {
+        let index = component_node(geometry, node);
+        shape.add(&geometry.nodes[index], poses[index]);
     }
-
-    /// The bodies' mesh; `None` only for a tank with no hard body, which stops no direction.
-    fn mesh(&self) -> Option<&TriMesh> {
-        self.mesh
-            .get_or_init(|| {
-                (!self.triangles.is_empty()).then(|| {
-                    TriMesh::new(self.vertices.clone(), self.triangles.clone()).expect(
-                        "the game's damage-model view: certified hard bodies (closed outward \
-                         shells over in-range indices) build a triangle mesh",
-                    )
-                })
-            })
-            .as_ref()
-    }
-
-    /// Every body's vertices (record frame).
-    pub fn vertices(&self) -> &[Vec3] {
-        &self.vertices
-    }
-
-    /// Every body's triangles, wound outward, over [`Self::vertices`].
-    pub fn triangles(&self) -> &[[u32; 3]] {
-        &self.triangles
-    }
-
-    /// Where the line from `origin` along unit `direction` first meets a face within `reach` (m
-    /// along it), and that face's normal, toward the line's origin: of the faces `culling` keeps,
-    /// every face for `None`.
-    pub fn cast(
-        &self,
-        origin: Vec3,
-        direction: Vec3,
-        reach: f32,
-        culling: Option<RayCullingMode>,
-    ) -> Option<(f32, Vec3)> {
-        let mesh = self.mesh()?;
-        let ray = Ray::new(origin, direction);
-        let hit = match culling {
-            Some(culling) => mesh.cast_local_ray_with_culling(&ray, reach, culling),
-            None => mesh.cast_local_ray_and_get_normal(&ray, reach, false),
-        }?;
-        Some((hit.time_of_impact, hit.normal))
-    }
-}
-
-impl std::fmt::Debug for HardBodies {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HardBodies")
-            .field("triangles", &self.triangles.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl TankShapes {
-    /// The tank of `kind` as the shot of `report` met it: standing as the record has it, and
-    /// of its shells those the record names, the only ones it says stood in a field's way.
-    pub(crate) fn met(kind: &Kind, report: &PenetrationReport) -> Self {
-        Self::with(kind, &report.stance, |shell| {
-            report.component(shell).is_some()
-        })
-    }
-
-    /// Every component's shape of a tank of `kind` that stands so; a servo or barrel `stance` does not
-    /// name is at rest, which only a synthetic clip asks for (a simulated record names every declared
-    /// one). Its hard bodies are the tank's own, no shell among them.
-    pub(crate) fn of(kind: &Kind, stance: &Stance) -> Self {
-        Self::with(kind, stance, |_| false)
-    }
-
-    /// [`Self::of`], with the shells `met` names among the hard bodies.
-    fn with(kind: &Kind, stance: &Stance, met: impl Fn(&str) -> bool) -> Self {
-        let spec = kind.sheet();
-        let components = components(spec)
-            .into_iter()
-            .map(|(name, node, _)| (name, node));
-        let stowed = kind.body().stowed();
-        let shells = stowed.shells().iter().map(|shell| Shell {
-            name: &shell.name,
-            on: &shell.on,
-            stands: shell.stands,
-            mesh: stowed.mesh(shell),
-            met: met(&shell.name),
-        });
-        let belts = kind.body().belts().strips().map(|strip| &strip.mesh);
-        let posed = Self::posed(
-            kind.body().geometry(),
-            components,
-            shells,
-            belts,
-            moved(spec, stance),
-        );
-        Self {
-            crew_face: kind.crew_face(),
-            ..posed
-        }
-    }
-
-    /// The shapes of `components`, each named beside every node it is on, of `shells`, and of `belts`
-    /// in the root's frame, with each node that `moved` names moved so.
-    fn posed<'a>(
-        geometry: &TankGeometry,
-        components: impl IntoIterator<Item = (&'a str, &'a str)>,
-        shells: impl IntoIterator<Item = Shell<'a>>,
-        belts: impl IntoIterator<Item = &'a MeshGeometry>,
-        moved: impl Fn(&str) -> Option<Moved>,
-    ) -> Self {
-        let poses = recorded_nodes(geometry, moved);
-        let mut bounds: Option<(Vec3, Vec3)> = None;
-        let (mut vertices, mut triangles) = (Vec::new(), Vec::new());
-        let mut stand = |posed: Vec<Vec3>, indices: &[u32]| {
-            let base = vertices.len() as u32;
-            vertices.extend(posed);
-            for t in indices.as_chunks::<3>().0 {
-                triangles.push([base + t[0], base + t[1], base + t[2]]);
-            }
-        };
-        let primitives = (poses.iter().zip(&geometry.nodes))
-            .flat_map(|(pose, node)| node.primitives.iter().map(move |body| (*pose, body)))
-            .filter_map(|(pose, body)| {
-                let substance = body.substance.as_ref()?;
-                Some((pose, body, !matches!(substance.matter, Matter::Witness)))
-            });
-        let root = hull_from_root(geometry);
-        let belts = belts.into_iter().map(|belt| (root, belt, true));
-        for (to_record, body, hard) in primitives.chain(belts) {
-            let posed: Vec<Vec3> = (body.positions.iter())
-                .map(|p| to_record.transform_point3(Vec3::from(*p)))
-                .collect();
-            for &p in &posed {
-                bounds = Some(bounds.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
-            }
-            if hard {
-                stand(posed, &body.indices);
-            }
-        }
-        let mut by_name = HashMap::new();
-        for shell in shells {
-            let on = poses[geometry.by_name[shell.on]];
-            let to_record = on * shell.stands.compute_affine();
-            let shape = ComponentShape {
-                positions: (shell.mesh.positions.iter())
-                    .map(|p| to_record.transform_point3(Vec3::from(*p)))
-                    .collect(),
-                indices: shell.mesh.indices.clone(),
-            };
-            if shell.met {
-                stand(shape.positions.clone(), &shape.indices);
-            }
-            by_name.insert(shell.name.to_owned(), shape);
-        }
-        let hard = (!triangles.is_empty()).then(|| Arc::new(HardBodies::new(vertices, triangles)));
-        for (name, node) in components {
-            let index = component_node(geometry, node);
-            let shape = (by_name.entry(name.to_owned())).or_insert_with(ComponentShape::none);
-            shape.add(&geometry.nodes[index], poses[index]);
-        }
-        Self {
-            by_name,
-            bounds,
-            hard,
-            crew_face: None,
-        }
-    }
-
-    /// The tank's hard bodies as posed; `None` when the geometry holds none.
-    pub fn hard(&self) -> Option<&Arc<HardBodies>> {
-        self.hard.as_ref()
-    }
-
-    /// The whole tank's bounds in the record's frame, low and high corners: every ballistic
-    /// primitive, posed, and the tracks.
-    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
-        self.bounds
-    }
-
-    /// Its crew stations' mean face (m², [`Kind::crew_face`]): read at rest, so the same at every pose;
-    /// `None` for a tank with no crew station, and for shapes read from no tank.
-    pub fn crew_face(&self) -> Option<f32> {
-        self.crew_face
-    }
-
-    /// The shape of the component the record names `name`.
-    pub fn get(&self, name: &str) -> Option<&ComponentShape> {
-        self.by_name.get(name)
-    }
-
-    /// Every component's name and shape, in no particular order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &ComponentShape)> {
-        self.by_name
-            .iter()
-            .map(|(name, shape)| (name.as_str(), shape))
-    }
+    shape
 }
 
 /// A tank's components: the name, a node it is on, and what the sheet says of it; one more for each
@@ -483,7 +250,7 @@ fn posed_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bake::{NodeGeometry, PrimitiveSubstance};
+    use crate::bake::{MeshGeometry, PrimitiveSubstance};
 
     /// A record angle (deg) for posing one servo alone: fixture data, large enough that every
     /// vertex under the servo moves visibly.
@@ -534,7 +301,7 @@ mod tests {
 
     /// The face of a crew station is what its shape covers, seen along the three axes: a box's is
     /// the mean of its faces, and a shape in two pieces counts neither the air between them nor
-    /// twice what one hides of the other. The potency bands stand on it. Fixture: one box of 0.4 x
+    /// twice what one hides of the other. How far debris is drawn stands on it. Fixture: one box of 0.4 x
     /// 0.3 x 0.7 m, and with it a second of the same 1 m to the side. Mutants: the bounds' faces,
     /// the sum of the triangles'.
     #[test]
@@ -574,12 +341,11 @@ mod tests {
     #[test]
     fn every_component_resolves_to_its_real_mesh() {
         let kind = crate::kind::fixture();
-        let rest = TankShapes::of(kind, &Stance::default());
         for (name, volume) in &kind.sheet().volumes {
             if volume.component().is_none() {
                 continue;
             }
-            let shape = rest.get(name).unwrap_or_else(|| panic!("{name} resolves"));
+            let shape = component(kind, &Stance::default(), name);
             assert!(shape.indices.len() >= 12, "{name}: a closed solid");
             assert_eq!(shape.indices.len() % 3, 0, "{name}");
         }
@@ -592,17 +358,14 @@ mod tests {
     fn each_servo_turns_the_components_under_it_about_its_own_rest_frame() {
         let kind = crate::kind::fixture();
         let geometry = kind.body().geometry();
-        let rest = TankShapes::of(kind, &Stance::default());
+        let rest = Stance::default();
         let mut carried = 0;
         for (servo_name, servo) in &kind.sheet().servos {
             let servo_index = geometry.by_name[servo_name];
-            let posed = TankShapes::of(
-                kind,
-                &Stance {
-                    servo_deg: [(servo_name.clone(), POSE_DEG)].into(),
-                    ..default()
-                },
-            );
+            let posed = Stance {
+                servo_deg: [(servo_name.clone(), POSE_DEG)].into(),
+                ..default()
+            };
             for (name, volume) in &kind.sheet().volumes {
                 if volume.component().is_none() {
                     continue;
@@ -610,7 +373,7 @@ mod tests {
                 let index = geometry.by_name[name];
                 let carried_here = under(geometry, index, servo_index);
                 carried += usize::from(carried_here);
-                let (before, after) = (&rest.get(name).unwrap(), &posed.get(name).unwrap());
+                let [before, after] = [&rest, &posed].map(|stance| component(kind, stance, name));
                 for (a, b) in before.positions.iter().zip(&after.positions) {
                     let want = if carried_here {
                         expected(
@@ -649,8 +412,7 @@ mod tests {
             recoil_m: [(barrel, BACK_M)].into(),
             ..default()
         };
-        let rest = TankShapes::of(kind, &Stance::default());
-        let posed = TankShapes::of(kind, &stance);
+        let rest = Stance::default();
         let mut carried = 0;
         for (name, node, _) in components(kind.sheet()) {
             let is_carried = under(geometry, geometry.by_name[node], on);
@@ -660,7 +422,7 @@ mod tests {
             } else {
                 Vec3::ZERO
             };
-            let (before, after) = (rest.get(name).unwrap(), posed.get(name).unwrap());
+            let [before, after] = [&rest, &stance].map(|stance| component(kind, stance, name));
             for (a, b) in before.positions.iter().zip(&after.positions) {
                 assert!(
                     (b - a).distance(want) < VERTEX_TOL_M,
@@ -790,6 +552,17 @@ mod tests {
         geometry
     }
 
+    /// The fixtures' cube, with each node that `moved` names moved so.
+    fn the_box(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -> ComponentShape {
+        let index = geometry.by_name["Box"];
+        let mut shape = ComponentShape::none();
+        shape.add(
+            &geometry.nodes[index],
+            recorded_nodes(geometry, moved)[index],
+        );
+        shape
+    }
+
     /// A parent yaw servo and a child pitch servo turned together, both with tilted rests: each
     /// vertex is the child's turn about its rest frame, then the parent's about its own, so a
     /// posing that drops either turn, or composes them in the wrong order, misses.
@@ -797,13 +570,12 @@ mod tests {
     fn nested_servos_compose_parent_yaw_and_child_pitch() {
         let geometry = nested_fixture();
         let (yaw, pitch) = (0.5_f32, -0.35_f32);
-        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |_| None);
-        let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |name| match name {
+        let before = the_box(&geometry, |_| None);
+        let after = the_box(&geometry, |name| match name {
             "Servo" => Some(Moved::Turned(ServoRole::Yaw, yaw)),
             "Child" => Some(Moved::Turned(ServoRole::Pitch, pitch)),
             _ => None,
         });
-        let (before, after) = (rest.get("Box").unwrap(), posed.get("Box").unwrap());
         for (a, b) in before.positions.iter().zip(&after.positions) {
             let child = expected(&geometry, 3, ServoRole::Pitch, pitch, *a);
             let want = expected(&geometry, 2, ServoRole::Yaw, yaw, child);
@@ -819,13 +591,12 @@ mod tests {
     #[test]
     fn a_tilted_servo_turns_about_its_own_axis_and_origin() {
         let geometry = tilted_fixture();
-        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |_| None);
+        let before = the_box(&geometry, |_| None);
         for role in [ServoRole::Yaw, ServoRole::Pitch] {
             for angle in [0.6_f32, -0.4] {
-                let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |name| {
+                let after = the_box(&geometry, |name| {
                     (name == "Servo").then_some(Moved::Turned(role, angle))
                 });
-                let (before, after) = (rest.get("Box").unwrap(), posed.get("Box").unwrap());
                 for (a, b) in before.positions.iter().zip(&after.positions) {
                     let want = expected(&geometry, 2, role, angle, *a);
                     assert!(

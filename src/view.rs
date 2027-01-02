@@ -34,8 +34,8 @@ use crate::scene_depth::{self, MainPassDepth};
 /// Separate from [`crate::render_policy::CameraProfile`]: channel policy must not be imposed on
 /// every composition merely to identify its view; sandbox overlays use raw layers.
 ///
-/// It keeps the depth of the solid scene it draws ([`MainPassDepth`]), at which smoke and a hit's fields
-/// end. It is a sharp view until one of its writers gives it a [`Pupil`].
+/// It keeps the depth of the solid scene it draws ([`MainPassDepth`]), at which smoke
+/// ends. It is a sharp view until one of its writers gives it a [`Pupil`].
 ///
 /// Inserting the marker supplies `Camera3d`, whose required `Projection` and `Camera` →
 /// `Transform`/`GlobalTransform` serve both this reader and `track::link_view`. The composition

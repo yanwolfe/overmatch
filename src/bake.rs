@@ -1435,6 +1435,50 @@ fn deck_stop(
         })
 }
 
+/// What a model draws and no round meets, by its node in `geometry`, which a start read from it by `spec`: a fender, a
+/// tool box, an exhaust. No shadow proxy is among it. Only a picture of the whole tank needs it, so no start keeps it.
+pub(crate) fn dressing(
+    model: &CertifiedModel,
+    spec: &TankSpec,
+    geometry: &TankGeometry,
+) -> Vec<(usize, MeshGeometry)> {
+    const READ: &str = "the start read this very file";
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(model.path()).expect(READ);
+    let blob = blob.expect(READ);
+    let is_declared = |name: &String| {
+        spec.volumes.contains_key(name)
+            || spec.compartments.contains_key(name)
+            || spec.shadow_proxies.contains(name)
+            || spec.colliders.iter().any(|collider| collider.node == *name)
+    };
+    let mut dressing = Vec::new();
+    for node in document.nodes() {
+        let name = node_name(&node);
+        let (Some(&at), Some(mesh)) = (geometry.by_name.get(&name), node.mesh()) else {
+            continue; // Its year lacks it, or nothing of it is drawn.
+        };
+        if is_declared(&name) {
+            continue;
+        }
+        dressing.extend(mesh.primitives().map(|primitive| {
+            let reader = primitive.reader(|_| Some(&blob));
+            let positions = reader.read_positions().unwrap_or_else(|| {
+                let file = model.path().display();
+                panic!("{file}: {name} draws a mesh without places: export it again")
+            });
+            let indices = reader.read_indices();
+            let mesh = MeshGeometry {
+                positions: positions.collect(),
+                indices: indices.map_or_else(Vec::new, |indices| indices.into_u32().collect()),
+                substance: None,
+                colliders: ColliderCache::default(),
+            };
+            (at, mesh)
+        }));
+    }
+    dressing
+}
+
 /// bevy_gltf's `node_name` rule, verbatim: every node ends up named.
 fn node_name(node: &gltf::Node) -> String {
     node.name()

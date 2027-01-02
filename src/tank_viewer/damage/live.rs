@@ -1,15 +1,14 @@
-//! A tank in a battle, or in the picture of a hit, drawn as its damage model, each component as it stands: what [`super`]
+//! A tank in a battle drawn as its damage model, each component as it stands: what [`super`]
 //! lays for a tank on view, on the nodes that the tank itself moves. The game's damage model, game state only.
 //!
-//! Leaving out the tank's own drawing is another's (`crate::sight`, `crate::damage_cam::pen_cam`). The pieces cast no
+//! Leaving out the tank's own drawing is another's (`crate::sight`). The pieces cast no
 //! shadow and take none; the tank keeps its own.
 //!
-//! The tracks of a tank in play are its belts where they run ([`LiveBelts`]); a copy posed as a record says, which has
-//! no belts, shows them at rest, as a round meets them. A record is of a place on the tank and not of a shoe: where it
+//! The tracks of a tank in play are its belts where they run ([`LiveBelts`]); one that has no belts shows them at rest,
+//! as a round meets them. A record is of a place on the tank and not of a shoe: where it
 //! met the track it stays, by the hull, and the shoe that was there has run on.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::ecs::system::SystemParam;
@@ -17,15 +16,12 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstance;
 
-use super::cut::CutHull;
 use super::part::Extent;
 use super::{BeltGlass, Block, Glass, Landing, Models, PartLook, Standing, VolumeMesh};
 use crate::bake::{NodeGeometry, TankGeometry};
-use crate::damage_cam::shapes::HULL_NODE;
 use crate::kind::Kind;
 use crate::render_policy::{ScopeResolution, VisualScope};
 use crate::tank::Tank;
-use crate::tank_viewer::section::Faces;
 use crate::track::belt_draw::BeltMaterial;
 
 /// On a tank's root: it is drawn as its damage model as long as this is there. Its standings may be replaced; all else
@@ -33,13 +29,10 @@ use crate::track::belt_draw::BeltMaterial;
 #[derive(Component, Clone)]
 #[component(immutable)]
 pub(crate) struct DrawnAsMet {
-    /// Every component of its sheet by name, as it stands, and of its places for shells those in which one lies. Of a cut
-    /// tank those that are drawn.
+    /// Every component of its sheet by name, as it stands, and of its places for shells those in which one lies.
     pub(crate) standings: HashMap<String, Standing>,
     /// Who draws it.
     pub(crate) scope: VisualScope,
-    /// Of a tank that is cut, its armour and its running gear.
-    pub(crate) cut: Option<Arc<CutHull>>,
 }
 
 /// On the same root: what is laid for it.
@@ -129,8 +122,7 @@ fn lay(
     tanks: Query<(Entity, &Kind, &WorldInstance, &DrawnAsMet), Without<Laid>>,
     landing: Landing,
     mut belts: LiveBelts,
-    (models, faces): (Res<Models>, Res<Faces>),
-    mut meshes: ResMut<Assets<Mesh>>,
+    models: Res<Models>,
     mut commands: Commands,
 ) {
     for (tank, kind, model, met) in &tanks {
@@ -157,13 +149,10 @@ fn lay(
         };
         for volume in landing.volumes(**model, kind) {
             let block = Block::of(kind, &volume.node);
-            if block.is_glass() && met.cut.is_some() {
-                continue;
-            }
             let extent = (!block.is_glass()).then(|| rest.extent(&volume.node, &volume.carrier));
             draw(volume, block, extent);
         }
-        if met.cut.is_none() && live.is_none() {
+        if live.is_none() {
             for track in models.tracks(kind, tank) {
                 draw(track, Block::Gear, None);
             }
@@ -184,31 +173,9 @@ fn lay(
             };
             draw(volume, Block::Shell, Some(extent));
         }
-        for belt in live.into_iter().flatten().filter(|_| met.cut.is_none()) {
+        for belt in live.into_iter().flatten() {
             let matter = &kind.sheet().track.substance;
             laid.extend(belts.draw(&mut commands, &models, matter, belt, met.scope));
-        }
-        for kept in met.cut.iter().flat_map(|cut| cut.kept()) {
-            let hull = nodes[HULL_NODE];
-            let volume = VolumeMesh {
-                on: hull,
-                carrier: HULL_NODE.to_owned(),
-                node: HULL_NODE.to_owned(),
-                matter: kept.matter.clone(),
-                mesh: Mesh3d(meshes.add(kept.body.clone())),
-                place: Transform::IDENTITY,
-            };
-            laid.extend(models.draw(&mut commands, Block::Armour, &volume, || met.scope));
-            if let Some(face) = &kept.face {
-                let face = commands.spawn((
-                    Name::new("Cut face"),
-                    Mesh3d(meshes.add(face.clone())),
-                    MeshMaterial3d(faces.of(Some(&kept.matter)).material),
-                    ChildOf(hull),
-                    met.scope,
-                ));
-                laid.push(face.id());
-            }
         }
         commands.entity(tank).insert(Laid(laid));
     }
@@ -227,8 +194,10 @@ fn stand(
         while let Some((mut part, mut worn, mut visibility)) = parts.fetch_next() {
             let (volume, block) = (&part.volume, part.block);
             let Some(&standing) = met.standings.get(volume) else {
-                let may_lack = block == Block::Shell || met.cut.is_some();
-                assert!(may_lack, "{volume} is there and stands somehow");
+                assert!(
+                    block == Block::Shell,
+                    "{volume} is there and stands somehow"
+                );
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };

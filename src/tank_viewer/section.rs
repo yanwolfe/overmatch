@@ -16,7 +16,7 @@ use bevy::ecs::change_detection::Tick;
 use bevy::ecs::query::QueryData;
 use bevy::gltf::GltfMaterialName;
 use bevy::math::Affine3A;
-use bevy::mesh::{MeshTag, VertexAttributeValues};
+use bevy::mesh::{Indices, MeshTag, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on};
 
@@ -538,33 +538,22 @@ pub(crate) fn put_back(body: &mut EntityCommands, whole: Handle<Mesh>) {
     body.insert((Mesh3d(whole), ViewVisibility::HIDDEN));
 }
 
-/// What `by` leaves of the closed `body` of `material`, which stands in the plane's own frame, and the face cut into it;
-/// `None` where it takes all of it.
-pub(super) fn through(body: Mesh, material: &str, by: CutPlane) -> Option<(Mesh, Option<Mesh>)> {
-    let places = (body.attribute(Mesh::ATTRIBUTE_POSITION))
-        .and_then(VertexAttributeValues::as_float3)
-        .expect("a drawn mesh has places");
-    let places: Vec<Vec3> = places.iter().copied().map(Vec3::from).collect();
-    let kept = match cut::cut(&body, &places, by) {
-        Stays::Whole => return Some((body, None)),
-        Stays::Nothing => return None,
+/// The face that `plane` cuts into closed bodies of `corners` and `triangles`, as triangles; none where it meets
+/// none of them. Where bodies lie in one another it is one face.
+pub(crate) fn cut_face(corners: Vec<Vec3>, triangles: Vec<u32>, plane: CutPlane) -> Vec<[Vec3; 3]> {
+    let whole = Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners.clone())
+        .with_inserted_indices(Indices::U32(triangles));
+    let kept = match cut::cut(&whole, &corners, plane) {
+        Stays::Whole | Stays::Nothing => return Vec::new(),
         Stays::Part(kept) => *kept,
     };
-    // Between two bodies of one mesh the plane meets no steel.
-    let face = (!kept.rim.is_empty()).then(|| Face::within(&kept.rim, by));
-    let face = face.filter(|face| !face.triangles.is_empty()).map(|face| {
-        let over = face::over(Some(material));
-        face::mesh(&[face], by, over, Affine3A::IDENTITY, lines(by.out))
-    });
-    Some((kept.mesh, face))
-}
-
-/// One cut face and what it is drawn in, for the warm-up.
-pub(super) fn face_specimen(
-    faces: &Faces,
-    meshes: &mut Assets<Mesh>,
-) -> (Handle<Mesh>, Handle<StandardMaterial>) {
-    (meshes.add(face::specimen()), faces.of(None).material)
+    if kept.rim.is_empty() {
+        return Vec::new(); // Between two bodies the plane meets no steel.
+    }
+    let Face { corners, triangles } = Face::within(&kept.rim, plane);
+    let places = |triangle: [u32; 3]| triangle.map(|corner| corners[corner as usize]);
+    triangles.into_iter().map(places).collect()
 }
 
 /// The specimens for the warm-up: a cut face, and what stays of each layout a tank's painted meshes have. All else that
@@ -577,8 +566,8 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let (face, material) = face_specimen(&faces, &mut meshes);
-    warm_up::show(&mut commands, group, &face, &material);
+    let face = meshes.add(face::specimen());
+    warm_up::show(&mut commands, group, &face, &faces.of(None).material);
     for (authored, surface) in glbs.tank_body(&meshes) {
         if let Some(surface) = surface {
             let kept = numbered(&meshes, &authored.mesh);
