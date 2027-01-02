@@ -25,7 +25,7 @@ pub(crate) struct TakenHit {
 /// The hits taken, in the order they were fired.
 #[derive(Resource, Default)]
 pub(crate) struct HitsTaken {
-    /// The number of their battle in its match; `None` where the match has no battles.
+    /// The number of their battle in its match; `None` until one is known.
     battle: Option<u32>,
     hits: BTreeMap<ExplanationKey, TakenHit>,
     /// What decided the player's knockouts: each names its hit, and may come before the hit's record.
@@ -33,11 +33,13 @@ pub(crate) struct HitsTaken {
 }
 
 impl HitsTaken {
-    /// Keep `hit`, taken in `battle`.
+    /// Keep `hit`, taken in `battle`: `None` where the match has none, or its state is not here yet, as just after a link
+    /// was lost and found again. Only another battle clears those before it.
     pub(crate) fn take(&mut self, battle: Option<u32>, key: ExplanationKey, hit: TakenHit) {
-        if battle != self.battle {
+        if let Some(battle) = battle
+            && (self.battle.replace(battle)).is_some_and(|before| before != battle)
+        {
             self.hits.clear();
-            self.battle = battle;
         }
         self.hits.insert(key, hit);
     }
@@ -76,7 +78,7 @@ mod tests {
         }
     }
 
-    fn take(hits: &mut HitsTaken, battle: u32, fire_tick: u32) {
+    fn take(hits: &mut HitsTaken, battle: Option<u32>, fire_tick: u32) {
         let life = TankLife {
             combatant: STRUCK,
             life: CombatantLife(0),
@@ -87,7 +89,7 @@ mod tests {
             report: report("s2_stopped_mantlet"),
         };
         hits.take(
-            Some(battle),
+            battle,
             ExplanationKey::of_struck(shot(fire_tick), life, 0),
             hit,
         );
@@ -111,7 +113,7 @@ mod tests {
         hits.note_knockout(&knockout(7));
         assert!(hits.is_empty());
         for fire_tick in [3, 7, 9] {
-            take(&mut hits, 1, fire_tick);
+            take(&mut hits, Some(1), fire_tick);
         }
         hits.note_knockout(&knockout(9));
         assert_eq!(listed(&hits), [("3", false), ("7", true), ("9", true)]);
@@ -122,9 +124,24 @@ mod tests {
     #[test]
     fn the_next_battles_first_hit_clears_the_list() {
         let mut hits = HitsTaken::default();
-        take(&mut hits, 1, 3);
-        take(&mut hits, 1, 4);
-        take(&mut hits, 2, 9);
+        take(&mut hits, Some(1), 3);
+        take(&mut hits, Some(1), 4);
+        take(&mut hits, Some(2), 9);
+        assert_eq!(listed(&hits), [("9", false)]);
+    }
+
+    /// A hit that arrives before the battle's state does, as after a reconnection, goes with the others, and so does the
+    /// one after it: the player looks for the whole battle. Mutants: no number taken for another battle's; the battle's own
+    /// number forgotten with it.
+    #[test]
+    fn a_hit_of_no_known_battle_clears_nothing() {
+        let mut hits = HitsTaken::default();
+        for (battle, fire_tick) in [(None, 1), (Some(1), 2), (None, 3), (Some(1), 4)] {
+            take(&mut hits, battle, fire_tick);
+        }
+        assert_eq!(listed(&hits).len(), 4);
+        take(&mut hits, None, 5);
+        take(&mut hits, Some(2), 9);
         assert_eq!(listed(&hits), [("9", false)]);
     }
 }

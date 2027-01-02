@@ -9,9 +9,12 @@
 
 use bevy::prelude::*;
 
+use super::bodies::Body;
+use crate::ballistics::RoundBody;
 use crate::damage_cam::{
     BurstField, ConsequenceState, MERGED_M, PenetrationReport, PlateClass, RoundEnd, ShotVerdict,
 };
+use crate::rounds::{RoundError, RoundFacts, RoundRegistry};
 
 /// Resolution: two arc lengths this close (m) name the same line point: a node's arc against
 /// [`Polyline::arc_of`] for that node. DERIVED: arc lengths are f32 sums of legs under 100 m,
@@ -172,8 +175,11 @@ impl Polyline {
 
 /// One armour crossing.
 pub struct Crossing {
-    /// The node of its body.
+    /// The node of its body, and which of that node's substances it is, where it has several.
     pub node: String,
+    pub substance: Option<String>,
+    /// How wide what went into it was (m): [`into_armour`].
+    pub width: f32,
     pub entry: Vec3,
     /// `None` where the round rests in it.
     pub exit: Option<Vec3>,
@@ -181,10 +187,41 @@ pub struct Crossing {
     pub t: f32,
 }
 
+impl Crossing {
+    /// Whether `body` is of what the round went through.
+    pub(super) fn is_of(&self, body: &Body) -> bool {
+        let substance = (body.mesh.substance.as_ref()).map(|matter| &*matter.name);
+        body.node == self.node
+            && (self.substance.is_none() || self.substance.as_deref() == substance)
+    }
+}
+
+/// What of the `round` of `report` goes into armour at the record time `t`: its penetrator, or the nose piece that flew on
+/// from its burst.
+pub(super) fn into_armour(round: &RoundFacts, report: &PenetrationReport, t: f32) -> RoundBody {
+    match &report.burst {
+        Some(burst) if burst.t <= t => {
+            (round.burst.as_ref())
+                .expect("only a round with a burst block bursts")
+                .nose
+        }
+        _ => round.penetrator(),
+    }
+}
+
+/// Where a round burst.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// In the tank: past the main plate that let the round in.
+    Inside,
+    Outside,
+}
+
 /// The round's burst ([`crate::damage_cam::Burst`]).
 pub struct BurstPlan {
     /// The record time (s) it burst.
     pub t: f32,
+    pub place: Place,
     pub point: Vec3,
     /// How fast (m/s) its pieces fly.
     pub speed: f32,
@@ -232,9 +269,9 @@ impl Plan {
     /// The plan of `report` as the corner tells it.
     pub fn new(report: &PenetrationReport) -> Self {
         let verdict = report.impact.verdict;
-        let body = match crate::rounds::RoundRegistry::shipped().body_model(&report.round) {
-            Ok(body) => body,
-            Err(crate::rounds::RoundError::Unknown { .. }) if report.synthetic => None,
+        let round = match RoundRegistry::shipped().get(&report.round) {
+            Ok(round) => Some(round),
+            Err(RoundError::Unknown { .. }) if report.synthetic => None,
             Err(error) => panic!("the game's damage-model record names its spawned round: {error}"),
         };
         let line = Polyline::of(report);
@@ -253,6 +290,9 @@ impl Plan {
         let crossings: Vec<Crossing> = (report.plates.iter())
             .map(|plate| Crossing {
                 node: body_of(&plate.name).to_owned(),
+                substance: substance_of(&plate.name).map(str::to_owned),
+                width: (round.as_ref())
+                    .map_or(calibre, |round| into_armour(round, report, plate.t).caliber),
                 entry: Vec3::from(plate.entry),
                 exit: plate.exit.map(Vec3::from),
                 entry_arc: line.arc_of(Vec3::from(plate.entry)),
@@ -327,7 +367,7 @@ impl Plan {
             way,
             verdict,
             calibre,
-            body,
+            body: round.and_then(|round| round.effects.body),
             contact_arc,
             end_arc,
             left_arc,
@@ -338,6 +378,7 @@ impl Plan {
             impact_normal: Vec3::from(report.impact.normal).normalize_or(Vec3::Y),
             burst: report.burst.as_ref().map(|burst| BurstPlan {
                 t: burst.t,
+                place: place_of(burst.t, report, left_arc.map(|left| line.time_at(left))),
                 point: Vec3::from(burst.point),
                 speed: burst.sideways_mps,
                 field: burst.field.clone(),
@@ -402,9 +443,30 @@ impl Plan {
     }
 }
 
-/// The node of a volume that a record names, which may be one primitive of it: `node/primitive`.
+/// Where the round of `report` burst at the record time `t`, if it `left` the tank at that one. No burst lies within a
+/// crossing: one that comes due there comes where the round is through (`ballistics::follow_crossing`).
+fn place_of(t: f32, report: &PenetrationReport, left: Option<f32>) -> Place {
+    /// Resolution, seconds: the wire tells no two times apart that are nearer.
+    const MOMENT: f32 = 1e-6;
+    let mut through = (report.plates.iter())
+        .filter(|plate| plate.class == PlateClass::Main && plate.exit.is_some());
+    let is_in = through.any(|plate| plate.t < t);
+    if is_in && left.is_none_or(|left| t < left - MOMENT) {
+        Place::Inside
+    } else {
+        Place::Outside
+    }
+}
+
+/// The node of a volume that a record names, which may be one primitive of it: `node/substance#place`.
 fn body_of(volume: &str) -> &str {
     volume.split_once('/').map_or(volume, |(node, _)| node)
+}
+
+/// The substance of that primitive.
+fn substance_of(volume: &str) -> Option<&str> {
+    let (_, primitive) = volume.split_once('/')?;
+    primitive.split('#').next()
 }
 
 #[cfg(test)]

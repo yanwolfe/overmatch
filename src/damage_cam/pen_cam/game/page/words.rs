@@ -11,9 +11,10 @@ use bevy::ui::{UiTransform, Val2};
 
 use super::figures::{Angle, Crew, Figures, Met};
 use super::pointing::Target;
-use super::{HitsPage, ONE, Picture, sign};
+use super::{HitsPage, ONE, Picture, Signs};
 use crate::damage_cam::ShotVerdict;
 use crate::damage_cam::pen_cam::framing::Eye;
+use crate::damage_cam::pen_cam::plan::Place;
 use crate::damage_cam::pen_cam::timeline::verdict_color;
 use crate::tank_viewer::{colour, ground, hit_look, line_ink, page_look, quiet_ink};
 use crate::ui_font::{TEXT, UiFonts, font};
@@ -56,7 +57,7 @@ pub(super) struct Places {
 pub(super) fn write(
     notes: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
-    images: &mut Assets<Image>,
+    signs: (&mut Signs, &mut Assets<Image>),
     figures: &Figures,
 ) {
     let look = page_look();
@@ -119,7 +120,7 @@ pub(super) fn write(
         ))
         .with_child(line(&name.says, &fonts.hud, look.names.text_px.0.0, TEXT));
     }
-    card(notes, fonts, images, figures);
+    card(notes, fonts, signs, figures);
 }
 
 /// The sizes of a plate that is pointed at, into its [`Sizes`], the standing ones of `figures` left as they are.
@@ -213,7 +214,7 @@ fn stroke(notes: &mut ChildSpawnerCommands, nth: usize, wide: f32, ink: Color) {
 fn card(
     notes: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
-    images: &mut Assets<Image>,
+    (signs, images): (&mut Signs, &mut Assets<Image>),
     figures: &Figures,
 ) {
     let look = &page_look().verdict;
@@ -231,8 +232,8 @@ fn card(
     ))
     .with_children(|card| {
         card.spawn(row()).with_children(|head| {
-            let of = (figures.verdict, figures.is_burst);
-            head.spawn(sign(images, of, look.title_px.0.0));
+            let of = (figures.verdict, figures.burst);
+            head.spawn(signs.of(images, of, look.title_px.0.0));
             head.spawn(line(&says(figures), &fonts.hud, look.title_px.0.0, tone));
         });
         card.spawn(line(&figures.struck, &fonts.body, look.name_px.0.0, TEXT));
@@ -253,7 +254,7 @@ fn row() -> Node {
     }
 }
 
-/// What came of it, and where the round burst if it did: before the armour that held it, or past it.
+/// What came of it, and where the round burst if it did.
 fn says(figures: &Figures) -> String {
     let verdict = match figures.verdict {
         ShotVerdict::Penetration => "Penetrated",
@@ -261,10 +262,10 @@ fn says(figures: &Figures) -> String {
         ShotVerdict::Ricochet => "Ricochet",
         ShotVerdict::Damaged => "Damaged",
     };
-    let burst = match (figures.is_burst, figures.verdict) {
-        (false, _) => "",
-        (true, ShotVerdict::Penetration) => ", burst inside",
-        (true, _) => ", burst outside",
+    let burst = match figures.burst {
+        None => "",
+        Some(Place::Inside) => ", burst inside",
+        Some(Place::Outside) => ", burst outside",
     };
     format!("{verdict}{burst}")
 }

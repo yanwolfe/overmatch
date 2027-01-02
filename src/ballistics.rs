@@ -34,6 +34,8 @@ use crate::physical_laws;
 
 /// Solid-shot state across ordered crossing encounters (the only round mechanism).
 mod mechanism;
+#[cfg(test)]
+pub(crate) use mechanism::slope_charge;
 
 /// A burst round's derived burst and the fuze that times it.
 pub(crate) mod burst;
@@ -329,7 +331,7 @@ pub(crate) fn capability(round: RoundBody, speed: f32) -> f32 {
 /// Inverse of [`capability`] for a fixed round: the speed carrying `capability` reference-mm.
 /// Spending cost then inverting composes — two spends equal one spend of their sum — and gives the
 /// Lambert–Jonas residual-velocity shape (design doc §3).
-fn speed_for(round: RoundBody, capability: f32) -> f32 {
+pub(crate) fn speed_for(round: RoundBody, capability: f32) -> f32 {
     let (scale, inertia) = round.terms();
     (libm::expm1(capability as f64 / (1000.0 * scale)) / inertia).sqrt() as f32
 }

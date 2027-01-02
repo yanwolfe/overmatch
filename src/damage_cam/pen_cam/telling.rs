@@ -398,14 +398,16 @@ impl Opened {
             out,
             at: out.dot(held.entry),
         };
-        let of_plate = bodies.iter().filter(|body| body.node == held.node);
+        let plate = Rays::new(bodies.iter().filter(|body| held.is_of(body)));
+        let face = plate.entered(held.entry - along * SHORT, along, 2.0 * SHORT);
+        let normal = face.map_or(-along, |face| face.normal);
         let depth = stop.distance(held.entry);
-        let left = steel_left(&Rays::new(of_plate), held.entry, along, depth, plan.calibre);
+        let steel = Steel::of(&plate, (held.entry, normal), along, depth, held.width, 0.0);
         Self {
             plane,
             along,
             stop,
-            left,
+            left: steel.left,
             faces: cut_faces(bodies, plan, Some(&held.node), plane),
         }
     }
@@ -512,45 +514,79 @@ impl Cut {
     }
 }
 
-/// The steel a round of `calibre` still had before it, `depth` into the `plate` it met at `entry` along the unit `along`,
-/// as the game's plate walk reckons it: the mean over the lines of its disc, each from where it met the plate itself. One
-/// line alone would run the length of a hollow mantlet's lip.
-pub(super) fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
-    /// Resolution: no plate is as thick, met however aslant.
-    const FAR: f32 = 3.0;
-    let laws = WalkLaws::default();
-    let frame = DiscFrame::anchored(along).expect("the round went somewhere");
-    let lines = layout(&frame, disc_radius(calibre));
-    // What a line meets later than this is another wall.
-    let latest = depth.max(calibre);
-    let left = lines.iter().map(|beside| {
-        let (mut start, mut last, mut inside) = (0.0, None, 0);
-        let mut omitted = 0.0;
-        for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
-            let at = hit.at - FAR;
-            if !hit.enters {
-                (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
-                continue;
-            }
-            let goes_on = inside > 0
-                || last.is_some_and(|(end, exit)| {
-                    let gap = f64::from(at - end);
-                    laws.welds(along, (exit, hit.normal), gap, &mut omitted)
-                });
-            if !goes_on {
-                if last.is_some_and(|(end, _)| end > 0.0) {
-                    break; // A gap ends it.
+/// The steel of a plate that lay before a round on its way.
+pub(super) struct Steel {
+    /// All of it, and what was left some way into it (m), each the mean over the lines of the round's disc.
+    pub(super) line: f32,
+    pub(super) left: f32,
+    /// The share of those lines that met it.
+    pub(super) covered: f32,
+}
+
+impl Steel {
+    /// Of the `plate` that a round so `wide` met at `entry`, on a face of this `normal`, and was `depth` into along the unit
+    /// `along`, as the game's plate walk reckons it: each line from where it met the plate itself. One line alone would run
+    /// the length of a hollow mantlet's lip. A gap ends the plate; where it is `fitted` of several, one wider than that
+    /// does, and the air between them is no steel.
+    pub(super) fn of(
+        plate: &Rays,
+        (entry, normal): (Vec3, Vec3),
+        along: Vec3,
+        depth: f32,
+        wide: f32,
+        fitted: f32,
+    ) -> Self {
+        /// Resolution: no plate is as thick, met however aslant.
+        const FAR: f32 = 3.0;
+        let laws = WalkLaws::default();
+        let frame = DiscFrame::anchored(along).expect("the round went somewhere");
+        let lines = layout(&frame, disc_radius(wide));
+        // What a line meets later than this is another wall.
+        let latest = depth.max(wide);
+        let (mut all, mut left, mut met) = (0.0, 0.0, 0);
+        for beside in &lines {
+            // Each line meets the plane of the face in its own place.
+            let lead = -beside.dot(normal) / along.dot(normal);
+            let (mut start, mut last, mut inside) = (0.0, None, 0);
+            let (mut air, mut omitted) = (0.0, 0.0);
+            for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
+                let at = hit.at - FAR - lead;
+                if !hit.enters {
+                    (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
+                    continue;
                 }
-                start = at;
+                let goes_on = inside > 0
+                    || last.is_some_and(|(end, exit)| {
+                        let gap = f64::from(at - end);
+                        laws.welds(along, (exit, hit.normal), gap, &mut omitted)
+                    });
+                if !goes_on {
+                    match last {
+                        Some((end, _)) if end > 0.0 && at - end > fitted => break,
+                        Some((end, _)) if end > 0.0 => air += at - end,
+                        _ => start = at,
+                    }
+                }
+                inside += 1;
             }
-            inside += 1;
+            // Any other line went by beside it.
+            if let Some((end, _)) = last
+                && end > 0.0
+                && start < latest
+            {
+                let steel = end - start - air;
+                all += steel;
+                left += (steel - depth).max(0.0);
+                met += 1;
+            }
         }
-        match last {
-            Some((end, _)) if end > 0.0 && start < latest => (end - start - depth).max(0.0),
-            _ => 0.0, // It went by beside it.
+        let share = (lines.len() as f32).recip();
+        Self {
+            line: all * share,
+            left: left * share,
+            covered: met as f32 * share,
         }
-    });
-    left.sum::<f32>() / lines.len() as f32
+    }
 }
 
 impl Look {
@@ -1115,9 +1151,10 @@ pub(super) mod tests {
         assert!(out > 0, "a recorded shot put something out of action");
     }
 
-    /// The steel left before a round is counted over its width, as the game charges it, and ends at the first gap. The
-    /// player reads from it how near the round came to getting in. Mutants: the middle line alone; the wall behind the
-    /// gap counted in; a weld measured along the round's way.
+    /// The steel before a round is counted over its width, as the game charges it, and ends at the first gap; or between
+    /// plates fitted together, without the air. The player reads from it how near the round came to getting in. Mutants: the
+    /// middle line alone; the wall behind the gap counted in; a weld measured along the round's way; the edge of a wide
+    /// round lost beside a thin plate that it meets aslant; the gap between two plates taken for steel.
     #[test]
     fn the_steel_left_is_that_before_the_whole_round() {
         let slab = |low: [f32; 3], high: [f32; 3]| {
@@ -1134,7 +1171,7 @@ pub(super) mod tests {
         let plate = slab([0.0, -1.0, -1.0], [0.1, 1.0, 1.0]);
         let lip = slab([0.1, 0.01, -1.0], [0.3, 1.0, 1.0]);
         let wall = slab([1.0, -1.0, -1.0], [1.2, 1.0, 1.0]);
-        let left = |along: Vec3, meshes: &[&MeshGeometry]| {
+        let of = |along: Vec3, meshes: &[&MeshGeometry], depth: f32, fitted: f32| {
             let bodies: Vec<Body> = (meshes.iter().enumerate())
                 .map(|(number, mesh)| Body {
                     number,
@@ -1147,8 +1184,10 @@ pub(super) mod tests {
                     stands: Affine3A::IDENTITY,
                 })
                 .collect();
-            steel_left(&Rays::new(&bodies), Vec3::ZERO, along, 0.04, 0.1)
+            let on = (Vec3::ZERO, -Vec3::X);
+            Steel::of(&Rays::new(&bodies), on, along, depth, 0.1, fitted)
         };
+        let left = |along: Vec3, meshes: &[&MeshGeometry]| of(along, meshes, 0.04, 0.0).left;
         let flat = left(Vec3::X, &[&plate, &wall]);
         assert!((flat - 0.06).abs() < 1e-4, "{flat} m");
         let some = left(Vec3::X, &[&plate, &lip, &wall]);
@@ -1158,6 +1197,16 @@ pub(super) mod tests {
         let aslant = Quat::from_rotation_z(std::f32::consts::FRAC_PI_3) * Vec3::X;
         let both = left(aslant, &[&plate, &second]);
         assert!((both - (0.2015 / aslant.x - 0.04)).abs() < 1e-3, "{both} m");
+        let roof = slab([0.0, -1.0, -1.0], [0.01, 1.0, 1.0]);
+        let thin = of(aslant, &[&roof], 0.0, 0.0);
+        assert!(
+            (thin.line - 0.01 / aslant.x).abs() < 1e-4,
+            "{} m",
+            thin.line
+        );
+        let third = slab([0.11, -1.0, -1.0], [0.16, 1.0, 1.0]);
+        let fitted = of(Vec3::X, &[&plate, &third, &wall], 0.0, 0.03).line;
+        assert!((fitted - 0.15).abs() < 1e-4, "{fitted} m");
     }
 
     /// Debris thrown where the round's path ends flies to what it meets like any other, there at once as the record times

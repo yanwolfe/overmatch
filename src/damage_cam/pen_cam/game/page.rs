@@ -23,7 +23,7 @@ use bevy::window::PrimaryWindow;
 use self::figures::Figures;
 use self::pointing::Pointing;
 use super::super::framing::Eye;
-use super::super::plan::Plan;
+use super::super::plan::{Place, Plan};
 use super::super::stage::{self, StageCamera};
 use super::super::timeline::{Pace, verdict_color};
 use super::super::{Behind, Corner, Exhibit, Showing, Surface, hud};
@@ -143,21 +143,37 @@ struct Picture;
 #[derive(Component)]
 struct Notes;
 
-/// The sign of what came of a hit and whether the round burst, so large.
-fn sign(images: &mut Assets<Image>, (verdict, burst): (ShotVerdict, bool), px: f32) -> impl Bundle {
-    (
-        ImageNode {
-            image: images.add(hud::sign(verdict, burst)),
-            color: verdict_color(verdict),
-            ..default()
-        },
-        Node {
-            width: Val::Px(px),
-            height: Val::Px(px),
-            flex_shrink: 0.0,
-            ..default()
-        },
-    )
+/// What came of a hit, and where the round burst if it did.
+type Outcome = (ShotVerdict, Option<Place>);
+
+/// The sign of each outcome the page has shown: one picture for all its hits.
+#[derive(Component, Default)]
+struct Signs(Vec<(Outcome, Handle<Image>)>);
+
+impl Signs {
+    /// That of `outcome`, `px` large.
+    fn of(&mut self, images: &mut Assets<Image>, outcome: Outcome, px: f32) -> impl Bundle + use<> {
+        let (verdict, burst) = outcome;
+        let drawn = self.0.iter().find(|(of, _)| *of == outcome);
+        let image = drawn.map(|(_, image)| image.clone()).unwrap_or_else(|| {
+            let image = images.add(hud::sign(verdict, burst));
+            self.0.push((outcome, image.clone()));
+            image
+        });
+        (
+            ImageNode {
+                image,
+                color: verdict_color(verdict),
+                ..default()
+            },
+            Node {
+                width: Val::Px(px),
+                height: Val::Px(px),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        )
+    }
 }
 
 /// The way to the page, for a player whose tanks took hits.
@@ -211,9 +227,11 @@ fn open(
         },
         BackgroundColor(ground(1.0)),
     );
+    let mut signs = Signs::default();
     commands.entity(screen).with_children(|screen| {
-        screen.spawn(root).with_children(|page| {
-            list::spawn(page, &fonts, &hits, kinds, images);
+        let mut page = screen.spawn(root);
+        page.with_children(|page| {
+            list::spawn(page, &fonts, &hits, kinds, (&mut signs, &mut *images));
             page.spawn((
                 Picture,
                 ImageNode::new(hud::corner_image(images, UVec2::ONE)),
@@ -230,6 +248,7 @@ fn open(
             .observe(wheel)
             .with_children(|picture| over_picture(picture, &fonts));
         });
+        page.insert(signs);
     });
 }
 
@@ -351,17 +370,19 @@ fn light(pages: Query<&HitsPage>, mut tabs: Query<(&Section, &mut Tab)>) {
 
 /// Work the picked hit out, and put it in the picture once it is.
 fn show(
-    mut pages: Query<&mut HitsPage>,
+    mut pages: Query<(&mut HitsPage, &mut Signs)>,
     notes: Query<Entity, With<Notes>>,
     (hits, fonts, insides): (Res<HitsTaken>, Res<UiFonts>, Res<Insides>),
     mut rig: Rig,
 ) {
-    let page = &mut *pages.single_mut().expect(ONE);
+    let (mut page, mut signs) = pages.single_mut().expect(ONE);
+    let page = &mut *page;
     let picked = page.picked;
     if (page.shown.as_ref()).is_some_and(|shown| shown.of == picked) {
         return;
     }
-    let (hit, is_last) = (hits.iter().nth(picked.hit)).expect("the page picks a hit of the list");
+    let hit = hits.iter().nth(picked.hit);
+    let (hit, is_knockout) = hit.expect("the page picks a hit of the list");
     let report = &hit.report;
     let kind = rig.kind(
         report
@@ -400,7 +421,7 @@ fn show(
     let plan = Plan::on_page(report, true);
     let figures = Figures {
         about,
-        ..Figures::of(kind, report, &plan, &told.traces.pieces, is_last)
+        ..Figures::of(kind, report, &plan, &told.traces.pieces, is_knockout)
     };
     let pointing = Pointing::begin(kind, &report.stance, exhibit, &figures);
     let Rig {
@@ -412,7 +433,9 @@ fn show(
     commands
         .entity(notes.single().expect(ONE))
         .despawn_children()
-        .with_children(|notes| words::write(notes, &fonts, shop.images(), &figures));
+        .with_children(|notes| {
+            words::write(notes, &fonts, (&mut *signs, shop.images()), &figures);
+        });
     page.shown = Some(Shown {
         of: picked,
         pointing,

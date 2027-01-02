@@ -5,20 +5,21 @@
 use bevy::prelude::*;
 
 use crate::ballistics::plate_capacity::PlateCapacity;
-use crate::ballistics::{WalkLaws, capability};
+use crate::ballistics::{RoundBody, WalkLaws, capability, speed_for};
 use crate::damage_cam::pen_cam::bodies::{self, Body, Part};
-use crate::damage_cam::pen_cam::plan::{BoxPlan, Crossing, Plan, Way};
+use crate::damage_cam::pen_cam::plan::{BoxPlan, Place, Plan, Way, into_armour};
 use crate::damage_cam::pen_cam::rays::{Rays, bounds};
-use crate::damage_cam::pen_cam::telling::{Piece, steel_left};
-use crate::damage_cam::{PenetrationReport, Plate, PlateClass, ShotVerdict};
+use crate::damage_cam::pen_cam::telling::{Piece, Steel};
+use crate::damage_cam::{PenetrationReport, PlateClass, ShotVerdict};
 use crate::kind::Kind;
 use crate::kind::words::filled;
 use crate::rounds::RoundRegistry;
+use crate::substances::SubstanceRegistry;
 use crate::tank_viewer::page_look;
 
 pub(super) struct Figures {
     pub(super) verdict: ShotVerdict,
-    pub(super) is_burst: bool,
+    pub(super) burst: Option<Place>,
     /// What was hit, where the round met it, and the unit way it came.
     pub(super) struck: String,
     pub(super) at: Vec3,
@@ -45,7 +46,8 @@ pub(super) struct Figures {
 pub(super) struct Met {
     pub(super) nodes: Vec<String>,
     pub(super) says: String,
-    /// How thick it is square to its face, and how much of it lay on the round's way (m).
+    /// How thick it is square to its face, and how much steel of it lay on the round's way (m), the mean over the round's
+    /// width as the game charges it.
     pub(super) thick: f32,
     pub(super) line: f32,
     /// How far the round came in it, if it held it (m).
@@ -59,6 +61,7 @@ pub(super) struct RoundSays {
     /// How fast it was as it met the tank, and as it left the armour it came through (m/s).
     pub(super) speed: f32,
     pub(super) left: Option<f32>,
+    /// Whether it burst as it met the tank, and not a while after.
     pub(super) burst_on_impact: bool,
     pub(super) calibre: f32,
     /// Its base, where it stands in a plate that held it.
@@ -114,14 +117,15 @@ impl Figures {
         is_knockout: bool,
     ) -> Self {
         let bodies = bodies::of(kind, &report.stance);
-        let wall = layers(&bodies, report, plan).and_then(|all| wall(all, report));
-        let (layers, went) = match wall {
-            Some((layers, went)) => (layers, Some(went)),
-            None => (off(&bodies, plan).into_iter().collect(), None),
+        let wall = layers(kind, &bodies, report, plan).and_then(|all| wall(all, report, plan));
+        let (plates, went, left) = match wall {
+            Some(Wall { layers, went, left }) => (
+                layers.into_iter().map(|layer| layer.says(kind)).collect(),
+                Some(went),
+                left,
+            ),
+            None => (off(kind, &bodies, plan).into_iter().collect(), None, None),
         };
-        let left = (layers.last())
-            .filter(|_| went.is_some())
-            .and_then(|last| last.left(plan));
         // What is said of the plate stands where the round went into it.
         let arc = plan.line.arc_of(plan.entry);
         let first = || (plan.boxes.iter().find(|part| part.struck())).map(|part| &*part.name);
@@ -129,12 +133,12 @@ impl Figures {
         let crew = || (plan.boxes.iter()).filter(|part| of_part(&bodies, &part.name) == Part::Crew);
         Self {
             verdict: plan.verdict,
-            is_burst: plan.burst.is_some(),
+            burst: plan.burst.as_ref().map(|burst| burst.place),
             struck: struck.map_or_else(String::new, |node| named(kind, node)),
             at: plan.entry,
             along: plan.line.way((arc - BEFORE).max(0.0)),
             about: about(plan),
-            plates: layers.into_iter().map(|layer| layer.says(kind)).collect(),
+            plates,
             went,
             round: RoundSays {
                 says: (RoundRegistry::shipped().name(&report.round))
@@ -142,7 +146,7 @@ impl Figures {
                     .to_owned(),
                 speed: report.projectile.speed_mps,
                 left,
-                burst_on_impact: plan.burst.is_some() && plan.verdict != ShotVerdict::Penetration,
+                burst_on_impact: plan.burst.as_ref().is_some_and(|burst| burst.t <= 0.0),
                 calibre: plan.calibre,
                 base: match (plan.way, &plan.burst, plan.body) {
                     (Way::Cut { .. }, None, Some(body)) => {
@@ -174,14 +178,22 @@ impl Figures {
 const BEFORE: f32 = 1e-3;
 
 /// [`Met`], as it is reckoned.
-struct Layer {
+struct Layer<'b> {
+    /// Its place among the record's plates, and the bodies it is of.
+    nth: usize,
     nodes: Vec<String>,
-    /// Where the round went into it, the face's normal there, the unit way through it, and how much of it lay on that (m).
+    bodies: Vec<&'b Body<'b>>,
+    /// Where the round went into it, by the record and by its own shape, the face's normal there, the unit way through it,
+    /// and how far on that it was through (m).
     at: Vec3,
+    met: Vec3,
     normal: Vec3,
     along: Vec3,
-    line: f32,
-    /// How far the round came in it, if it held it (m).
+    run: f32,
+    /// How wide what went into it was (m).
+    wide: f32,
+    /// Its steel before that, and how much of that was behind the round that it held (m).
+    steel: Steel,
     held: Option<f32>,
     /// How thick it is there, square to its face (m).
     thick: f32,
@@ -190,12 +202,12 @@ struct Layer {
     is_main: bool,
 }
 
-impl Layer {
+impl Layer<'_> {
     fn says(self, kind: &Kind) -> Met {
         Met {
             says: named(kind, &self.nodes[0]),
             thick: self.thick,
-            line: self.line,
+            line: self.steel.line,
             held: self.held,
             angle: Angle {
                 at: self.at,
@@ -206,29 +218,31 @@ impl Layer {
         }
     }
 
-    /// How fast the round left it (m/s), by the first leg of its path after it that the record gives a time; `None` where
-    /// it stayed, or its path ends with the plate.
-    fn left(&self, plan: &Plan) -> Option<f32> {
-        /// Resolution, metres: a leg that ends sooner past the plate may lie in it still.
-        const PAST: f32 = 0.01;
-        if self.held.is_some() {
-            return None;
-        }
-        let line = &plan.line;
-        let out = line.arc_of(self.at + self.along * self.line) + PAST;
-        let legs = line.arc.windows(2).zip(line.times.windows(2));
-        let mut timed = legs.filter(|(arc, time)| arc[1] > out && time[1] > time[0]);
-        (timed.next()).map(|(arc, time)| (arc[1] - arc[0]) / (time[1] - time[0]))
+    /// How thick the law that charges for it takes it to be (m): square to its face, where it was met at all.
+    fn square(&self) -> f32 {
+        square(&self.steel, self.along, self.normal)
     }
+}
+
+fn square(steel: &Steel, along: Vec3, normal: Vec3) -> f32 {
+    steel.line / steel.covered * -along.dot(normal)
+}
+
+/// How thick the steel of `rays` is behind a point of a face, by its normal, square to that (m); `None` where it has none.
+fn thick(rays: &Rays, (met, normal): (Vec3, Vec3), fitted: f32) -> Option<f32> {
+    let hair = Steel::of(rays, (met, normal), -normal, 0.0, HAIR, fitted);
+    (hair.covered > 0.0).then_some(hair.line)
 }
 
 /// Resolution, metres: a face is looked for so far to either side of where the record has it.
 const NEAR: f32 = 0.02;
 /// Resolution, metres: one line, as thin as the walk takes one.
 const HAIR: f32 = 1e-3;
+/// Resolution, metres: as far apart as plates that were fitted together stand at most.
+const FITTED: f32 = 0.03;
 
 /// The plate a round came off; `None` for any other hit, or where the tank's shapes have no face there.
-fn off(bodies: &[Body], plan: &Plan) -> Option<Layer> {
+fn off(kind: &Kind, bodies: &[Body], plan: &Plan) -> Option<Met> {
     let Way::Angle { turn, normal, .. } = plan.way else {
         return None;
     };
@@ -236,114 +250,235 @@ fn off(bodies: &[Body], plan: &Plan) -> Option<Layer> {
     let rays = Rays::new((bodies.iter()).filter(|body| body.node == node));
     let face = rays.entered(plan.entry + normal * NEAR, -normal, 2.0 * NEAR)?;
     let met = plan.entry + normal * (NEAR - face.at);
-    let thick = steel_left(&rays, met, -normal, 0.0, HAIR);
+    let thick = thick(&rays, (met, normal), 0.0)?;
     let along = plan.line.way((turn - BEFORE).max(0.0));
-    Some(Layer {
+    Some(Met {
+        says: named(kind, node),
         nodes: vec![node.to_owned()],
-        at: plan.entry,
-        normal,
-        along,
+        thick,
         line: thick / -along.dot(normal),
         held: None,
-        thick,
-        cost: 0.0,
-        is_main: false,
+        angle: Angle {
+            at: plan.entry,
+            normal,
+            back: -along,
+        },
     })
 }
 
-/// Every plate of `report` in the order met; `None` where the tank's shapes have no face where the record has one.
-fn layers(bodies: &[Body], report: &PenetrationReport, plan: &Plan) -> Option<Vec<Layer>> {
-    let layer = |(plate, crossing): (&Plate, &Crossing)| {
+/// The plates of steel that the round of `report` met, in their order, until it was held, or through a main one and all
+/// that lies against that; `None` where the tank's shapes have none where the record has one.
+fn layers<'b>(
+    kind: &Kind,
+    bodies: &'b [Body<'b>],
+    report: &PenetrationReport,
+    plan: &Plan,
+) -> Option<Vec<Layer<'b>>> {
+    let mut layers = Vec::new();
+    // How far along its path it was through a main one.
+    let mut through: Option<f32> = None;
+    for (nth, (plate, crossing)) in report.plates.iter().zip(&plan.crossings).enumerate() {
+        let is_through = plate.class == PlateClass::Main && crossing.exit.is_some();
+        if through.is_some_and(|end| !is_through || crossing.entry_arc > end + FITTED) {
+            break;
+        }
+        let of: Vec<&Body> = (bodies.iter().filter(|body| crossing.is_of(body))).collect();
+        if !of.iter().all(|body| is_steel(kind, body)) {
+            continue;
+        }
         let end = (crossing.exit).unwrap_or_else(|| plan.line.at(plan.line.length()));
         let run = end.distance(crossing.entry);
+        if is_through {
+            let end = crossing.entry_arc + run;
+            through = Some(through.map_or(end, |before| before.max(end)));
+        }
         let along = (end - crossing.entry).try_normalize();
         let along = along.unwrap_or_else(|| plan.line.way(crossing.entry_arc));
-        let rays = Rays::new((bodies.iter()).filter(|body| body.node == crossing.node));
-        let face = rays.entered(crossing.entry - along * NEAR, along, 2.0 * NEAR)?;
-        let met = crossing.entry - along * (NEAR - face.at);
-        let held = crossing.exit.is_none().then_some(run);
-        Some(Layer {
+        let from = crossing.entry - along * NEAR;
+        let rays = Rays::new(of.iter().copied());
+        // The round's middle may pass beside one substance of a node, where its edge met that.
+        let face = rays.entered(from, along, 2.0 * NEAR).or_else(|| {
+            let node = bodies.iter().filter(|body| body.node == crossing.node);
+            Rays::new(node).entered(from, along, 2.0 * NEAR)
+        })?;
+        let (met, normal) = (from + along * face.at, face.normal);
+        let depth = crossing.exit.is_none().then_some(run);
+        let wide = crossing.width;
+        let (on, into) = ((crossing.entry, normal), depth.unwrap_or(0.0));
+        let steel = Steel::of(&rays, on, along, into, wide, 0.0);
+        if steel.covered == 0.0 {
+            return None;
+        }
+        let thick = thick(&rays, (met, normal), 0.0);
+        layers.push(Layer {
+            nth,
             nodes: vec![crossing.node.clone()],
             at: crossing.entry,
-            normal: face.normal,
+            met,
+            normal,
             along,
-            line: held.map_or(run, |run| {
-                run + steel_left(&rays, crossing.entry, along, run, plan.calibre)
-            }),
-            held,
-            thick: steel_left(&rays, met, -face.normal, 0.0, HAIR),
+            run,
+            wide,
+            held: depth.map(|_| steel.line - steel.left),
+            // The round's middle may pass beside it.
+            thick: thick.unwrap_or_else(|| square(&steel, along, normal)),
+            steel,
+            bodies: of,
             cost: plate.cost_mm,
             is_main: plate.class == PlateClass::Main,
-        })
-    };
-    (report.plates.iter().zip(&plan.crossings))
-        .map(layer)
-        .collect()
+        });
+    }
+    Some(layers)
 }
 
-/// The armour of `layers` that decided it, and how much of it the round had in it (m): until the first main plate it went
-/// through, with what lies against that; or all of it, the last of which held the round. `None` for a hit that no plate
-/// decided.
-fn wall(mut layers: Vec<Layer>, report: &PenetrationReport) -> Option<(Vec<Layer>, f32)> {
-    let round = (RoundRegistry::shipped().get(&report.round))
-        .expect("a match's record names a round of this build")
-        .penetrator();
-    let lines = |layers: &[Layer]| layers.iter().map(|layer| layer.line).sum::<f32>();
+/// Whether `body` holds a round as steel does: no less than the weakest metal whose facts are stated. The tyre of a road
+/// wheel would read as armour by its length, and it costs a round next to nothing.
+fn is_steel(kind: &Kind, body: &Body) -> bool {
+    let registry = SubstanceRegistry::shipped_static();
+    let hard = |name: &str| registry.hard(name).ok();
+    let metals = (registry.keys().into_iter()).filter_map(hard);
+    let stated = metals.filter(|metal| metal.facts.is_some());
+    let least = stated.map(|metal| metal.factor()).reduce(f32::min);
+    // A track's own mesh names none.
+    let track = &kind.sheet().track.substance;
+    let matter = (body.mesh.substance.as_ref()).map_or(track, |matter| &matter.name);
+    hard(matter).is_some_and(|matter| least.is_some_and(|least| matter.factor() >= least))
+}
+
+/// The armour that decided a hit.
+struct Wall<'b> {
+    layers: Vec<Layer<'b>>,
+    /// How much of it the round had in it (m).
+    went: f32,
+    /// How fast it came out of it (m/s), if it did.
+    left: Option<f32>,
+}
+
+/// What `layers` were to the round. `None` for a hit that no plate decided, or where the record does not say what the round
+/// had.
+fn wall<'b>(
+    mut layers: Vec<Layer<'b>>,
+    report: &PenetrationReport,
+    plan: &Plan,
+) -> Option<Wall<'b>> {
+    let came = |layer: &Layer| layer.held.unwrap_or(layer.steel.line);
     match report.impact.verdict {
         ShotVerdict::NonPen => {
-            let (last, before) = layers.split_last()?;
-            let went = lines(before) + last.held?;
-            Some((layers, went))
+            layers.last()?.held?;
+            Some(Wall {
+                went: layers.iter().map(came).sum(),
+                layers,
+                left: None,
+            })
         }
         ShotVerdict::Penetration => {
             let first = layers
                 .iter()
                 .position(|layer| layer.is_main && layer.held.is_none())?;
             let one = one_wall(layers.split_off(first));
-            let spent: f32 = layers.iter().map(|layer| layer.cost).sum();
-            let left = capability(round, report.projectile.speed_mps) - spent;
-            let went = lines(&layers) + one.line * share(&one, left, round.caliber)?;
+            let round = (RoundRegistry::shipped().get(&report.round))
+                .expect("a match's record names a round of this build");
+            let round = into_armour(&round, report, plan.crossings[one.nth].t);
+            let had = reaches(round, &one, report, plan)?;
+            let share = share(one.square(), one.cost, had, round.caliber)?;
+            let went = layers.iter().map(came).sum::<f32>() + one.steel.line * share;
+            let left = (had > one.cost).then(|| speed_for(round, had - one.cost));
             layers.push(one);
-            Some((layers, went))
+            Some(Wall { layers, went, left })
         }
         ShotVerdict::Ricochet | ShotVerdict::Damaged => None,
     }
 }
 
-/// The first of `layers`, and every main plate after it that the round went through without leaving the wall between.
+/// Plates that lie against one another, as one.
 fn one_wall(layers: Vec<Layer>) -> Layer {
-    /// Resolution, metres: as far apart as plates that were fitted together stand at most.
-    const FITTED: f32 = 0.03;
     let mut layers = layers.into_iter();
     let mut one = layers.next().expect("a penetration is through a plate");
-    // As thick for its line as the plate met first.
-    let square = one.thick / one.line;
     for layer in layers {
-        let from = (layer.at - one.at).dot(one.along);
-        if !layer.is_main || layer.held.is_some() || from > one.line + FITTED {
-            break;
-        }
-        one.line = one.line.max(from + layer.line);
+        one.run = (one.run).max((layer.at - one.at).dot(one.along) + layer.run);
         one.cost += layer.cost;
         one.nodes.extend(layer.nodes);
+        one.bodies.extend(layer.bodies);
     }
-    one.thick = square * one.line;
+    if one.nodes.len() > 1 {
+        let rays = Rays::new(one.bodies.iter().copied());
+        one.steel = Steel::of(
+            &rays,
+            (one.at, one.normal),
+            one.along,
+            0.0,
+            one.wide,
+            FITTED,
+        );
+        let thick = thick(&rays, (one.met, one.normal), FITTED);
+        one.thick = thick.unwrap_or_else(|| one.square());
+    }
     one
 }
 
-/// How many times as thick `plate`, met as it was, would have taken all of a round's `capability` (reference-mm): the
-/// game's law of what a plate costs, which for one thinner than the round is wide is less than for as much of a thick one.
-/// `None` for a plate that cost nothing.
-fn share(plate: &Layer, capability: f32, calibre: f32) -> Option<f32> {
+/// What the `round` had as it came to the `wall` (reference-mm): what it met the tank with, less what the plates before
+/// took. Where it had come off a plate, burst or gone through a part by then, the record has no more than its speed on the
+/// leg of its path to the wall and on the one from it; `None` where neither gives that.
+fn reaches(round: RoundBody, wall: &Layer, report: &PenetrationReport, plan: &Plan) -> Option<f32> {
+    /// Resolution, metres: the wire gives a point to a millimetre, so a speed over less would be off by a hundredth.
+    const LEG: f32 = 0.1;
+    let (line, into) = (&plan.line, plan.crossings[wall.nth].entry_arc);
+    let (t, out) = (plan.crossings[wall.nth].t, into + wall.run);
+    let turns = report.ricochets.iter().map(|off| off.t);
+    let last = (turns.chain(report.burst.iter().map(|burst| burst.t)))
+        .filter(|&at| at <= t)
+        .reduce(f32::max);
+    let parts = (plan.boxes.iter().filter_map(|part| part.entered)).map(|at| line.arc_of(at));
+    let parts: Vec<f32> = parts.collect();
+    if last.is_none() && parts.iter().all(|&at| at > into - BEFORE) {
+        let spent: f32 = report.plates[..wall.nth]
+            .iter()
+            .map(|plate| plate.cost_mm)
+            .sum();
+        return Some(capability(round, report.projectile.speed_mps) - spent);
+    }
+    let others = plan.crossings.iter().map(|crossing| crossing.entry_arc);
+    let others = others.filter(|at| !(into - BEFORE..=out).contains(at));
+    let met: Vec<f32> = others.chain(parts).collect();
+    // Within a plate or a part it slows.
+    let is_free = |from: f32, to: f32| {
+        let inside = from - BEFORE..to - BEFORE;
+        !met.iter().any(|at| inside.contains(at))
+    };
+    let legs = line.arc.windows(2).zip(line.times.windows(2));
+    let legs: Vec<_> = (legs.map(|(arc, time)| (arc[0]..arc[1], time[0]..time[1]))).collect();
+    let to =
+        (legs.iter().find(|(arc, _)| (arc.end - into).abs() < BEFORE)).filter(|(arc, time)| {
+            is_free(arc.start, arc.end) && last.is_none_or(|last| time.start >= last)
+        });
+    let from = legs
+        .iter()
+        .find(|(arc, _)| arc.start > into + BEFORE && arc.end > out + BEFORE)
+        .filter(|(arc, _)| is_free(into, arc.end));
+    let told = [(to, 0.0), (from, wall.cost)]
+        .into_iter()
+        .filter_map(|(leg, spent)| {
+            let (arc, time) = leg?;
+            let (run, took) = (arc.end - arc.start, time.end - time.start);
+            (run > LEG && took > 0.0).then(|| (run, capability(round, run / took) + spent))
+        });
+    let longest = told.max_by(|(one, _), (other, _)| one.total_cmp(other));
+    longest.map(|(_, had)| had)
+}
+
+/// How many times as thick a plate, met as it was, would have taken all a round `had` (reference-mm), of one so `thick`
+/// that `cost` it this much: the game's law of what a plate costs, which for one thinner than the round is wide is less
+/// than for as much of a thick one. `None` for a plate that cost nothing.
+fn share(thick: f32, cost: f32, had: f32, calibre: f32) -> Option<f32> {
     /// Resolution: each halves what is left open, and after so many that is less than one in a million.
     const HALVINGS: usize = 40;
     let laws: PlateCapacity = WalkLaws::default().plate_capacity;
-    let ratio = f64::from(plate.thick / calibre);
-    if plate.cost <= 0.0 || ratio <= 0.0 {
+    let ratio = f64::from(thick / calibre);
+    if cost <= 0.0 || ratio <= 0.0 {
         return None;
     }
     let takes = |share: f64| share * laws.charge(share * ratio);
-    let wanted = f64::from(capability / plate.cost) * takes(1.0);
+    let wanted = f64::from(had / cost) * takes(1.0);
     // A plate as thick as the round is wide is charged whole, so the last of these takes as much as is wanted.
     let (mut low, mut high) = (1.0_f64, wanted.max(ratio.recip()).max(1.0));
     for _ in 0..HALVINGS {
@@ -476,12 +611,14 @@ fn names(kind: &Kind, bodies: &[Body], plan: &Plan) -> Vec<Name> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ballistics::slope_charge;
     use crate::damage_cam::pen_cam::plan::tests::{Library, Record};
+    use crate::damage_cam::{Burst, Ricochet, RoundEnd};
 
     /// A held round shows less than the armour that held it and has spent all it had on that, and one that came through
     /// shows as much at least as it came through. The player reads the verdict's reason from the two bars. Mutants: what
     /// went into earlier plates not counted; the speed at the muzzle, or the whole round with its carrier, for what it
-    /// had; the steel behind a held round measured along a hollow plate's lip.
+    /// had; the steel behind a held round measured along a hollow plate's lip; no bars for what the round met far behind.
     #[test]
     fn what_a_round_had_decides_as_the_record_does() {
         /// Resolution: the record's figures are rounded for the wire.
@@ -497,7 +634,9 @@ mod tests {
             let verdict = report.impact.verdict;
             let figures = Figures::of(kind, &report, &plan, &[], false);
             let Some(went) = figures.went else {
-                continue; // No plate decided it.
+                let is_plain = verdict == ShotVerdict::Penetration && report.ricochets.is_empty();
+                assert!(!is_plain, "{stem}: a plate let the round in");
+                continue;
             };
             let armour: f32 = figures.plates.iter().map(|plate| plate.line).sum();
             let says = format!("{stem}: {went} m of {armour} m");
@@ -521,6 +660,206 @@ mod tests {
         assert!(held > 0 && through > 0, "{held}, {through}");
     }
 
+    /// The steel shown of a plate is that which the record's line went through: charged by the game's law it is the chord
+    /// that the record has for it. The player holds the armour against the round by it. Mutants: the way from where the
+    /// round's first edge went in to where its last came out, which runs on through the dish of a wheel; a core as wide as
+    /// its carrier; a wheel measured with its tyre.
+    #[test]
+    fn the_steel_of_a_plate_is_what_the_record_charged_for() {
+        /// Resolution: the record's charge reads the mean normal of the whole round's way in, and this that of its middle.
+        const ALLOWS: f32 = 0.03;
+        let (laws, rounds) = (WalkLaws::default(), RoundRegistry::shipped());
+        let (mut plates, mut dished) = (0, 0);
+        for Record {
+            stem,
+            report,
+            plan,
+            kind,
+        } in Library::load().records
+        {
+            let round = rounds.get(&report.round).unwrap();
+            let mut presets = rounds.contact_presets();
+            let (_, preset) = presets.find(|(key, _)| *key == round.round_type).unwrap();
+            let bodies = bodies::of(kind, &report.stance);
+            // What is met together is charged as one.
+            let spans = plan.crossings.iter().map(|met| {
+                let end = met.exit.map_or(plan.line.length(), |exit| {
+                    met.entry_arc + exit.distance(met.entry)
+                });
+                (met.entry_arc, end)
+            });
+            let spans: Vec<_> = spans.collect();
+            for layer in (layers(kind, &bodies, &report, &plan).into_iter()).flatten() {
+                let (from, to) = spans[layer.nth];
+                let mut others = (spans.iter().enumerate())
+                    .filter(|&(nth, _)| nth != layer.nth)
+                    .map(|(_, span)| span);
+                if others.any(|&(start, end)| start <= to && from <= end) {
+                    continue;
+                }
+                let plate = &report.plates[layer.nth];
+                let cosine = -layer.along.dot(layer.normal);
+                let of_slope =
+                    slope_charge(cosine, preset.slope_tan, plate.factor / laws.rha_reference);
+                let thin = f64::from(layer.square() / layer.wide);
+                let charge = (laws.plate_capacity.charge(thin) * of_slope) as f32;
+                let charged = plate.chord_mm * 1e-3 / charge;
+                let shown = layer.held.unwrap_or(layer.steel.line);
+                assert!(
+                    (shown - charged).abs() <= ALLOWS * charged,
+                    "{stem}: {shown} m of {}, and {charged} m charged for",
+                    plate.name
+                );
+                plates += 1;
+                dished += u32::from(layer.run > (1.0 + 2.0 * ALLOWS) * shown);
+            }
+        }
+        assert!(plates > 0 && dished > 0, "{plates}, {dished}");
+    }
+
+    /// Every main plate counts as steel, and no tyre does, whose length would be added to armour and penetration alike: the
+    /// player would read centimetres that cost the round nothing. Mutants: a bound over cast armour; none at all.
+    #[test]
+    fn armour_is_steel_and_a_tyre_is_not() {
+        let (mut plates, mut tyres) = (0, 0);
+        for kind in crate::kind::shipped().iter() {
+            for body in bodies::of(kind, &default()) {
+                if body.part == Part::Armour {
+                    assert!(is_steel(kind, &body), "{}", body.node);
+                    plates += 1;
+                } else if body.is_bare && body.mesh.substance.is_some() {
+                    assert!(!is_steel(kind, &body), "{}", body.node);
+                    tyres += 1;
+                }
+            }
+        }
+        assert!(plates > 0 && tyres > 0, "{plates}, {tyres}");
+    }
+
+    /// The speed told of a round that came through is the one it flew on with: what it had at the plate, less the plate's
+    /// cost. Its penetration is told by the same. Mutants: the plates before not paid for; the speed on a later leg.
+    #[test]
+    fn a_round_leaves_a_plate_as_fast_as_the_record_has_it() {
+        /// Resolution: a leg of a tenth of a metre, its ends rounded to a millimetre and a microsecond.
+        const ROUNDED: f32 = 0.02;
+        let mut legs = 0;
+        for Record {
+            stem,
+            report,
+            plan,
+            kind,
+        } in Library::load().records
+        {
+            let figures = Figures::of(kind, &report, &plan, &[], false);
+            let Some(left) = figures.round.left else {
+                continue;
+            };
+            let mut main = report.plates.iter().zip(&plan.crossings);
+            let (_, through) = main
+                .find(|(plate, _)| plate.class == PlateClass::Main)
+                .unwrap();
+            let out = plan.line.arc_of(through.exit.unwrap());
+            let (arc, times) = (&plan.line.arc, &plan.line.times);
+            let after = arc.iter().position(|at| (at - out).abs() < 1e-3);
+            let Some(after) = after.filter(|&nth| nth + 1 < arc.len()) else {
+                continue;
+            };
+            let (run, took) = (arc[after + 1] - arc[after], times[after + 1] - times[after]);
+            if run > 0.1 {
+                assert!(
+                    (left * took / run - 1.0).abs() < ROUNDED,
+                    "{stem}: {left} m/s"
+                );
+                legs += 1;
+            }
+        }
+        assert!(legs > 0, "a round flew on from a plate");
+    }
+
+    /// What a round lost before it came to the plate is no penetration: of one that had come off the tank it is what the
+    /// path after the plate says, or none is shown. Fixture: a recorded penetration whose round met the tank half as fast
+    /// again and bounced before the plate. Mutant: the speed of the first contact.
+    #[test]
+    fn what_a_bounce_took_is_no_penetration() {
+        let mut told = 0;
+        for Record {
+            stem, report, kind, ..
+        } in Library::load().records
+        {
+            let went = |report: &PenetrationReport| {
+                Figures::of(kind, report, &Plan::new(report), &[], false).went
+            };
+            let main = (report.plates.iter()).find(|plate| plate.class == PlateClass::Main);
+            let (ShotVerdict::Penetration, Some(main), true) =
+                (report.impact.verdict, main, report.ricochets.is_empty())
+            else {
+                continue;
+            };
+            let mut bounced = report.clone();
+            bounced.projectile.speed_mps *= 1.5;
+            bounced.ricochets.push(Ricochet {
+                t: main.t,
+                point: main.entry,
+                normal: report.impact.normal,
+                incoming: report.impact.incoming,
+                outgoing: report.impact.incoming,
+                volume: main.name.clone(),
+            });
+            let (was, is) = (went(&report), went(&bounced));
+            if let (Some(was), Some(is)) = (was, is) {
+                assert!((is / was - 1.0).abs() < 0.05, "{stem}: {is} m, not {was}");
+                told += 1;
+            }
+        }
+        assert!(told > 0, "a path says what reached a plate");
+    }
+
+    /// A burst is told inside only past the main plate that let the round in, and on impact only as the round met the tank,
+    /// both by the record's times and whatever came of the hit: a nose piece may go on through the plate that the shell
+    /// burst on, and a delay may run out in a round that is held. Mutants: the place by the verdict; the moment by it.
+    #[test]
+    fn a_burst_is_told_where_and_when_it_came() {
+        let records = Library::load().records;
+        let bursting = |record: &&Record| record.report.burst.is_some();
+        let of_burst = &records.iter().find(bursting).unwrap().report;
+        let burst = of_burst.burst.as_ref().unwrap();
+        let (mut through, mut held) = (0, 0);
+        for Record {
+            stem, report, kind, ..
+        } in &records
+        {
+            let last = report.path.last().unwrap().t;
+            let tells = |t: f32| {
+                let report = PenetrationReport {
+                    round: of_burst.round.clone(),
+                    burst: Some(Burst { t, ..burst.clone() }),
+                    ..report.clone()
+                };
+                let figures = Figures::of(kind, &report, &Plan::new(&report), &[], false);
+                (figures.burst.unwrap(), figures.round.burst_on_impact)
+            };
+            assert_eq!(tells(0.0), (Place::Outside, true), "{stem}");
+            match report.impact.verdict {
+                ShotVerdict::NonPen => {
+                    assert_eq!(tells(last + 0.01), (Place::Outside, false), "{stem}");
+                    held += 1;
+                }
+                ShotVerdict::Penetration if matches!(report.end, RoundEnd::Rest { .. }) => {
+                    let mut main =
+                        (report.plates.iter()).filter(|plate| plate.class == PlateClass::Main);
+                    let t = main.next().unwrap().t;
+                    if t > 0.0 {
+                        assert_eq!(tells(0.5 * t), (Place::Outside, false), "{stem}");
+                    }
+                    assert_eq!(tells(last), (Place::Inside, false), "{stem}");
+                    through += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(through > 0 && held > 0, "{through}, {held}");
+    }
+
     /// The penetration shown of a round that came through is the thickness that would have held it, by the law that
     /// charged it for the plate. The player compares it with their armour. Fixture: plates from a fifth of the round's
     /// width to twice that, and a round with just what one some times as thick costs. Mutant: the capability over the cost,
@@ -531,19 +870,9 @@ mod tests {
         let calibre = 0.1;
         let costs = |thick: f32| 1e3 * thick * laws.charge(f64::from(thick / calibre)) as f32;
         for thick in [0.02, 0.05, 0.1, 0.2] {
-            let plate = Layer {
-                nodes: Vec::new(),
-                at: Vec3::ZERO,
-                normal: -Vec3::X,
-                along: Vec3::X,
-                line: thick,
-                held: None,
-                thick,
-                cost: costs(thick),
-                is_main: true,
-            };
             for times in [1.0, 1.5, 4.0] {
-                let share = share(&plate, costs(times * thick), calibre).unwrap();
+                let had = costs(times * thick);
+                let share = share(thick, costs(thick), had, calibre).unwrap();
                 assert!(
                     (share - times).abs() < 1e-3 * times,
                     "{thick} m: {share}, not {times}"

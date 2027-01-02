@@ -5,8 +5,9 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 
-use super::{HitsPage, ONE, sign};
+use super::{HitsPage, ONE, Signs};
 use crate::damage_cam::hits::{HitsTaken, TakenHit};
+use crate::damage_cam::pen_cam::plan::Plan;
 use crate::kind::Kinds;
 use crate::overlay::look as overlay;
 use crate::rounds::RoundRegistry;
@@ -28,7 +29,7 @@ pub(super) fn spawn(
     fonts: &UiFonts,
     hits: &HitsTaken,
     kinds: &Kinds,
-    images: &mut Assets<Image>,
+    (signs, images): (&mut Signs, &mut Assets<Image>),
 ) {
     let look = &page_look().list;
     let padding = look.padding_px.0.0;
@@ -82,7 +83,13 @@ pub(super) fn spawn(
                 ));
             }
             let ends = [is_first, tank(nth + 1) != tank(nth)];
-            row(list, fonts, images, (nth, hit, is_knockout), ends);
+            row(
+                list,
+                fonts,
+                (&mut *signs, &mut *images),
+                (nth, hit, is_knockout),
+                ends,
+            );
         }
     });
 }
@@ -91,7 +98,7 @@ pub(super) fn spawn(
 fn row(
     list: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
-    images: &mut Assets<Image>,
+    (signs, images): (&mut Signs, &mut Assets<Image>),
     (nth, hit, is_knockout): (usize, &TakenHit, bool),
     [is_first, is_last]: [bool; 2],
 ) {
@@ -152,9 +159,9 @@ fn row(
             BackgroundColor(ground(1.0)),
         ))
         .with_children(|place| {
-            let report = &hit.report;
-            let of = (report.impact.verdict, report.burst.is_some());
-            place.spawn(sign(images, of, look.sign_px.0.0));
+            let plan = Plan::new(&hit.report);
+            let of = (plan.verdict, plan.burst.map(|burst| burst.place));
+            place.spawn(signs.of(images, of, look.sign_px.0.0));
         });
         row.spawn(Node {
             flex_direction: FlexDirection::Column,
