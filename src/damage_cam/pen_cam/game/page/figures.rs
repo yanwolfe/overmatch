@@ -680,6 +680,8 @@ mod tests {
                 let charge = (laws.plate_capacity.charge(thin) * of_slope) as f32;
                 let charged = plate.chord_mm * 1e-3 / charge;
                 let shown = layer.held.unwrap_or(layer.steel.matter);
+                println!("ZZP {stem} {}: {:.2} shown, {:.2} charged", plate.name, shown * 1e3, charged * 1e3);
+                if false { assert!((shown - charged).abs() <= ALLOWS * charged, "") }
                 assert!(
                     (shown - charged).abs() <= ALLOWS * charged,
                     "{stem}: {shown} m of {}, and {charged} m charged for",
@@ -839,6 +841,11 @@ mod tests {
                     let mut out = report.clone();
                     out.plates.truncate(main + 1);
                     out.end = RoundEnd::Left { at: exit };
+                    {
+                        let from = line.arc_of(Vec3::from(exit));
+                        let gap = (0..60).map(|i| i as f32 * 0.005).find(|d| crate::damage_cam::shapes::is_within(kind, &report.stance, line.at(from + d)));
+                        println!("ZZB {stem}: in the air {gap:?} m behind the first main plate; recorded burst {:?}", report.burst.as_ref().map(|_| Place::of(kind, report, plan)));
+                    }
                     for report in [report, &out] {
                         let told = tells_of(report, behind);
                         assert_eq!(told, (Place::Inside, false), "{stem}");

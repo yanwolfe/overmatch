@@ -184,3 +184,61 @@ pub(super) fn of<'k>(kind: &'k Kind, stance: &Stance) -> Vec<Body<'k>> {
     }
     all
 }
+
+#[cfg(test)]
+mod zz {
+    use super::*;
+    fn next(seed: &mut u64) -> f32 { *seed ^= *seed << 13; *seed ^= *seed >> 7; *seed ^= *seed << 17; (*seed >> 40) as f32 / (1u64 << 24) as f32 }
+
+    #[test]
+    fn zz_every_body_is_walked() {
+        let mut seed = 7u64;
+        for kind in crate::kind::shipped().iter() {
+            let all = of(kind, &default());
+            let mut names: Vec<&str> = all.iter().filter(|b| b.matter.is_some()).map(|b| b.node).collect();
+            names.sort(); names.dedup();
+            for name in names {
+                let bodies: Vec<&Body> = all.iter().filter(|b| b.node == name).collect();
+                let (mut some, mut none, mut panics) = (0, 0, 0);
+                let mut said = String::new();
+                for _ in 0..120 {
+                    let b = bodies[(next(&mut seed) * bodies.len() as f32) as usize % bodies.len()];
+                    let n = b.mesh.indices.len() / 3;
+                    let t = (next(&mut seed) * n as f32) as usize % n;
+                    let c = |k: usize| b.stands.transform_point3(Vec3::from(b.mesh.positions[b.mesh.indices[3 * t + k] as usize]));
+                    let (p, q, r) = (c(0), c(1), c(2));
+                    let (mut u, mut v) = (next(&mut seed), next(&mut seed));
+                    if u + v > 1.0 { u = 1.0 - u; v = 1.0 - v; }
+                    let at = p + (q - p) * u + (r - p) * v;
+                    let Some(n) = (q - p).cross(r - p).try_normalize() else { continue };
+                    let side = n.any_orthonormal_vector();
+                    let along = (-n + (side * (next(&mut seed) - 0.5) + n.cross(side) * (next(&mut seed) - 0.5)) * 3.0).normalize();
+                    for (wide, fitted) in [(0.088, 0.0), (0.037, 0.0), (1e-3, 0.0), (0.075, 0.03)] {
+                        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plug(&bodies, (at, along), wide, fitted).map(|p| (p.matter, p.thick, p.beyond(0.01)))));
+                        match got {
+                            Ok(Some((m, t, b))) if m.is_finite() && t.is_finite() && b <= m + 1e-5 => some += 1,
+                            Ok(Some(x)) => { panics += 1; said = format!("{x:?}"); }
+                            Ok(None) => none += 1,
+                            Err(e) => { panics += 1; said = e.downcast_ref::<String>().cloned().unwrap_or_default(); }
+                        }
+                    }
+                }
+                if none + panics > 0 { println!("ZZ {} {name}: {some} told, {none} none, {panics} panics {}", kind.sheet().display_name, said.chars().take(200).collect::<String>()); }
+            }
+            println!("ZZ {} done", kind.sheet().display_name);
+        }
+    }
+
+    #[test]
+    fn zz_within() {
+        for kind in crate::kind::shipped().iter() {
+            for body in of(kind, &default()) {
+                if !matches!(body.part, Part::Crew | Part::Module | Part::Shell | Part::Gear) { continue; }
+                let n = body.mesh.positions.len() as f32;
+                let mid = body.mesh.positions.iter().map(|&p| body.stands.transform_point3(Vec3::from(p))).sum::<Vec3>() / n;
+                let is = shapes::is_within(kind, &default(), mid);
+                if is == (body.part == Part::Gear) { println!("ZZW {} {:?} {}: {is} at {mid}", kind.sheet().display_name, body.part, body.node); }
+            }
+        }
+    }
+}
