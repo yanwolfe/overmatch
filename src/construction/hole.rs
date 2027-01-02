@@ -288,7 +288,7 @@ impl Solid {
     /// Where the axis of a round `radius` wide can go in it, the round touching none of its sides;
     /// `None` where it does not fit its front. SIMPLIFIED: as for one that goes along it.
     fn passing(self, radius: f64) -> Option<Self> {
-        (self.front > radius).then(|| Self {
+        (self.front > radius).then_some(Self {
             front: self.front - radius,
             back: self.back - radius,
             ..self
