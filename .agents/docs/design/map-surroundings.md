@@ -133,8 +133,8 @@ numbers, each with its reason.
   4. check across files (play area against spawn points and placements);
   5. compute the digest from the bytes it read;
   6. publish.
-- `content_digest(root)` is `load(root).digest`, so the digest's caller (`src/net/protocol.rs:75`)
-  gets the same checks.
+- The handshake (`src/net/compatibility.rs`) states the digest of the manifest the process loaded
+  (`map::shipped`), so it gets the same checks.
 - Mutation witnesses: editing `boundary.ron` or `terrain_masks.png` changes the digest.
 - The height and mask decoders still read their files a second time
   (`terrain_grid::decode_height_grid`, `GroundField::load_painted`). That double read is

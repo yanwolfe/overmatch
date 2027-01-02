@@ -1057,7 +1057,6 @@ struct LaunchHull {
     tank: Entity,
     rig: &'static Rig,
     detached: Option<&'static TurretDetached>,
-    pose: &'static GlobalTransform,
     position: &'static Position,
     rotation: &'static Rotation,
     body: &'static HullBody,
@@ -1072,8 +1071,10 @@ struct LaunchHull {
 /// The fixed hull body is spawn-built; only the assembly pose enters the release.
 fn launch_turrets_on_cookoff(
     cooked_ammo: Query<&VolumeOf, (With<CookedOff>, Added<CookedOff>)>,
-    turrets: Query<(&GlobalTransform, &TurretBody), With<Turret>>,
+    turrets: Query<&TurretBody, With<Turret>>,
     hulls: Query<LaunchHull>,
+    parents: Query<&ChildOf>,
+    locals: Query<&Transform>,
     mut commands: Commands,
 ) {
     // Deduplicate simultaneous pools to avoid evaluating the same owner's split twice.
@@ -1088,15 +1089,20 @@ fn launch_turrets_on_cookoff(
             // A later pool can cook off after the assembly has left.
             return;
         }
-        let (global, body) = turrets.get(hull.rig.turret).expect(
-            "a mounted assembly has Turret, TurretBody and GlobalTransform: Body \
-             spawns them together and detachment records TurretDetached on the root",
-        );
+        let mounted = "a mounted assembly has Turret and TurretBody and hangs under its root: Body \
+                       spawns it so and detachment records TurretDetached on the root";
+        let body = turrets.get(hull.rig.turret).expect(mounted);
         let frame = Transform::from_translation(hull.position.0).with_rotation(hull.rotation.0);
-        // Both globals share a propagation moment. Rebase their relative pose onto Writeback's
-        // current physics pose. The Assembly gate certifies unit scale; decomposition rounds it.
-        let mut relative = global.reparented_to(hull.pose);
-        relative.scale = Vec3::ONE;
+        let (ring, turn) = crate::tank::rig_world_pose(
+            hull.rig.turret,
+            hull.tank,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            &parents,
+            &locals,
+        )
+        .expect(mounted);
+        let relative = Transform::from_translation(ring).with_rotation(turn);
         let pose = frame * relative;
         let turret_centre = relative.transform_point(body.centre_of_mass);
         let carried = hull.velocity.0
@@ -2093,7 +2099,6 @@ mod tests {
     /// The game's damage model: fixture full-vehicle properties and stationary motion.
     fn hull() -> impl Bundle {
         (
-            GlobalTransform::IDENTITY,
             Position(Vec3::ZERO),
             Rotation::IDENTITY,
             explicit_mass(
@@ -2117,7 +2122,7 @@ mod tests {
                     centre_of_mass: Vec3::new(0.1, 0.4, -0.2),
                 },
                 ChildOf(tank),
-                GlobalTransform::IDENTITY,
+                Transform::IDENTITY,
             ))
             .id();
         link_rig(world, tank, turret, Transform::IDENTITY);
@@ -2146,7 +2151,7 @@ mod tests {
     /// The game's damage model: a mounted assembly cannot lose required construction data.
     /// This is a composition bug, not the named state of an assembly that has already left.
     #[test]
-    #[should_panic(expected = "a mounted assembly has Turret, TurretBody and GlobalTransform")]
+    #[should_panic(expected = "a mounted assembly has Turret and TurretBody")]
     fn a_mounted_assembly_missing_body_data_panics() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = physics_app();

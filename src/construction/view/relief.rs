@@ -838,7 +838,14 @@ impl Field {
             let skin = if face.cut { Skin::Core } else { skin };
             let vertices: Vec<(Vec3, Vec3)> =
                 (face.drawn.iter().copied().zip(face.normals.iter().copied())).collect();
-            let triangles = face.triangles();
+            // A simple outline, counter-clockwise, always clips.
+            let triangles = ears(&face.flat(&face.drawn), face.wander_m).unwrap_or_else(|| {
+                panic!(
+                    "construction {}: a break folds a face of chunk {c} under {}'s relief; bake it \
+                     again (`bake-constructions`), which refuses it",
+                    kind.asset.id, self.visual
+                )
+            });
             faces.polygon(face.n, &vertices, &triangles, look, offset, (tag, skin));
         }
     }
@@ -918,14 +925,6 @@ struct Outline {
 }
 
 impl Outline {
-    /// Its triangles over `drawn` ([`ears`]).
-    fn triangles(&self) -> Vec<[usize; 3]> {
-        ears(&self.flat(&self.drawn), self.wander_m).expect(
-            "a drawn outline is simple and counter-clockwise: the bake's refuse_folds \
-             keeps each point of a relieved face clear of the edges it does not end at every reach",
-        )
-    }
-
     /// `outline` seen along its normal.
     fn flat(&self, outline: &[Vec3]) -> Vec<Vec2> {
         let t = (self.corners[1] - self.corners[0]).normalize();
@@ -1626,16 +1625,16 @@ mod tests {
         }
     }
 
-    /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING, in either form, under a fixture
-    /// steep enough that the gate holds some faces: a rough relief stated in the bake's own mean
+    /// NO BREAK BRINGS A FACE THE BAKE PASSES NEAR FOLDING, in either form, under a fixture
+    /// steep enough that the bake holds some faces: a rough relief stated in the bake's own mean
     /// cell width over the finest shipped construction ([`finest`]), and a torn one of 40 of each
     /// member's thicknesses, fading over 10, over each that tears ([`torn`]). Each relieved chunk is
-    /// drawn beside each break its relief can draw on its own faces, alone; every face the gate
+    /// drawn beside each break its relief can draw on its own faces, alone; every face the bake
     /// passes ([`Field::face_may_fold`]), hull or cut, draws an outline clear of folding
-    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the gate holds
-    /// is not drawn clear. The margin makes it one verdict on every platform: the gate's own
+    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the bake holds
+    /// is not drawn clear. The margin makes it one verdict on every platform: the bake's own
     /// allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
-    /// never-fold panic relies on it for every face any break draws. A gate over a face's law
+    /// never-fold panic relies on it for every face any break draws. A check over a face's law
     /// corners alone, blind to the chords the draw joins its edge points by, or one blind to a
     /// break its form draws, fails here.
     #[test]
@@ -1711,7 +1710,7 @@ mod tests {
                     moved += usize::from(face.drawn != face.corners);
                     assert!(
                         unfolded(&flat) && ears(&flat, face.wander_m).is_some(),
-                        "chunk {c}: a face the gate passes is drawn within the margin of folding"
+                        "chunk {c}: a face the bake passes is drawn within the margin of folding"
                     );
                 }
             }
