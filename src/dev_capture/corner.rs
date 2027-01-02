@@ -1,10 +1,12 @@
 //! The game's damage-model view, game state only: offline replay evidence for corner shaders.
 //! The shooter projection is encoded and decoded at plan admission, then stored at its cue.
-//! No round flies and no simulated HP pool changes.
+//! No round flies and no simulated HP pool changes. A plan's `hits` are admitted here too, for the page that shows a
+//! player the hits they took.
 
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use crate::battle_mode::{BattleMode, Lineup};
 use crate::damage_cam::PenetrationReport;
@@ -20,6 +22,14 @@ use crate::{CombatantId, CombatantLife, ShotClock, ShotId};
 pub(crate) struct ReplayReport {
     path: PathBuf,
     payload: ShooterReplay,
+    report: PenetrationReport,
+}
+
+impl ReplayReport {
+    /// The whole of it, as the struck tank's player has it.
+    pub(super) fn whole(&self) -> &PenetrationReport {
+        &self.report
+    }
 }
 
 impl TryFrom<PathBuf> for ReplayReport {
@@ -33,14 +43,22 @@ impl TryFrom<PathBuf> for ReplayReport {
             )
         };
         let report = PenetrationReport::load(&path).map_err(refusal)?;
-        // A plan is read before there is an app to hold the kinds.
-        let kinds = Kinds::load(&crate::assets::asset_root())
-            .map_err(|findings| refusal(crate::bake::render(&findings)))?;
-        let payload = payload(&BattleMode::shipped().lineup(&kinds), &report)
-            .map_err(|error| refusal(error.to_string()))?;
-        Ok(Self { path, payload })
+        let lineup = LINEUP.as_ref().map_err(|fault| refusal(fault.clone()))?;
+        let payload = payload(lineup, &report).map_err(|error| refusal(error.to_string()))?;
+        Ok(Self {
+            path,
+            payload,
+            report,
+        })
     }
 }
+
+/// A plan is read before there is an app to hold the kinds.
+static LINEUP: LazyLock<Result<Lineup, String>> = LazyLock::new(|| {
+    (Kinds::load(&crate::assets::asset_root()))
+        .map(|kinds| BattleMode::shipped().lineup(&kinds))
+        .map_err(|findings| crate::bake::render(&findings))
+});
 
 /// `report` as the corner is sent it. Refused of a tank `lineup` does not field, of which the corner has no form to draw.
 fn payload(lineup: &Lineup, report: &PenetrationReport) -> Result<ShooterReplay, CodecError> {

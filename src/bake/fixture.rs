@@ -451,6 +451,25 @@ fn glb_bytes(nodes: &[&Node]) -> Vec<u8> {
     )
 }
 
+/// Point the POSITION accessor of `node`'s first primitive in the model at `glb` past the end of the file's data, which
+/// the glTF reader accepts.
+pub(super) fn unplace(glb: &Path, node: &str) {
+    let gltf::binary::Glb { json, bin, .. } =
+        gltf::binary::Glb::from_reader(std::fs::File::open(glb).expect("a written fixture"))
+            .expect("a fixture is a glb");
+    let mut document: serde_json::Value = serde_json::from_slice(&json).expect("a fixture's JSON");
+    let nodes = document["nodes"].as_array().expect("a fixture has nodes");
+    let node = nodes.iter().find(|candidate| candidate["name"] == node);
+    let at = |index: &serde_json::Value| index.as_u64().expect("an index") as usize;
+    let mesh = at(&node.expect("the node is in the fixture")["mesh"]);
+    let places = at(&document["meshes"][mesh]["primitives"][0]["attributes"]["POSITION"]);
+    let bin = bin.expect("a fixture has a BIN chunk");
+    document["accessors"][places]["byteOffset"] = bin.len().into();
+    let json = serde_json::to_vec(&document).expect("the document serializes");
+    let bytes = container(&json, &bin);
+    std::fs::write(glb, bytes).expect("the fixture is written again");
+}
+
 /// The glb container: a 12-byte header and the JSON and BIN chunks, each padded to four bytes.
 fn container(json: &[u8], binary: &[u8]) -> Vec<u8> {
     let pad = |chunk: &[u8], filler: u8| {

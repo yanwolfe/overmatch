@@ -42,7 +42,7 @@ macro_rules! shade {
 
 shade! {
     /// Of `assets/shaders/pen_cam_body.wesl`.
-    BodyShade: lit gloss lamp glass behind inner quiet held held_light heat channel rim rim_from pop seam
+    BodyShade: lit gloss lamp glass behind inner quiet held held_light heat channel rim rim_from pop seam painted hollow
 }
 
 shade! {
@@ -137,6 +137,7 @@ pub(crate) struct HitEyes {
     pub(crate) field_deg: Sourced<Positive>,
     pub(crate) cut: CutEye,
     pub(crate) bounce: BounceEye,
+    pub(crate) angle: AngleEye,
     pub(crate) parts: PartsEye,
 }
 
@@ -165,6 +166,17 @@ pub(crate) struct BounceEye {
     pub(crate) over: Sourced<Share>,
     pub(crate) under: Sourced<Share>,
     pub(crate) nearest: Sourced<Fraction>,
+}
+
+/// Onto the angle of a bounce.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AngleEye {
+    pub(crate) aside_deg: Sourced<Finite>,
+    /// How far off it stands, of what the whole tank needs.
+    pub(crate) nearest: Sourced<Share>,
+    /// How far into the tank from the point touched it looks, of the picture's height.
+    pub(crate) inward: Sourced<Share>,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +286,7 @@ pub(crate) struct PartsLook {
     pub(crate) pop: Sourced<Share>,
     pub(crate) out_pop: Sourced<Share>,
     pub(crate) pop_fades_per_s: Sourced<Positive>,
+    pub(crate) pointed_pop: Sourced<Share>,
     pub(crate) seam_px: Sourced<Positive>,
 }
 
@@ -291,6 +304,7 @@ pub(crate) struct WayLook {
     pub(crate) before_m: Sourced<Positive>,
     pub(crate) before_near_m: Sourced<Positive>,
     pub(crate) after_bounce_m: Sourced<Positive>,
+    pub(crate) stands_past_m: Sourced<Positive>,
     pub(crate) colour: Sourced<Tint>,
     pub(crate) inside: Sourced<Tint>,
     pub(crate) round: StrokeLook,
@@ -301,6 +315,7 @@ pub(crate) struct WayLook {
     pub(crate) under_px: Sourced<Positive>,
     pub(crate) under_share: Sourced<Share>,
     pub(crate) least_round_px: Sourced<Positive>,
+    pub(crate) pointed_times: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
@@ -310,6 +325,8 @@ pub(crate) struct DebrisLook {
     pub(crate) trace: Sourced<Tint>,
     pub(crate) trace_px: Sourced<Positives>,
     pub(crate) trace_from: Sourced<Share>,
+    /// Of what reached a part that is pointed at, and of the rest.
+    pub(crate) pointed_times: Sourced<Positives>,
     pub(crate) onto_out: Sourced<Share>,
     pub(crate) onto_reduced: Sourced<Share>,
     pub(crate) of_burst: Sourced<Share>,
@@ -364,6 +381,8 @@ pub(crate) struct BurstLook {
     pub(crate) lasts_s: Sourced<Positive>,
     pub(crate) glows: Sourced<(Share, Share)>,
     pub(crate) glow_fades_per_s: Sourced<Positive>,
+    /// The age of the flash and the glow in a picture that stands still.
+    pub(crate) still: Sourced<(Share, Share)>,
     pub(crate) lamp: Sourced<Tint>,
     pub(crate) lamp_reach_m: Sourced<Positive>,
     pub(crate) lamp_flash: Sourced<Share>,

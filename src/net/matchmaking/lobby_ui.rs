@@ -19,6 +19,8 @@ use super::picker::{self, GroupView, Tick};
 use super::ticket::{self, Phase, ReadyMatch};
 use super::worker::WorkerLink;
 use super::{Lobby, Locations, MatchReady};
+use crate::damage_cam::hits::HitsTaken;
+use crate::damage_cam::pen_cam::game::hits_button;
 use crate::flow::{Flow, FlowScoped};
 use crate::garage::filled::{self, Filled};
 use crate::garage::popover::{Keeps, Popover};
@@ -133,7 +135,7 @@ fn printable(text: &str) -> String {
 
 /// The root spans the window and lets the room show through: what of it no panel covers is the hand's to
 /// look round by ([`garage::BareRoom`]).
-pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
+pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>, hits: Res<HitsTaken>) {
     commands
         .spawn((
             FlowScoped(Flow::Lobby),
@@ -150,7 +152,7 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
         .with_children(|screen| {
             spawn_upper(screen, &fonts);
             tank_viewer::views(screen, &fonts);
-            spawn_strip(screen, &fonts);
+            spawn_strip(screen, &fonts, &hits);
             tank_viewer::tip(screen, &fonts);
         });
 }
@@ -209,7 +211,7 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
 }
 
 /// The strip along the bottom: the tank with its variant and paint, its shells, and the way into a match.
-fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts, hits: &HitsTaken) {
     let look = &look::get().lobby;
     screen
         .spawn((
@@ -227,6 +229,7 @@ fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         ))
         .with_children(|strip| {
             choices::spawn(strip, fonts);
+            hits_button(strip, fonts, hits);
             strip.spawn(ShellChoice::default());
             strip.spawn(Node {
                 // Resolution: takes the width the controls leave.

@@ -12,8 +12,10 @@ use crate::substances::SubstanceRegistry;
 use crate::tank_surface::Srgb;
 
 mod hit;
+mod page;
 
 pub(crate) use hit::{BodyShade, HitClock, HitEyes, HitLook, StrokeLook, StrokeShade, light};
+pub(crate) use page::PageLook;
 
 /// What the picture of a hit has of the damage model's look.
 pub(crate) struct DamageTones {
@@ -47,6 +49,11 @@ pub(crate) fn hit_look() -> &'static HitLook {
     &get().hit
 }
 
+/// How the page with the hits a player took looks.
+pub(crate) fn page_look() -> &'static PageLook {
+    &get().page
+}
+
 pub(super) fn get() -> &'static ViewerLook {
     static LOOK: LazyLock<ViewerLook> = LazyLock::new(|| {
         const FILE: &str = "assets/ui/tank_viewer.ron";
@@ -57,8 +64,28 @@ pub(super) fn get() -> &'static ViewerLook {
     &LOOK
 }
 
-pub(super) fn colour(srgb: Srgb, share: f32) -> Color {
+pub(crate) fn colour(srgb: Srgb, share: f32) -> Color {
     Color::srgb_from_array(srgb.channels().to_array()).with_alpha(share)
+}
+
+/// The dark of a panel, so much of it.
+pub(crate) fn ground(share: f32) -> Color {
+    colour(get().ground.0, share)
+}
+
+/// How a name at the mouse looks.
+pub(crate) fn tip_look() -> &'static TipLook {
+    &get().tip
+}
+
+/// A thin line that parts or joins what is read.
+pub(crate) fn line_ink() -> Color {
+    colour(get().line.0, 1.0)
+}
+
+/// What is read second.
+pub(crate) fn quiet_ink() -> Color {
+    colour(get().quiet.0, 1.0)
 }
 
 #[derive(Deserialize)]
@@ -75,6 +102,7 @@ pub(super) struct ViewerLook {
     pub(super) section: SectionLook,
     pub(super) damage: DamageLook,
     pub(super) hit: HitLook,
+    pub(super) page: PageLook,
     pub(super) moving: MovingLook,
     pub(super) racks: RacksLook,
     pub(super) card: CardLook,
@@ -120,12 +148,12 @@ pub(super) struct ViewsLook {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TipLook {
-    pub(super) padding_px: Sourced<Positives>,
-    pub(super) name_px: Sourced<Positive>,
+pub(crate) struct TipLook {
+    pub(crate) padding_px: Sourced<Positives>,
+    pub(crate) name_px: Sourced<Positive>,
     pub(super) line_px: Sourced<Positive>,
-    pub(super) off_mouse_px: Sourced<Positives>,
-    pub(super) edge_px: Sourced<Positive>,
+    pub(crate) off_mouse_px: Sourced<Positives>,
+    pub(crate) edge_px: Sourced<Positive>,
     pub(super) widest_px: Sourced<Positive>,
 }
 

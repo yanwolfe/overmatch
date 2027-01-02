@@ -342,6 +342,8 @@ pub(crate) enum CameraProfile {
     KillCamLesson,
     /// The start screen: the Garage and nothing of the battlefield.
     Garage,
+    /// The same under a page that covers it all: the interface alone, and nothing behind it.
+    CoveredGarage,
 }
 
 impl CameraProfile {
@@ -354,7 +356,7 @@ impl CameraProfile {
     /// Whether the player's render settings (samples, bloom) are the camera's: every view that
     /// fills the window. A pen cam camera keeps its own.
     pub(crate) const fn takes_player_settings(self) -> bool {
-        self.draws_battlefield() || matches!(self, Self::Garage)
+        self.draws_battlefield() || matches!(self, Self::Garage | Self::CoveredGarage)
     }
 
     pub(crate) fn mask(self) -> RenderLayers {
@@ -367,6 +369,7 @@ impl CameraProfile {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::PenCamStage])
             }
             Self::Garage => Channel::mask(&[Channel::Garage]),
+            Self::CoveredGarage => Channel::mask(&[]),
         }
     }
 }
@@ -1076,6 +1079,7 @@ mod tests {
             CameraProfile::KillCamLesson,
             CameraProfile::PenCamInset,
             CameraProfile::Garage,
+            CameraProfile::CoveredGarage,
         ] {
             assert_eq!(
                 sees_battlefield(Some(&profile.mask())),

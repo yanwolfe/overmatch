@@ -1,7 +1,6 @@
-//! What the corner, the x-ray and the kill cam's lesson take of one record of the game's damage model (game
-//! state only), and nothing else: the line as an arc-length polyline, the plate it is about, the burst, each
-//! component's HP before and after and the moment the picture reaches it, and the way the corner tells it
-//! ([`Way`]). Positions are in the record's frame (hull-local, metres), times the record's own (s, 0 at the
+//! What the corner, the x-ray, the kill cam's lesson and the page after the battle take of one record of the game's
+//! damage model (game state only), and nothing else: the line as an arc-length polyline, the plate it is about, the
+//! burst, each component's HP before and after and the moment the picture reaches it, and the way it is told ([`Way`]). Positions are in the record's frame (hull-local, metres), times the record's own (s, 0 at the
 //! contact); the corner plays them slowed (`super::timeline::Pace`).
 //!
 //! Whether the round stopped, where it left the tank and where the line entered a component are the
@@ -10,9 +9,12 @@
 
 use bevy::prelude::*;
 
+use super::bodies::Body;
+use crate::ballistics::RoundBody;
 use crate::damage_cam::{
     BurstField, ConsequenceState, MERGED_M, PenetrationReport, PlateClass, RoundEnd, ShotVerdict,
 };
+use crate::rounds::{RoundError, RoundFacts, RoundRegistry};
 
 /// Resolution: two arc lengths this close (m) name the same line point: a node's arc against
 /// [`Polyline::arc_of`] for that node. DERIVED: arc lengths are f32 sums of legs under 100 m,
@@ -27,10 +29,33 @@ pub enum Way {
     Cut { plate: usize },
     /// The tank from outside, and the round off it at the line's arc length `turn`.
     Bounce { turn: f32 },
-    /// The tank from outside: the shot took nothing that lies in it.
-    Outside,
-    /// The tank as glass round what the shot took HP from.
-    Glass,
+    /// A bounce by the angle the round came at to the face of this `normal`, out of it: the tank from outside, or where it
+    /// `is_cut`, opened in the plane of that angle. The record's line is that of the round's middle and turns `lift` over
+    /// the face (m); this plan's line lies so much lower, where the round's side went, so that it turns where the two
+    /// touched: [`Plan::entry`].
+    Angle {
+        turn: f32,
+        normal: Vec3,
+        lift: f32,
+        is_cut: bool,
+    },
+    /// The tank from outside: the shot took nothing that lies in it. Where it `is_cut`, opened along the path too.
+    Outside { is_cut: bool },
+    /// The tank as glass round what the shot took HP from; where it `is_cut`, opened along the path in place of that.
+    Glass { is_cut: bool },
+}
+
+impl Way {
+    /// Whether the tank is opened.
+    pub(super) fn is_cut(self) -> bool {
+        match self {
+            Self::Cut { .. } => true,
+            Self::Bounce { .. } => false,
+            Self::Angle { is_cut, .. } | Self::Outside { is_cut } | Self::Glass { is_cut } => {
+                is_cut
+            }
+        }
+    }
 }
 
 /// The record, prepared for drawing.
@@ -150,8 +175,11 @@ impl Polyline {
 
 /// One armour crossing.
 pub struct Crossing {
-    /// The node of its body.
+    /// The node of its body, and which of that node's substances it is, where it has several.
     pub node: String,
+    pub substance: Option<String>,
+    /// How wide what went into it was (m): [`into_armour`].
+    pub width: f32,
     pub entry: Vec3,
     /// `None` where the round rests in it.
     pub exit: Option<Vec3>,
@@ -159,10 +187,41 @@ pub struct Crossing {
     pub t: f32,
 }
 
+impl Crossing {
+    /// Whether `body` is of what the round went through.
+    pub(super) fn is_of(&self, body: &Body) -> bool {
+        let substance = (body.mesh.substance.as_ref()).map(|matter| &*matter.name);
+        body.node == self.node
+            && (self.substance.is_none() || self.substance.as_deref() == substance)
+    }
+}
+
+/// What of the `round` of `report` goes into armour at the record time `t`: its penetrator, or the nose piece that flew on
+/// from its burst.
+pub(super) fn into_armour(round: &RoundFacts, report: &PenetrationReport, t: f32) -> RoundBody {
+    match &report.burst {
+        Some(burst) if burst.t <= t => {
+            (round.burst.as_ref())
+                .expect("only a round with a burst block bursts")
+                .nose
+        }
+        _ => round.penetrator(),
+    }
+}
+
+/// Where a round burst.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// In the tank: past the main plate that let the round in.
+    Inside,
+    Outside,
+}
+
 /// The round's burst ([`crate::damage_cam::Burst`]).
 pub struct BurstPlan {
     /// The record time (s) it burst.
     pub t: f32,
+    pub place: Place,
     pub point: Vec3,
     /// How fast (m/s) its pieces fly.
     pub speed: f32,
@@ -210,9 +269,9 @@ impl Plan {
     /// The plan of `report` as the corner tells it.
     pub fn new(report: &PenetrationReport) -> Self {
         let verdict = report.impact.verdict;
-        let body = match crate::rounds::RoundRegistry::shipped().body_model(&report.round) {
-            Ok(body) => body,
-            Err(crate::rounds::RoundError::Unknown { .. }) if report.synthetic => None,
+        let round = match RoundRegistry::shipped().get(&report.round) {
+            Ok(round) => Some(round),
+            Err(RoundError::Unknown { .. }) if report.synthetic => None,
             Err(error) => panic!("the game's damage-model record names its spawned round: {error}"),
         };
         let line = Polyline::of(report);
@@ -231,6 +290,9 @@ impl Plan {
         let crossings: Vec<Crossing> = (report.plates.iter())
             .map(|plate| Crossing {
                 node: body_of(&plate.name).to_owned(),
+                substance: substance_of(&plate.name).map(str::to_owned),
+                width: (round.as_ref())
+                    .map_or(calibre, |round| into_armour(round, report, plate.t).caliber),
                 entry: Vec3::from(plate.entry),
                 exit: plate.exit.map(Vec3::from),
                 entry_arc: line.arc_of(Vec3::from(plate.entry)),
@@ -291,19 +353,21 @@ impl Plan {
             })
             .collect();
         let way = match (verdict, held, bounce) {
-            _ if boxes.iter().any(BoxPlan::put_out) => Way::Glass,
+            _ if boxes.iter().any(BoxPlan::put_out) => Way::Glass { is_cut: false },
             (ShotVerdict::NonPen, Some(plate), _) if report.burst.is_none() => Way::Cut { plate },
             (ShotVerdict::Ricochet, _, Some(bounce)) => Way::Bounce {
                 turn: line.arc_at_time(bounce.t),
             },
-            (ShotVerdict::NonPen, ..) if !boxes.iter().any(BoxPlan::struck) => Way::Outside,
-            _ => Way::Glass,
+            (ShotVerdict::NonPen, ..) if !boxes.iter().any(BoxPlan::struck) => {
+                Way::Outside { is_cut: false }
+            }
+            _ => Way::Glass { is_cut: false },
         };
         Self {
             way,
             verdict,
             calibre,
-            body,
+            body: round.and_then(|round| round.effects.body),
             contact_arc,
             end_arc,
             left_arc,
@@ -314,6 +378,7 @@ impl Plan {
             impact_normal: Vec3::from(report.impact.normal).normalize_or(Vec3::Y),
             burst: report.burst.as_ref().map(|burst| BurstPlan {
                 t: burst.t,
+                place: place_of(burst.t, report, left_arc.map(|left| line.time_at(left))),
                 point: Vec3::from(burst.point),
                 speed: burst.sideways_mps,
                 field: burst.field.clone(),
@@ -323,23 +388,85 @@ impl Plan {
         }
     }
 
-    /// Whether the tank is seen from outside, or cut open, and not as glass.
+    /// Whether the picture is about what is on the tank and not in it.
     pub fn is_outside(&self) -> bool {
-        !matches!(self.way, Way::Glass)
+        !matches!(self.way, Way::Glass { .. })
+    }
+
+    /// Whether `report` tells the most of a tank that is opened: a plate held the round, or it came off one.
+    pub(super) fn is_of_plate(report: &PenetrationReport) -> bool {
+        matches!(Self::new(report).way, Way::Cut { .. } | Way::Bounce { .. })
+    }
+
+    /// The plan of `report` as the page after the battle has it, the tank opened or not: a bounce by its angle, and any other
+    /// as the corner does, or opened along the path.
+    pub(super) fn on_page(report: &PenetrationReport, is_cut: bool) -> Self {
+        let plan = Self::new(report);
+        let way = match plan.way {
+            Way::Bounce { turn } => return plan.by_angle(turn, report, is_cut),
+            Way::Cut { .. } if !is_cut => Way::Outside { is_cut },
+            Way::Outside { .. } => Way::Outside { is_cut },
+            Way::Glass { .. } => Way::Glass { is_cut },
+            way @ (Way::Cut { .. } | Way::Angle { .. }) => way,
+        };
+        Self { way, ..plan }
+    }
+
+    /// Of a round that `report` has come off a plate at `turn`: [`Way::Angle`].
+    fn by_angle(self, turn: f32, report: &PenetrationReport, is_cut: bool) -> Self {
+        let bounce = (report.ricochets.first()).expect("a bounce is told of a record that has one");
+        let normal = Vec3::from(bounce.normal).normalize();
+        let lift = (self.line.at(turn) - Vec3::from(bounce.point)).dot(normal);
+        let mut plan = Self {
+            way: Way::Angle {
+                turn,
+                normal,
+                lift,
+                is_cut,
+            },
+            struck: Some(body_of(&bounce.volume).to_owned()),
+            ..self
+        };
+        for point in &mut plan.line.points {
+            *point -= normal * lift;
+        }
+        plan.entry = plan.line.at(turn);
+        plan
     }
 
     /// The plan of `report` over a tank shown as glass, whatever the corner makes of it.
     pub fn through_glass(report: &PenetrationReport) -> Self {
         Self {
-            way: Way::Glass,
+            way: Way::Glass { is_cut: false },
             ..Self::new(report)
         }
     }
 }
 
-/// The node of a volume that a record names, which may be one primitive of it: `node/primitive`.
+/// Where the round of `report` burst at the record time `t`, if it `left` the tank at that one. No burst lies within a
+/// crossing: one that comes due there comes where the round is through (`ballistics::follow_crossing`).
+fn place_of(t: f32, report: &PenetrationReport, left: Option<f32>) -> Place {
+    /// Resolution, seconds: the wire tells no two times apart that are nearer.
+    const MOMENT: f32 = 1e-6;
+    let mut through = (report.plates.iter())
+        .filter(|plate| plate.class == PlateClass::Main && plate.exit.is_some());
+    let is_in = through.any(|plate| plate.t < t);
+    if is_in && left.is_none_or(|left| t < left - MOMENT) {
+        Place::Inside
+    } else {
+        Place::Outside
+    }
+}
+
+/// The node of a volume that a record names, which may be one primitive of it: `node/substance#place`.
 fn body_of(volume: &str) -> &str {
     volume.split_once('/').map_or(volume, |(node, _)| node)
+}
+
+/// The substance of that primitive.
+fn substance_of(volume: &str) -> Option<&str> {
+    let (_, primitive) = volume.split_once('/')?;
+    primitive.split('#').next()
 }
 
 #[cfg(test)]
@@ -425,8 +552,14 @@ pub(super) mod tests {
                     }
                     bounced += 1;
                 }
-                Way::Outside => assert!(!plan.boxes.iter().any(BoxPlan::struck), "{stem}"),
-                Way::Glass => glass += 1,
+                Way::Angle { .. } => panic!("{stem}: an angle is the page's alone"),
+                Way::Outside { is_cut } => {
+                    assert!(!is_cut && !plan.boxes.iter().any(BoxPlan::struck), "{stem}")
+                }
+                Way::Glass { is_cut } => {
+                    assert!(!is_cut, "{stem}: a section is the page's alone");
+                    glass += 1;
+                }
             }
         }
         assert!(

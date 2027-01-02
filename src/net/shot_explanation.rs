@@ -4,6 +4,9 @@
 //! and marks an explanation's impact drawn as its own shells draw the shot's authority outcomes
 //! ([`AuthorityOutcomeDrawn`]).
 //!
+//! Of a hit on the player's own tank the client also keeps what the page after the battle shows, in [`HitsTaken`]: who
+//! fired, by the match's own name for them, and the battle's clock at the contact.
+//!
 //! A recipient is resolved by combatant, not by tank life: the link that controls the combatant's
 //! tank now, so a record of a knocked-out tank still reaches its player after the respawn.
 //!
@@ -23,16 +26,21 @@ use lightyear::prelude::server::{ClientOf, Server};
 use lightyear::prelude::*;
 use serde_json::json;
 
+use super::battle::{BattlePhase, BattleState};
+use super::battle_hud;
 use super::protocol::{NetTank, ShotExplanationChannel};
 use crate::CombatantId;
 use crate::ballistics::AuthorityOutcomeDrawn;
+use crate::damage::KnockoutHit;
 use crate::damage_cam::delivery::{
-    ExplanationKey, ImpactPresence, ShotExplanations, expire_explanations,
+    ExplanationKey, ImpactPresence, Receipt, ShotExplanations, expire_explanations,
 };
+use crate::damage_cam::hits::{HitsTaken, TakenHit};
 use crate::damage_cam::pen_cam::game::{CloseCorner, NewMatch};
 use crate::damage_cam::recorder::RecordedShot;
 use crate::damage_cam::wire::{Audience, BuiltExplanation, ShotExplanation, ShotVocabulary};
 use crate::shot_trace::ShotTrace;
+use crate::sim_tick::SimTick;
 use crate::state::GameplaySet;
 
 pub(super) fn install_server(app: &mut App) {
@@ -51,7 +59,9 @@ pub(super) fn install_server(app: &mut App) {
 
 pub(super) fn install_client(app: &mut App) {
     app.init_resource::<ShotExplanations>()
+        .init_resource::<HitsTaken>()
         .add_observer(reset_shot_explanations)
+        .add_observer(note_knockout)
         .add_observer(close_corner)
         .add_observer(note_outcome_drawn)
         .add_systems(
@@ -158,20 +168,85 @@ fn trace_link(trace: &mut ShotTrace, timeline: &LocalTimeline, link: Entity, eve
     );
 }
 
-/// Drain every arrived explanation into the store. `Update`: lightyear clears an undrained
-/// receiver in `Last` every frame.
-fn receive_shot_explanations(
-    mut receivers: Query<&mut MessageReceiver<ShotExplanation>>,
-    vocabulary: Res<ShotVocabulary>,
-    time: Res<Time<Virtual>>,
-    mut store: ResMut<ShotExplanations>,
-) {
-    let now = time.elapsed_secs_f64();
-    for mut receiver in &mut receivers {
-        for explanation in receiver.receive() {
-            store.receive(explanation, &vocabulary, now);
+/// The Battle whose clock a hit is listed by.
+#[derive(SystemParam)]
+struct Battle<'w, 's> {
+    /// None before the first snapshot and between links.
+    states: Query<'w, 's, &'static BattleState>,
+    /// The last Battle seen in combat, by its number, and when its combat ends: the deadline is gone from its state by the
+    /// time a record of its last seconds arrives.
+    combat: Local<'s, Option<(u32, SimTick)>>,
+    time: Res<'w, Time<Fixed>>,
+}
+
+impl Battle<'_, '_> {
+    /// The number of the Battle that is on.
+    fn follow(&mut self) -> Option<u32> {
+        let battle = self.states.iter().next()?;
+        if let BattlePhase::Combat { ends_at, .. } = battle.phase {
+            *self.combat = Some((battle.number, ends_at));
+        }
+        Some(battle.number)
+    }
+
+    /// What its clock showed at `tick`.
+    fn clock_at(&self, number: Option<u32>, tick: u32) -> Option<String> {
+        let (_, ends_at) = (*self.combat).filter(|(of, _)| Some(*of) == number)?;
+        let seconds = battle_hud::seconds_left(ends_at, tick, self.time.timestep());
+        Some(battle_hud::clock(seconds))
+    }
+}
+
+/// Where an explanation goes that has arrived.
+#[derive(SystemParam)]
+struct Arrival<'w, 's> {
+    vocabulary: Res<'w, ShotVocabulary>,
+    time: Res<'w, Time<Virtual>>,
+    battle: Battle<'w, 's>,
+    store: ResMut<'w, ShotExplanations>,
+    hits: ResMut<'w, HitsTaken>,
+}
+
+impl Arrival<'_, '_> {
+    /// Into the store, and among the hits taken where it is of the player's own tank. `battle` is the one that is on.
+    fn take(&mut self, explanation: ShotExplanation, battle: Option<u32>) {
+        let (key, audience) = (ExplanationKey::of(&explanation), explanation.audience);
+        let (shooter, tick) = (explanation.shot.combatant, explanation.contact_tick);
+        let now = self.time.elapsed_secs_f64();
+        let receipt = self.store.receive(explanation, &self.vocabulary, now);
+        if receipt == Receipt::Stored && audience == Audience::Victim {
+            let stored = self.store.get(&key).expect("it has just been stored");
+            let hit = TakenHit {
+                by: battle_hud::name(shooter),
+                left: self.battle.clock_at(battle, tick),
+                report: stored.report.clone(),
+            };
+            self.hits.take(battle, key, hit);
         }
     }
+}
+
+/// Take every explanation that has arrived. `Update`: lightyear clears an undrained receiver in `Last` every frame.
+fn receive_shot_explanations(
+    mut receivers: Query<&mut MessageReceiver<ShotExplanation>>,
+    mut arrival: Arrival,
+) {
+    let battle = arrival.battle.follow();
+    for mut receiver in &mut receivers {
+        for explanation in receiver.receive() {
+            arrival.take(explanation, battle);
+        }
+    }
+}
+
+/// The wire shows a [`KnockoutHit`] to the tank's own player alone.
+fn note_knockout(
+    add: On<Add<KnockoutHit>>,
+    knockouts: Query<&KnockoutHit>,
+    mut hits: ResMut<HitsTaken>,
+) {
+    let knockout = (knockouts.get(add.entity)).expect("an observed component is there");
+    hits.note_knockout(knockout);
 }
 
 fn note_outcome_drawn(drawn: On<AuthorityOutcomeDrawn>, mut store: ResMut<ShotExplanations>) {

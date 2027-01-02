@@ -1,7 +1,7 @@
 //! What is light in the picture of a hit and no body (`assets/shaders/pen_cam_light.wesl`): the round's way, the
 //! debris, the marks, the sign of a burst and the dark room behind the tank. Each is a [`Stroke`] in the record's
 //! frame, hidden by what is solid before it; all of them are one mesh and one draw, over a table written once a
-//! frame. The corner, the kill cam's lesson and the x-ray draw them alike. The game's damage model, game state only.
+//! frame. The corner, the page after the battle, the kill cam's lesson and the x-ray draw them alike. The game's damage model, game state only.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
@@ -14,6 +14,7 @@ use bevy::render::render_resource::{
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
+use super::Lit;
 use super::plan::{Plan, Way};
 use super::telling::{Ends, MARKS, Mark, MarkKind, Piece, Traces};
 use super::timeline::{Pace, ease_enter, progress};
@@ -200,6 +201,17 @@ impl Strokes {
     }
 }
 
+/// How far along the line of `plan` its round's way begins to be drawn (m).
+pub(super) fn way_from(plan: &Plan) -> f32 {
+    let look = &hit_look().way;
+    let from = match plan.way {
+        Way::Bounce { turn } | Way::Angle { turn, .. } => turn - look.before_near_m.0.0,
+        Way::Cut { .. } => plan.contact_arc - look.before_near_m.0.0,
+        Way::Outside { .. } | Way::Glass { .. } => plan.contact_arc - look.before_m.0.0,
+    };
+    from.max(0.0)
+}
+
 /// A record at a moment of its picture.
 pub(super) struct Moment<'a> {
     pub(super) plan: &'a Plan,
@@ -209,6 +221,7 @@ pub(super) struct Moment<'a> {
     pub(super) c: f32,
     /// How long a px of the picture is where the round struck (m).
     pub(super) px: f32,
+    pub(super) lit: Option<Lit>,
 }
 
 impl Moment<'_> {
@@ -249,8 +262,13 @@ impl Moment<'_> {
             Visibility::Hidden
         });
         let (line, arc) = (&self.plan.line, self.arc());
+        // Beside an angle the line is that of its side.
+        let off = match self.plan.way {
+            Way::Angle { normal, lift, .. } => normal * lift,
+            _ => Vec3::ZERO,
+        };
         place.set_if_neq(
-            Transform::from_translation(line.at(arc))
+            Transform::from_translation(line.at(arc) + off)
                 .looking_to(line.way((arc - 1e-3).max(0.0)), Vec3::Y)
                 .with_scale(Vec3::splat(self.round().1)),
         );
@@ -277,12 +295,14 @@ impl Moment<'_> {
 
     /// How far along the line the round's nose is.
     pub(super) fn arc(&self) -> f32 {
-        self.plan.line.arc_at_time(self.now())
+        (self.pace.still).unwrap_or_else(|| self.plan.line.arc_at_time(self.now()))
     }
 
-    /// The round is gone: off and away, or burst.
+    /// The round is gone: off and away, which it never is in a picture that stands still, or burst.
     pub(super) fn is_gone(&self) -> bool {
-        let is_away = self.plan.left_arc.is_some() && self.arc() >= self.plan.line.length() - 1e-3;
+        let is_away = self.pace.still.is_none()
+            && self.plan.left_arc.is_some()
+            && self.arc() >= self.plan.line.length() - 1e-3;
         is_away || (self.plan.burst.iter()).any(|burst| self.now() > burst.t)
     }
 
@@ -291,28 +311,29 @@ impl Moment<'_> {
         let look = &hit_look().burst;
         let burst = self.plan.burst.as_ref()?;
         let since = self.since(burst.t);
-        let (stays, more) = &look.glows.0;
-        let glow = stays.0 + more.0 * (-since * look.glow_fades_per_s.0.0).exp();
+        let (age, glow) = if self.pace.still.is_some() {
+            let (age, glow) = &look.still.0;
+            (age.0, glow.0)
+        } else {
+            let (stays, more) = &look.glows.0;
+            let glow = stays.0 + more.0 * (-since * look.glow_fades_per_s.0.0).exp();
+            ((since / look.lasts_s.0.0).min(1.0), glow)
+        };
         let off = if self.plan.is_outside() { OVER } else { 0.0 };
         let at = burst.point + self.plan.impact_normal * off;
-        (since >= 0.0).then_some(((since / look.lasts_s.0.0).min(1.0), glow, at))
+        (since >= 0.0).then_some((age, glow, at))
     }
 
     /// The way the round came: thin and dim where it began, broad and bright where the round is.
     fn way(&self, strokes: &mut Strokes) {
         let (look, plan, line) = (&hit_look().way, self.plan, &self.plan.line);
         let arc = self.arc();
-        let (start, end, broad) = match plan.way {
-            Way::Bounce { turn } => {
-                let end = arc.min(turn + look.after_bounce_m.0.0);
-                (turn - look.before_near_m.0.0, end, None)
+        let (end, broad) = match plan.way {
+            Way::Bounce { turn } | Way::Angle { turn, .. } => {
+                (arc.min(turn + look.after_bounce_m.0.0), None)
             }
-            Way::Cut { .. } => (
-                plan.contact_arc - look.before_near_m.0.0,
-                arc,
-                Some(&look.cut),
-            ),
-            Way::Outside | Way::Glass => (plan.contact_arc - look.before_m.0.0, arc, None),
+            Way::Cut { .. } => (arc, Some(&look.cut)),
+            Way::Outside { .. } | Way::Glass { .. } => (arc, None),
         };
         let is_small = plan.calibre < look.small_below_mm.0.0 * 1e-3;
         let of_round = if is_small {
@@ -321,7 +342,7 @@ impl Moment<'_> {
             &look.round
         };
         let broad: &StrokeLook = broad.unwrap_or(of_round);
-        let start = start.max(0.0);
+        let start = way_from(plan);
         let (length, grown) = self.round();
         /// Resolution: of the round's length, a little less than all, so that no gap shows before the line.
         const BEHIND: f32 = 0.98;
@@ -334,7 +355,7 @@ impl Moment<'_> {
         if end <= start {
             return;
         }
-        let is_hot = matches!(plan.way, Way::Glass | Way::Outside);
+        let is_hot = matches!(plan.way, Way::Glass { .. } | Way::Outside { .. });
         let contact = is_hot.then_some(plan.contact_arc);
         let mut stops: Vec<f32> = (line.arc.iter().copied())
             .chain(contact)
@@ -342,7 +363,12 @@ impl Moment<'_> {
             .chain([start, end])
             .collect();
         stops.sort_by(f32::total_cmp);
-        let (px, (thin, full)) = (broad.px.0.0, &broad.share.0);
+        let more = if self.lit == Some(Lit::Round) {
+            look.pointed_times.0.0
+        } else {
+            1.0
+        };
+        let (px, (thin, full)) = (broad.px.0.0 * more, &broad.share.0);
         let ends = |leg: &[f32]| {
             let inside = contact.is_some_and(|contact| leg[0] >= contact);
             let light = if inside {
@@ -377,7 +403,7 @@ impl Moment<'_> {
     }
 
     /// A piece of debris: out as fast as it was, to what it met; then a trace, plain where it cost HP and faint where it
-    /// did not. A cut shows none: what a stopped round threw lies behind it.
+    /// did not. A cut before a round that stopped shows none: what it threw lies behind it.
     fn piece(&self, piece: &Piece, strokes: &mut Strokes) {
         let look = &hit_look().debris;
         let (flown, since) = (self.now() - piece.t, self.since(piece.t));
@@ -409,7 +435,13 @@ impl Moment<'_> {
             _ if piece.is_of_burst => &look.of_burst,
             _ => &look.idle,
         };
-        let (rest, Vec2 { x: thin, y: broad }) = (rest.0.0, look.trace_px.0.0);
+        // Of what reached a part that is pointed at the traces stand out from the others.
+        let times = match (self.lit, piece.met) {
+            (Some(Lit::Part(part)), Some((met, _))) if part == met => look.pointed_times.0.0.x,
+            (Some(Lit::Part(_)), _) => look.pointed_times.0.0.y,
+            _ => 1.0,
+        };
+        let (rest, Vec2 { x: thin, y: broad }) = (rest.0.0 * times, look.trace_px.0.0);
         let took = matches!(piece.ends, Ends::At { .. });
         let px = if took { broad } else { thin };
         let light = look.trace.0.0;
@@ -509,6 +541,7 @@ mod tests {
                 pace: &pace,
                 c,
                 px: 0.001, // Fixture: near enough that no round is drawn larger.
+                lit: None,
             };
             let nose = |moment: &Moment| plan.line.at(moment.arc());
             let mut times: Vec<f32> = report.path.iter().map(|node| node.t).collect();
@@ -575,6 +608,7 @@ mod tests {
                     pace: &pace,
                     c: 0.1 * tenth as f32,
                     px: 0.001, // Fixture.
+                    lit: None,
                 };
                 let mut strokes = Strokes::new(0.001);
                 strokes.ground();

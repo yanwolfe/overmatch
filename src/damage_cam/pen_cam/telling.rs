@@ -19,12 +19,12 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};
 use super::bodies::{self, Body, Part};
 use super::plan::{BoxPlan, Plan, Way};
 use super::rays::{Hit, Rays, bounds};
-use super::{framing, potency};
+use super::{form, framing, potency};
 use crate::ballistics::spall_cone::{self, ConeShape};
 use crate::ballistics::{DiscFrame, WalkLaws, disc_radius, layout};
-use crate::damage_cam::{PenetrationReport, SpallExit, debris_speed};
+use crate::damage_cam::{PenetrationReport, SpallExit, Stance, debris_speed};
 use crate::kind::Kind;
-use crate::tank_viewer::{CutPlane, cut_face};
+use crate::tank_viewer::{CutPlane, Painting, cut_face};
 
 /// Resolution: the directions a cone of debris is traced along: about 4 degrees from one to the next over a cap of 60,
 /// so that a part seen under that angle is met.
@@ -124,6 +124,8 @@ pub(super) enum Look {
     Paint { is_bare: bool },
     /// A still shape behind a cut; the crew are never cut.
     Quiet(Part),
+    /// The same where [`Told::painted`] has it.
+    Painted(Part),
     /// Glass round what the picture is about.
     Hull { is_bare: bool, is_struck: bool },
     /// A part the shot took nothing from.
@@ -140,7 +142,8 @@ pub(super) enum Look {
 /// The faces a cut leaves.
 pub(super) struct Opened {
     pub(super) plane: CutPlane,
-    /// A unit, the way the round went in the plate, and where it stopped.
+    /// A unit, the way the round went in the plate, and where it stopped; at a bounce its way to the face, and where it
+    /// touched it.
     pub(super) along: Vec3,
     pub(super) stop: Vec3,
     /// The steel it still had before it (m).
@@ -156,7 +159,7 @@ pub(super) enum Cut {
     Bare,
     /// Met on the way.
     Passed,
-    /// The plate that held the round.
+    /// The plate that held the round, or that it came off.
     Struck,
 }
 
@@ -168,6 +171,8 @@ pub(super) struct Told {
     pub(super) cut: Option<Opened>,
     /// From where the corner looks.
     pub(super) eyes: framing::Eyes,
+    /// What lies behind the cut as it is painted, in place of the damage model.
+    pub(super) painted: Option<Mesh>,
 }
 
 /// A [`Told`] that is being worked out, until whoever draws it is gone.
@@ -177,11 +182,21 @@ pub(super) struct Telling {
 }
 
 impl Telling {
-    /// Work out how the hit under `plan`, the plan of `report`, on a tank of `kind` is told.
-    pub(super) fn begin(kind: Kind, report: PenetrationReport, plan: Arc<Plan>) -> Arc<Self> {
+    /// Work out how the hit under `plan`, the plan of `report`, on a tank of `kind` is told, and behind its cut the inside
+    /// of the tank as a `painting` has it.
+    pub(super) fn begin(
+        kind: Kind,
+        report: PenetrationReport,
+        plan: Arc<Plan>,
+        painting: Option<Painting>,
+    ) -> Arc<Self> {
         let work = AsyncComputeTaskPool::get().spawn(async move {
             let begun = Instant::now();
             let told = Told::of(&kind, &report, &plan);
+            let told = match &painting {
+                Some(painting) => told.painted(&kind, &report.stance, painting),
+                None => told,
+            };
             let ms = begun.elapsed().as_secs_f64() * 1e3;
             debug!("pen cam: told {:?} in {ms:.1} ms", plan.way);
             told
@@ -216,11 +231,30 @@ impl Told {
             pieces: pieces(kind, report, plan, &met),
             marks: marks(plan, &met),
         };
-        let cut = match plan.way {
-            Way::Cut { plate } => Some(Opened::of(&bodies, plan, plate)),
-            Way::Bounce { .. } | Way::Outside | Way::Glass => None,
+        let eyes = |cut: Option<&Opened>| framing::Eyes::of(plan, &met, &traces, cut);
+        let opened = |cut| {
+            let eyes = eyes(Some(&cut));
+            (Some(cut), eyes)
         };
-        let eyes = framing::Eyes::of(plan, &met, &traces, cut.as_ref());
+        let (cut, eyes) = match plan.way {
+            Way::Cut { plate } => opened(Opened::held(&bodies, plan, plate)),
+            Way::Angle {
+                turn,
+                normal,
+                is_cut: true,
+                ..
+            } => opened(Opened::beside(&bodies, plan, turn, normal)),
+            Way::Outside { is_cut: true } => opened(Opened::along(&bodies, plan, None)),
+            // Cut, it is seen from where it was as glass.
+            Way::Glass { is_cut: true } => {
+                let eyes = eyes(None);
+                let cut = Opened::along(&bodies, plan, Some(eyes.close.toward));
+                (Some(cut), eyes)
+            }
+            Way::Bounce { .. } | Way::Angle { .. } | Way::Outside { .. } | Way::Glass { .. } => {
+                (None, eyes(None))
+            }
+        };
         let look = |body: &Body| Look::of(body, plan, &met, cut.as_ref(), &eyes);
         Self {
             bodies: bodies
@@ -230,7 +264,24 @@ impl Told {
             traces,
             cut,
             eyes,
+            painted: None,
         }
+    }
+
+    /// With the inside of the tank behind its cut as `painting` has it.
+    fn painted(mut self, kind: &Kind, stance: &Stance, painting: &Painting) -> Self {
+        let bodies = bodies::of(kind, stance);
+        let (painted, is_in) = form::painted(kind, stance, painting, &bodies, &self.bodies);
+        self.painted = Some(painted);
+        for (body, (_, look)) in bodies.iter().zip(&mut self.bodies) {
+            let is_hung = matches!(body.part, Part::External | Part::Dressing);
+            match *look {
+                Look::Quiet(part) if is_in[body.number] => *look = Look::Painted(part),
+                _ if is_hung && painting.replaces(body.node) => *look = Look::Gone,
+                _ => {}
+            }
+        }
+        self
     }
 }
 
@@ -336,41 +387,76 @@ impl Pass {
 }
 
 impl Opened {
-    fn of(bodies: &[Body], plan: &Plan, plate: usize) -> Self {
+    /// Along the path of the round that the plate `crossings[plate]` held.
+    fn held(bodies: &[Body], plan: &Plan, plate: usize) -> Self {
         let (line, held) = (&plan.line, &plan.crossings[plate]);
         let stop = line.at(line.length());
         let along = (stop - held.entry).try_normalize();
         let along = along.unwrap_or_else(|| line.way(held.entry_arc));
-        let level = |way: Vec3| (way * Vec3::new(1.0, 0.0, 1.0)).try_normalize();
-        let right = (level(along).filter(|_| along.y.abs() <= PLUMB))
-            .or(level(plan.impact_normal))
-            .unwrap_or(Vec3::X);
-        let out = right.cross(Vec3::Y);
+        let out = upright_along(along, plan);
         let plane = CutPlane {
             out,
             at: out.dot(held.entry),
         };
-        let of_plate = bodies.iter().filter(|body| body.node == held.node);
+        let plate = Rays::new(bodies.iter().filter(|body| held.is_of(body)));
+        let face = plate.entered(held.entry - along * SHORT, along, 2.0 * SHORT);
+        let normal = face.map_or(-along, |face| face.normal);
         let depth = stop.distance(held.entry);
-        let left = steel_left(&Rays::new(of_plate), held.entry, along, depth, plan.calibre);
-        let mut whole = BTreeMap::<Cut, (Vec<Vec3>, Vec<u32>)>::new();
-        for body in bodies {
-            if let Some(cut) = Cut::of(body, plan, &held.node) {
-                let (corners, triangles) = whole.entry(cut).or_default();
-                let first = corners.len() as u32;
-                corners.extend(body.corners());
-                triangles.extend(body.mesh.indices.iter().map(|corner| first + corner));
-            }
-        }
-        let faces = (whole.into_iter())
-            .map(|(cut, (corners, triangles))| (cut, cut_face(corners, triangles, plane)))
-            .filter(|(_, face)| !face.is_empty());
+        let steel = Steel::of(&plate, (held.entry, normal), along, depth, held.width, 0.0);
         Self {
             plane,
             along,
             stop,
-            left,
-            faces: faces.collect(),
+            left: steel.left,
+            faces: cut_faces(bodies, plan, Some(&held.node), plane),
+        }
+    }
+
+    /// Along the path where the round went into the tank, or burst on it: its near side as seen from `toward`, or with the
+    /// round coming from the left.
+    fn along(bodies: &[Body], plan: &Plan, toward: Option<Vec3>) -> Self {
+        let line = &plan.line;
+        let along = line.way((line.arc_of(plan.entry) - OFF).max(0.0));
+        let out = upright_along(along, plan);
+        let is_behind = toward.is_some_and(|toward| toward.dot(out) < 0.0);
+        let out = if is_behind { -out } else { out };
+        let plane = CutPlane {
+            out,
+            at: out.dot(plan.entry),
+        };
+        Self {
+            plane,
+            along,
+            stop: line.at(plan.end_arc),
+            left: 0.0,
+            faces: cut_faces(bodies, plan, plan.struck.as_deref(), plane),
+        }
+    }
+
+    /// Along the path of a round that turned at `turn` off a face of this `normal`, and square to that face.
+    fn beside(bodies: &[Body], plan: &Plan, turn: f32, normal: Vec3) -> Self {
+        /// Resolution: a plane that leans less than this (a sine) is seen from a side, where the round comes from the
+        /// left; any other from above.
+        const LEANS: f32 = 0.05;
+        let along = plan.line.way((turn - OFF).max(0.0));
+        let across = along.cross(normal).try_normalize();
+        let out = across.expect("a round bounces only where it comes aslant");
+        let is_shown = if out.y.abs() > LEANS {
+            out.y > 0.0
+        } else {
+            Vec3::Y.cross(out).dot(along) > 0.0
+        };
+        let out = if is_shown { out } else { -out };
+        let plane = CutPlane {
+            out,
+            at: out.dot(plan.entry),
+        };
+        Self {
+            plane,
+            along,
+            stop: plan.entry,
+            left: 0.0,
+            faces: cut_faces(bodies, plan, plan.struck.as_deref(), plane),
         }
     }
 
@@ -380,12 +466,43 @@ impl Opened {
     }
 }
 
+/// Out of an upright plane along the way `along` of the round of `plan`, which seen from there comes from the left.
+fn upright_along(along: Vec3, plan: &Plan) -> Vec3 {
+    let level = |way: Vec3| (way * Vec3::new(1.0, 0.0, 1.0)).try_normalize();
+    let right = (level(along).filter(|_| along.y.abs() <= PLUMB))
+        .or(level(plan.impact_normal))
+        .unwrap_or(Vec3::X);
+    right.cross(Vec3::Y)
+}
+
+/// The faces `plane` cuts into the tank, of which `struck` is the plate the shot is about.
+fn cut_faces(
+    bodies: &[Body],
+    plan: &Plan,
+    struck: Option<&str>,
+    plane: CutPlane,
+) -> Vec<(Cut, Vec<[Vec3; 3]>)> {
+    let mut whole = BTreeMap::<Cut, (Vec<Vec3>, Vec<u32>)>::new();
+    for body in bodies {
+        if let Some(cut) = Cut::of(body, plan, struck) {
+            let (corners, triangles) = whole.entry(cut).or_default();
+            let first = corners.len() as u32;
+            corners.extend(body.corners());
+            triangles.extend(body.mesh.indices.iter().map(|corner| first + corner));
+        }
+    }
+    let faces = (whole.into_iter())
+        .map(|(cut, (corners, triangles))| (cut, cut_face(corners, triangles, plane)))
+        .filter(|(_, face)| !face.is_empty());
+    faces.collect()
+}
+
 impl Cut {
     /// What the face cut into `body` is of; `None` for what is cut away without one: what only hangs on the tank.
-    fn of(body: &Body, plan: &Plan, held: &str) -> Option<Self> {
+    fn of(body: &Body, plan: &Plan, struck: Option<&str>) -> Option<Self> {
         let is_met = plan.crossings.iter().any(|met| met.node == body.node);
         match body.part {
-            _ if body.node == held => Some(Self::Struck),
+            _ if Some(body.node) == struck => Some(Self::Struck),
             _ if is_met && body.part.is_hull() => Some(Self::Passed),
             Part::Armour | Part::Gear => Some(if body.is_bare {
                 Self::Bare
@@ -397,45 +514,79 @@ impl Cut {
     }
 }
 
-/// The steel a round of `calibre` still had before it, `depth` into the `plate` it met at `entry` along the unit `along`,
-/// as the game's plate walk reckons it: the mean over the lines of its disc, each from where it met the plate itself. One
-/// line alone would run the length of a hollow mantlet's lip.
-fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
-    /// Resolution: no plate is as thick, met however aslant.
-    const FAR: f32 = 3.0;
-    let laws = WalkLaws::default();
-    let frame = DiscFrame::anchored(along).expect("the round went somewhere");
-    let lines = layout(&frame, disc_radius(calibre));
-    // What a line meets later than this is another wall.
-    let latest = depth.max(calibre);
-    let left = lines.iter().map(|beside| {
-        let (mut start, mut last, mut inside) = (0.0, None, 0);
-        let mut omitted = 0.0;
-        for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
-            let at = hit.at - FAR;
-            if !hit.enters {
-                (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
-                continue;
-            }
-            let goes_on = inside > 0
-                || last.is_some_and(|(end, exit)| {
-                    let gap = f64::from(at - end);
-                    laws.welds(along, (exit, hit.normal), gap, &mut omitted)
-                });
-            if !goes_on {
-                if last.is_some_and(|(end, _)| end > 0.0) {
-                    break; // A gap ends it.
+/// The steel of a plate that lay before a round on its way.
+pub(super) struct Steel {
+    /// All of it, and what was left some way into it (m), each the mean over the lines of the round's disc.
+    pub(super) line: f32,
+    pub(super) left: f32,
+    /// The share of those lines that met it.
+    pub(super) covered: f32,
+}
+
+impl Steel {
+    /// Of the `plate` that a round so `wide` met at `entry`, on a face of this `normal`, and was `depth` into along the unit
+    /// `along`, as the game's plate walk reckons it: each line from where it met the plate itself. One line alone would run
+    /// the length of a hollow mantlet's lip. A gap ends the plate; where it is `fitted` of several, one wider than that
+    /// does, and the air between them is no steel.
+    pub(super) fn of(
+        plate: &Rays,
+        (entry, normal): (Vec3, Vec3),
+        along: Vec3,
+        depth: f32,
+        wide: f32,
+        fitted: f32,
+    ) -> Self {
+        /// Resolution: no plate is as thick, met however aslant.
+        const FAR: f32 = 3.0;
+        let laws = WalkLaws::default();
+        let frame = DiscFrame::anchored(along).expect("the round went somewhere");
+        let lines = layout(&frame, disc_radius(wide));
+        // What a line meets later than this is another wall.
+        let latest = depth.max(wide);
+        let (mut all, mut left, mut met) = (0.0, 0.0, 0);
+        for beside in &lines {
+            // Each line meets the plane of the face in its own place.
+            let lead = -beside.dot(normal) / along.dot(normal);
+            let (mut start, mut last, mut inside) = (0.0, None, 0);
+            let (mut air, mut omitted) = (0.0, 0.0);
+            for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
+                let at = hit.at - FAR - lead;
+                if !hit.enters {
+                    (last, inside) = (Some((at, hit.normal)), (inside - 1).max(0));
+                    continue;
                 }
-                start = at;
+                let goes_on = inside > 0
+                    || last.is_some_and(|(end, exit)| {
+                        let gap = f64::from(at - end);
+                        laws.welds(along, (exit, hit.normal), gap, &mut omitted)
+                    });
+                if !goes_on {
+                    match last {
+                        Some((end, _)) if end > 0.0 && at - end > fitted => break,
+                        Some((end, _)) if end > 0.0 => air += at - end,
+                        _ => start = at,
+                    }
+                }
+                inside += 1;
             }
-            inside += 1;
+            // Any other line went by beside it.
+            if let Some((end, _)) = last
+                && end > 0.0
+                && start < latest
+            {
+                let steel = end - start - air;
+                all += steel;
+                left += (steel - depth).max(0.0);
+                met += 1;
+            }
         }
-        match last {
-            Some((end, _)) if end > 0.0 && start < latest => (end - start - depth).max(0.0),
-            _ => 0.0, // It went by beside it.
+        let share = (lines.len() as f32).recip();
+        Self {
+            line: all * share,
+            left: left * share,
+            covered: met as f32 * share,
         }
-    });
-    left.sum::<f32>() / lines.len() as f32
+    }
 }
 
 impl Look {
@@ -447,10 +598,19 @@ impl Look {
             return Self::Gone; // No shell lay there.
         }
         let is_struck = plan.struck.as_deref() == Some(body.node);
+        let struck = index.filter(|&index| plan.boxes[index].struck());
+        if let (Way::Glass { is_cut: true }, Some(index)) = (plan.way, struck) {
+            // Whole on either side of the cut.
+            return Self::Struck {
+                part,
+                index,
+                is_clear: false,
+            };
+        }
         match plan.way {
-            Way::Glass if part.is_hull() => Self::Hull { is_bare, is_struck },
-            Way::Glass if part == Part::Dressing => Self::Gone,
-            Way::Glass => match index.filter(|&index| plan.boxes[index].struck()) {
+            Way::Glass { is_cut: false } if part.is_hull() => Self::Hull { is_bare, is_struck },
+            Way::Glass { is_cut: false } if part == Part::Dressing => Self::Gone,
+            Way::Glass { is_cut: false } => match struck {
                 Some(index) => Self::Struck {
                     part,
                     index,
@@ -459,8 +619,8 @@ impl Look {
                 None => Self::Still(part),
             },
             _ if body.is_outside => Self::Paint { is_bare },
-            Way::Bounce { .. } | Way::Outside => Self::Gone,
-            Way::Cut { .. } => {
+            way if !way.is_cut() => Self::Gone,
+            _ => {
                 let opened = cut.expect("a tank told by a cut is cut");
                 let whole = index.map(|index| &met.boxes[index][..]);
                 let is_before = |bodies| part == Part::Crew && eyes.is_before(bodies, opened);
@@ -484,20 +644,25 @@ fn marks(plan: &Plan, met: &Met) -> Vec<Mark> {
         t: 0.0,
         kind,
     };
-    match plan.way {
-        Way::Cut { .. } => return Vec::new(),
-        Way::Bounce { turn } => {
-            let at = plan.line.at(turn);
-            let normal = plan.impact_normal;
-            let away = plan.line.way(turn);
-            let along = (away - normal * away.dot(normal)).try_normalize();
-            return vec![Mark {
-                at: at - normal * (at - plan.impact_point).dot(normal),
-                ..impact(MarkKind::Scar(along.unwrap_or(away)))
-            }];
+    // Where the line turns at `turn` off the face of this `normal` that `on` lies on.
+    let scar = |turn: f32, normal: Vec3, on: Vec3| {
+        let (at, away) = (plan.line.at(turn), plan.line.way(turn));
+        let along = (away - normal * away.dot(normal)).try_normalize();
+        Mark {
+            at: at - normal * (at - on).dot(normal),
+            normal,
+            ..impact(MarkKind::Scar(along.unwrap_or(away)))
         }
-        Way::Outside if plan.burst.is_some() => return Vec::new(),
-        Way::Outside | Way::Glass => {}
+    };
+    match plan.way {
+        // One sees the channel.
+        Way::Cut { .. } | Way::Outside { is_cut: true } | Way::Glass { is_cut: true } => {
+            return Vec::new();
+        }
+        Way::Bounce { turn } => return vec![scar(turn, plan.impact_normal, plan.impact_point)],
+        Way::Angle { turn, normal, .. } => return vec![scar(turn, normal, plan.entry)],
+        Way::Outside { .. } if plan.burst.is_some() => return Vec::new(),
+        Way::Outside { .. } | Way::Glass { .. } => {}
     }
     let holes = plan.crossings.iter().map(|crossing| {
         let (at, way) = (
@@ -908,6 +1073,7 @@ fn a_wall_parts(hard: &Rays, a: &SpallExit, b: &SpallExit) -> bool {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::collections::HashSet;
     use std::sync::LazyLock;
 
     use super::super::plan::tests::{Library, Record};
@@ -921,6 +1087,20 @@ pub(super) mod tests {
             (record, told)
         };
         Library::load().records.into_iter().map(told).collect()
+    });
+
+    /// Every one that the page after the battle tells otherwise than the corner, the tank closed or opened, told so.
+    pub(in super::super) static ON_PAGE: LazyLock<Vec<(Record, Told)>> = LazyLock::new(|| {
+        let told = |is_cut: bool| {
+            let records = Library::load().records.into_iter();
+            records.filter_map(move |record| {
+                let plan = Plan::on_page(&record.report, is_cut);
+                let told = || Told::of(record.kind, &record.report, &plan);
+                let told = (plan.way != record.plan.way).then(told)?;
+                Some((Record { plan, ..record }, told))
+            })
+        };
+        told(false).chain(told(true)).collect()
     });
 
     /// What hides what: where a part went out of action, nothing solid that only lost some HP stands before much of it, seen
@@ -939,7 +1119,7 @@ pub(super) mod tests {
             told,
         ) in &*TOLD
         {
-            if plan.way != Way::Glass {
+            if plan.way != (Way::Glass { is_cut: false }) {
                 continue;
             }
             let bodies = bodies::of(kind, &report.stance);
@@ -971,9 +1151,10 @@ pub(super) mod tests {
         assert!(out > 0, "a recorded shot put something out of action");
     }
 
-    /// The steel left before a round is counted over its width, as the game charges it, and ends at the first gap. The
-    /// player reads from it how near the round came to getting in. Mutants: the middle line alone; the wall behind the
-    /// gap counted in; a weld measured along the round's way.
+    /// The steel before a round is counted over its width, as the game charges it, and ends at the first gap; or between
+    /// plates fitted together, without the air. The player reads from it how near the round came to getting in. Mutants: the
+    /// middle line alone; the wall behind the gap counted in; a weld measured along the round's way; the edge of a wide
+    /// round lost beside a thin plate that it meets aslant; the gap between two plates taken for steel.
     #[test]
     fn the_steel_left_is_that_before_the_whole_round() {
         let slab = |low: [f32; 3], high: [f32; 3]| {
@@ -990,7 +1171,7 @@ pub(super) mod tests {
         let plate = slab([0.0, -1.0, -1.0], [0.1, 1.0, 1.0]);
         let lip = slab([0.1, 0.01, -1.0], [0.3, 1.0, 1.0]);
         let wall = slab([1.0, -1.0, -1.0], [1.2, 1.0, 1.0]);
-        let left = |along: Vec3, meshes: &[&MeshGeometry]| {
+        let of = |along: Vec3, meshes: &[&MeshGeometry], depth: f32, fitted: f32| {
             let bodies: Vec<Body> = (meshes.iter().enumerate())
                 .map(|(number, mesh)| Body {
                     number,
@@ -1003,8 +1184,10 @@ pub(super) mod tests {
                     stands: Affine3A::IDENTITY,
                 })
                 .collect();
-            steel_left(&Rays::new(&bodies), Vec3::ZERO, along, 0.04, 0.1)
+            let on = (Vec3::ZERO, -Vec3::X);
+            Steel::of(&Rays::new(&bodies), on, along, depth, 0.1, fitted)
         };
+        let left = |along: Vec3, meshes: &[&MeshGeometry]| of(along, meshes, 0.04, 0.0).left;
         let flat = left(Vec3::X, &[&plate, &wall]);
         assert!((flat - 0.06).abs() < 1e-4, "{flat} m");
         let some = left(Vec3::X, &[&plate, &lip, &wall]);
@@ -1014,6 +1197,16 @@ pub(super) mod tests {
         let aslant = Quat::from_rotation_z(std::f32::consts::FRAC_PI_3) * Vec3::X;
         let both = left(aslant, &[&plate, &second]);
         assert!((both - (0.2015 / aslant.x - 0.04)).abs() < 1e-3, "{both} m");
+        let roof = slab([0.0, -1.0, -1.0], [0.01, 1.0, 1.0]);
+        let thin = of(aslant, &[&roof], 0.0, 0.0);
+        assert!(
+            (thin.line - 0.01 / aslant.x).abs() < 1e-4,
+            "{} m",
+            thin.line
+        );
+        let third = slab([0.11, -1.0, -1.0], [0.16, 1.0, 1.0]);
+        let fitted = of(Vec3::X, &[&plate, &third, &wall], 0.0, 0.03).line;
+        assert!((fitted - 0.15).abs() < 1e-4, "{fitted} m");
     }
 
     /// Debris thrown where the round's path ends flies to what it meets like any other, there at once as the record times
@@ -1085,6 +1278,46 @@ pub(super) mod tests {
             cuts += 1;
         }
         assert!(cuts > 0, "a recorded round was held by a plate");
+    }
+
+    /// The inside as it is painted takes the place of the damage model's still shapes and of nothing else: what lost HP stays
+    /// as it was, the crew are painted, and all of it stands within the tank. The player would take a part that is missing for
+    /// one that is not there. Mutants: a struck part painted over; a shape taken away that nothing is painted for; an inside
+    /// that stands beside its tank.
+    #[test]
+    fn the_painted_inside_takes_the_place_of_still_shapes_alone() {
+        /// Metres, so far as straps, levers and seats reach beyond the closed bodies.
+        const ROUND: f32 = 0.1; // Fixture.
+        let mut kinds = HashSet::new();
+        for Record {
+            stem, report, kind, ..
+        } in Library::load().records
+        {
+            if !kinds.insert(kind.id()) {
+                continue;
+            }
+            let plan = Plan::on_page(&report, true);
+            let plain = Told::of(kind, &report, &plan);
+            let painting = Painting::shipped(kind);
+            let told = Told::of(kind, &report, &plan).painted(kind, &report.stance, &painting);
+            for ((_, before), (_, after)) in plain.bodies.iter().zip(&told.bodies) {
+                match (before, after) {
+                    (Look::Quiet(was), Look::Painted(is)) => assert_eq!(was, is, "{stem}"),
+                    (Look::Quiet(part), _) => assert_ne!(*part, Part::Crew, "{stem}"),
+                    _ => assert_eq!(before, after, "{stem}"),
+                }
+            }
+            let bodies = bodies::of(kind, &report.stance);
+            let (low, high) = bounds(bodies.iter().flat_map(Body::corners));
+            let mesh = told.painted.expect("it was painted");
+            let places = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let (from, to) = bounds(places.as_float3().unwrap().iter().map(|&at| at.into()));
+            assert!(
+                from.cmpge(low - ROUND).all() && to.cmple(high + ROUND).all(),
+                "{stem}: painted {from} to {to} in a tank {low} to {high}"
+            );
+        }
+        assert!(!kinds.is_empty(), "a tank was hit");
     }
 
     /// Every part that lost HP to a field has a piece of debris that ends on it, and none ends on one that lost none: the

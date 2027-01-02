@@ -97,15 +97,33 @@ impl ExplanationKey {
         }
     }
 
+    /// That of the struck tank's player, of `shot`'s `encounter` with its life `struck`.
+    pub(crate) fn of_struck(shot: ShotId, struck: TankLife, encounter: u32) -> Self {
+        Self {
+            fire_tick: shot.fire_tick,
+            shooter: shot.combatant.0,
+            weapon: shot.weapon,
+            struck: struck.combatant.0,
+            life: struck.life.0,
+            encounter,
+            to_shooter: false,
+        }
+    }
+
     fn shot(&self) -> ShotKey {
         (self.fire_tick, self.shooter, self.weapon)
+    }
+
+    /// The shot, and which of its encounters with the tank.
+    pub(super) fn encounter(&self) -> (ShotKey, u32) {
+        (self.shot(), self.encounter)
     }
 }
 
 /// A shot, in tick order.
-type ShotKey = (u32, u64, u8);
+pub(super) type ShotKey = (u32, u64, u8);
 
-fn shot_key(shot: ShotId) -> ShotKey {
+pub(super) fn shot_key(shot: ShotId) -> ShotKey {
     (shot.fire_tick, shot.combatant.0, shot.weapon)
 }
 
@@ -284,8 +302,7 @@ impl ShotExplanations {
         }
     }
 
-    /// The explanation at `key`: a test reader; the views read [`Self::iter`] and [`Self::live`].
-    #[cfg(test)]
+    /// The explanation at `key`, while it is held.
     pub(crate) fn get(&self, key: &ExplanationKey) -> Option<&StoredExplanation> {
         self.stored.get(key)
     }

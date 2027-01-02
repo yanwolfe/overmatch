@@ -2,8 +2,8 @@ import constants::MATERIAL_BIND_GROUP;
 import constants::PASS;
 
 // The bodies of the tank in the picture of a hit (`src/damage_cam/pen_cam/material.rs`): a video game's damage
-// model, game state only. Every pass draws the same meshes, and of them the bodies whose mode is its own. The tank
-// carries its own light, which goes with the eye.
+// model, game state only. Every pass draws the same meshes, and of them the bodies whose mode is its own; one, `PAINTED`,
+// draws the tank's inside by the colours of its vertices. The tank carries its own light, which goes with the eye.
 
 import bevy_pbr::render::{mesh_functions, mesh_view_bindings::view};
 import super::pen_cam_tone::tone;
@@ -35,6 +35,8 @@ struct Shade {
     rim_from: vec4<f32>,
     pop: vec4<f32>,
     seam: vec4<f32>,
+    painted: vec4<f32>,
+    hollow: vec4<f32>,
 }
 
 struct Table {
@@ -67,11 +69,11 @@ struct Table {
 
 const BACKING = 0u;
 const SOLID = 1u;
-const SEAM = 2u;
-const STILL_VEIL = 3u;
-const STILL_GLASS = 4u;
-const TANK_VEIL = 5u;
-const TANK_GLASS = 6u;
+const SEAM = 3u;
+const STILL_VEIL = 4u;
+const STILL_GLASS = 5u;
+const TANK_VEIL = 6u;
+const TANK_GLASS = 7u;
 
 const PAINT = 1u;
 const QUIET = 2u;
@@ -93,6 +95,7 @@ fn is_drawn(body: Body) -> bool {
     }
 }
 
+@if(!PAINTED)
 struct Corner {
     @builtin(instance_index) instance_index: u32,
     @location(0) place: vec3<f32>,
@@ -101,6 +104,7 @@ struct Corner {
     @location(3) body: u32,
 }
 
+@if(!PAINTED)
 struct Point {
     @invariant @builtin(position) clip: vec4<f32>,
     // In the record's frame, and in the world.
@@ -110,7 +114,7 @@ struct Point {
     @location(3) @interpolate(flat) body: u32,
 }
 
-@vertex
+@if(!PAINTED) @vertex
 fn vertex(in: Corner) -> Point {
     let body = table.bodies[in.body];
     var out: Point;
@@ -234,7 +238,7 @@ fn solid(body: Body, at: vec3<f32>, normal: vec3<f32>, square: f32, is_front: bo
     }
 }
 
-@fragment
+@if(!PAINTED) @fragment
 fn fragment(in: Point, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let body = table.bodies[in.body];
     if PASS == BACKING {
@@ -260,6 +264,60 @@ fn fragment(in: Point, @builtin(front_facing) is_front: bool) -> @location(0) ve
     let light = table.shade.glass.x * lamp(in.at, normal);
     // What the backing left of the alpha is made good.
     return vec4(shown(glass + light) / (1.0 - table.ground.x), 0.0);
+}
+
+@if(PAINTED)
+struct Corner {
+    @builtin(instance_index) instance_index: u32,
+    // In the record's frame.
+    @location(0) place: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    // rgb: linear. a: 1 where the cut goes through it.
+    @location(2) colour: vec4<f32>,
+}
+
+@if(PAINTED)
+struct Point {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec3<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) colour: vec4<f32>,
+}
+
+@if(PAINTED) @vertex
+fn vertex(in: Corner) -> Point {
+    let to_world = mesh_functions::get_world_from_local(in.instance_index);
+    var out: Point;
+    out.at = in.place;
+    out.world = (to_world * vec4(in.place, 1.0)).xyz;
+    out.normal = (to_world * vec4(in.normal, 0.0)).xyz;
+    out.colour = in.colour;
+    out.clip = view.clip_from_world * vec4(out.world, 1.0);
+    return out;
+}
+
+// Resolution: black paint is taken for this bright where paint is set off against its own brightness.
+const BLACK = 0.004;
+// How bright linear red, green and blue are (Rec. 709).
+const BRIGHT = vec3(0.2126, 0.7152, 0.0722);
+
+@if(PAINTED) @fragment
+fn fragment(in: Point, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    let is_cut = in.colour.a > 0.5;
+    if is_cut && dot(table.cut.xyz, in.at) > table.cut.w {
+        discard;
+    }
+    let look = table.shade.painted;
+    let most = max(in.colour.r, max(in.colour.g, in.colour.b));
+    var colour = in.colour.rgb * look.x / pow(max(most, BLACK), look.y);
+    colour = mix(colour, vec3(dot(colour, BRIGHT)), look.z);
+    if is_cut && !is_front {
+        colour *= table.shade.hollow.x;
+    }
+    var normal = normalize(in.normal);
+    normal = select(normal, -normal, dot(normal, view.world_position - in.world) < 0.0);
+    return vec4(shown(lit(colour, in.at, normal) * mix(1.0, look.w, behind(in.at))), table.ground.z);
 }
 
 // In the corner, whose image nothing maps: what is brighter than paper goes toward white and keeps its hue.

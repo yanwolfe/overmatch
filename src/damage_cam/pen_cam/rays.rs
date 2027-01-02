@@ -11,6 +11,16 @@ use bevy::prelude::*;
 use super::bodies::Body;
 
 /// A face a ray meets.
+pub(super) struct Face {
+    /// How far along the ray.
+    pub(super) at: f32,
+    /// The face's own normal, out of its body.
+    normal: Vec3,
+    /// Whether the ray goes into the body there.
+    pub(super) enters: bool,
+}
+
+/// A [`Face`], and of what.
 #[derive(Clone, Copy)]
 pub(super) struct Hit<'a> {
     /// How far along the ray.
@@ -22,18 +32,53 @@ pub(super) struct Hit<'a> {
     pub(super) body: &'a Body<'a>,
 }
 
-/// A body as rays meet it.
-struct Target<'a> {
-    body: &'a Body<'a>,
-    shape: Collider,
+/// A body as rays meet it, for as long as it stands so.
+pub(super) struct Shape {
+    mesh: Collider,
     to_mesh: Affine3A,
     /// Its bounds in the record's frame.
     bounds: (Vec3, Vec3),
 }
 
-impl Target<'_> {
+impl Shape {
+    pub(super) fn of(body: &Body) -> Self {
+        Self {
+            mesh: body.mesh.trimesh_collider(),
+            to_mesh: body.stands.inverse(),
+            bounds: bounds(body.corners()),
+        }
+    }
+
     fn mesh(&self) -> &TriMesh {
-        (self.shape.shape().as_trimesh()).expect("`trimesh_collider` makes a mesh of triangles")
+        (self.mesh.shape().as_trimesh()).expect("`trimesh_collider` makes a mesh of triangles")
+    }
+
+    /// Every face that the ray from `from` along the unit `along` meets within `reach`, in no order.
+    pub(super) fn faces(&self, from: Vec3, along: Vec3, reach: f32) -> Vec<Face> {
+        if !is_near(self.bounds, from, along, reach) {
+            return Vec::new();
+        }
+        let mesh = self.mesh();
+        let ray = Ray::new(
+            self.to_mesh.transform_point3(from),
+            self.to_mesh.transform_vector3(along),
+        );
+        let face = |number| {
+            let triangle = mesh.triangle(number);
+            // Its box is met, and it may not be.
+            let at = triangle.cast_local_ray(&ray, reach, false)?;
+            let normal = triangle.scaled_normal();
+            Some(Face {
+                at,
+                // A normal is carried by the inverse's transpose.
+                normal: (self.to_mesh.matrix3.transpose() * normal).normalize(),
+                enters: normal.dot(ray.dir) < 0.0,
+            })
+        };
+        (mesh.bvh())
+            .leaves(|node| node.cast_ray(&ray, reach) < f32::MAX)
+            .filter_map(face)
+            .collect()
     }
 }
 
@@ -55,42 +100,24 @@ pub(super) fn is_near((low, high): (Vec3, Vec3), from: Vec3, along: Vec3, reach:
     enters <= leaves
 }
 
-pub(super) struct Rays<'a>(Vec<Target<'a>>);
+pub(super) struct Rays<'a>(Vec<(&'a Body<'a>, Shape)>);
 
 impl<'a> Rays<'a> {
     pub(super) fn new(bodies: impl IntoIterator<Item = &'a Body<'a>>) -> Self {
-        let target = |body: &'a Body<'a>| Target {
-            body,
-            shape: body.mesh.trimesh_collider(),
-            to_mesh: body.stands.inverse(),
-            bounds: bounds(body.corners()),
-        };
-        Self(bodies.into_iter().map(target).collect())
+        Self((bodies.into_iter().map(|body| (body, Shape::of(body)))).collect())
     }
 
     /// Every face that the ray from `from` along the unit `along` meets within `reach`, nearest first.
     pub(super) fn all(&self, from: Vec3, along: Vec3, reach: f32) -> Vec<Hit<'a>> {
         let mut met = Vec::new();
-        for target in (self.0.iter()).filter(|target| is_near(target.bounds, from, along, reach)) {
-            let mesh = target.mesh();
-            let ray = Ray::new(
-                target.to_mesh.transform_point3(from),
-                target.to_mesh.transform_vector3(along),
-            );
-            for number in (mesh.bvh()).leaves(|node| node.cast_ray(&ray, reach) < f32::MAX) {
-                let triangle = mesh.triangle(number);
-                let Some(at) = triangle.cast_local_ray(&ray, reach, false) else {
-                    continue; // Its box is met and it is not.
-                };
-                let normal = triangle.scaled_normal();
-                met.push(Hit {
-                    at,
-                    // A normal is carried by the inverse's transpose.
-                    normal: (target.to_mesh.matrix3.transpose() * normal).normalize(),
-                    enters: normal.dot(ray.dir) < 0.0,
-                    body: target.body,
-                });
-            }
+        for (body, shape) in &self.0 {
+            let hit = |face: Face| Hit {
+                at: face.at,
+                normal: face.normal,
+                enters: face.enters,
+                body,
+            };
+            met.extend(shape.faces(from, along, reach).into_iter().map(hit));
         }
         met.sort_by(|a, b| a.at.total_cmp(&b.at));
         met

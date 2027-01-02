@@ -52,6 +52,9 @@ pub(crate) struct CapturePlan {
     /// What a hand does over that tour ([`HandCue`]), in ascending time.
     #[serde(default)]
     pub(crate) hand: Vec<HandCue>,
+    /// The hits a player comes back to that Garage with ([`TakenCue`]), in the order they were taken.
+    #[serde(default)]
+    pub(crate) hits: Vec<TakenCue>,
     /// What the root sets the scene up as ([`Scene`]).
     #[serde(default)]
     pub(crate) scene: Scene,
@@ -96,6 +99,18 @@ pub(crate) enum Hand {
 pub(crate) struct CornerReplay {
     pub(crate) report: super::corner::ReplayReport,
     pub(crate) at: f32,
+}
+
+/// The game's damage model: a recorded report as a hit the player took, from `by`, with the battle's clock at `left`; it may
+/// have knocked their tank out.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TakenCue {
+    pub(crate) report: super::corner::ReplayReport,
+    pub(crate) by: String,
+    pub(crate) left: String,
+    #[serde(default)]
+    pub(crate) knocked_out: bool,
 }
 
 /// The game's damage model: empty the named module functions and issue one repair command.
@@ -795,6 +810,9 @@ impl CapturePlan {
         if self.garage.is_empty() && !self.hand.is_empty() {
             return Err("hand: it works the start screen; list a garage stop too".into());
         }
+        if self.garage.is_empty() && !self.hits.is_empty() {
+            return Err("hits: they are looked at in the Garage; list a garage stop too".into());
+        }
         for cue in &self.hand {
             finite_at("hand.at", cue.at)?;
             match cue.does {
@@ -1435,6 +1453,11 @@ mod tests {
                 "hand.does",
             ),
             ("(hand: [(at: 0.0, does: Press)])".to_owned(), "hand"),
+            (
+                "(hits: [(report: \"assets/dev/pen_cam/s2_stopped_mantlet.ron\", by: \"a\", left: \"1:00\")])"
+                    .to_owned(),
+                "hits",
+            ),
             ("(scene: (demo: Spin))".to_owned(), "Spin"),
             (
                 "(scene: (demo: TrackPrints(x: 0.0, z: 0.0, heading_deg: 0.0)))".to_owned(),

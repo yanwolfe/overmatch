@@ -86,8 +86,8 @@ static L2_PRIMITIVE_FORM: Check = Check {
     id: "L2.PRIMITIVE_FORM",
     stage: Stage::Consumer,
     severity: Severity::Error,
-    law: "a consumed primitive has POSITION data and a non-empty index buffer whose length is a \
-          multiple of three, every index in range",
+    law: "a drawn primitive has POSITION data, and a consumed one a non-empty index buffer too, whose \
+          length is a multiple of three, every index in range",
 };
 static L2_UNIT_SCALE: Check = Check {
     id: "L2.UNIT_SCALE",
@@ -1462,10 +1462,9 @@ pub(crate) fn dressing(
         }
         dressing.extend(mesh.primitives().map(|primitive| {
             let reader = primitive.reader(|_| Some(&blob));
-            let positions = reader.read_positions().unwrap_or_else(|| {
-                let file = model.path().display();
-                panic!("{file}: {name} draws a mesh without places: export it again")
-            });
+            let positions = reader.read_positions();
+            let positions =
+                positions.expect("the start refuses a model that draws a mesh without positions");
             let indices = reader.read_indices();
             let mesh = MeshGeometry {
                 positions: positions.collect(),
@@ -1593,8 +1592,9 @@ impl MeshCapture<'_> {
         .any(|declared| declared.contains(name))
     }
 
-    /// Check what the mesh of node `name`, which the sheet does not declare, is made of: it joins
-    /// `decor` or is refused by name ([`HardSubstance::decor`]). Ordinary art is neither.
+    /// Check the mesh of node `name`, which the sheet does not declare. Each primitive has its positions, which
+    /// [`dressing`] reads later. What it is made of joins `decor` or is refused by name
+    /// ([`HardSubstance::decor`]). Ordinary art is neither.
     ///
     /// [`HardSubstance::decor`]: crate::substances::HardSubstance::decor
     fn undeclared(
@@ -1604,6 +1604,12 @@ impl MeshCapture<'_> {
         decor: &mut BTreeSet<String>,
         findings: &mut Vec<Finding>,
     ) {
+        for primitive in mesh.primitives() {
+            let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
+            if reader.read_positions().is_none() {
+                findings.push(unplaced(name, primitive.index()));
+            }
+        }
         let materials: BTreeSet<&str> = mesh
             .primitives()
             .filter_map(|primitive| primitive.material().name())
@@ -1712,13 +1718,7 @@ impl MeshCapture<'_> {
                 .expect("`captured` indexes this mesh's own primitives");
             let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
             let Some(positions) = reader.read_positions() else {
-                findings.push(Finding::new(
-                    &L2_PRIMITIVE_FORM,
-                    Subject::node(name).element(format!("primitive {index}")),
-                    "no POSITION accessor",
-                    "re-export the mesh — a primitive the sim consumes must carry its vertex \
-                     positions",
-                ));
+                findings.push(unplaced(name, index));
                 continue;
             };
             let indices: Vec<u32> = reader
@@ -1741,6 +1741,16 @@ impl MeshCapture<'_> {
         }
         primitives
     }
+}
+
+/// The refusal of primitive `index` of node `name`, whose positions the file does not hold.
+fn unplaced(name: &str, index: usize) -> Finding {
+    Finding::new(
+        &L2_PRIMITIVE_FORM,
+        Subject::node(name).element(format!("primitive {index}")),
+        "no POSITION data in the file",
+        "re-export the mesh — a primitive that is drawn or simulated carries its vertex positions",
+    )
 }
 
 /// The two classes stay apart (ADR-0040): a crew volume is a witness, and only a crew volume is.
@@ -3600,6 +3610,30 @@ mod tests {
                 render(&findings)
             );
         }
+    }
+
+    /// L2.PRIMITIVE_FORM, of what is drawn and no round meets: a client reads it after its start (`dressing`) and has no
+    /// other gate. Mutant: an undeclared mesh whose positions nobody asks for.
+    #[test]
+    fn a_drawn_mesh_without_positions_is_refused() {
+        let registry = SubstanceRegistry::shipped();
+        let (_, spec) = sound_vehicle();
+        let nodes = sound_vehicle_with(
+            Node::new("Fender")
+                .child_of("Hull")
+                .holding(solid(ART, [0.0, 3.0, 0.0])),
+        );
+        let asset = fixture::write("unplaced-art", &nodes, &spec);
+        prove(&asset.glb, &spec, &registry).expect("art with its positions passes");
+        fixture::unplace(&asset.glb, "Fender");
+        let findings = prove(&asset.glb, &spec, &registry).err().expect("refused");
+        assert_eq!(
+            refusals(&findings),
+            ["L2.PRIMITIVE_FORM"],
+            "{}",
+            render(&findings)
+        );
+        assert_eq!(findings[0].subject.name, "Fender");
     }
 
     /// L2.UNIT_SCALE — the composed scale on armour, and the authored scale on every node the

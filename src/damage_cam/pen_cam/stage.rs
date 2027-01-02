@@ -1,6 +1,6 @@
 //! The stage: the tank of a hit, drawn from its table ([`super::material`]), the round on its way and the light
-//! round it ([`super::light`]), at the origin for the corner's own camera, or over the struck tank in the
-//! battlefield for the kill cam's lesson. One set of entities serves every record: [`rebuild`] lays another
+//! round it ([`super::light`]), at the origin for the camera of the corner and of the page after the battle, or over the
+//! struck tank in the battlefield for the kill cam's lesson. One set of entities serves every record: [`rebuild`] lays another
 //! on them, and [`animate`] plays it. All of it stands in the record's frame. The game's damage model,
 //! game state only.
 
@@ -24,14 +24,14 @@ use super::material::{self, BodyMaterial, Drawn, Glazing, Header, Pass, Table};
 use super::plan::{Plan, Way};
 use super::telling::{Cut, Look, Told};
 use super::timeline::{Pace, clock, ease_enter, ease_standard, progress, verdict_color};
-use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface, WorldViewer};
+use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Lit, Showing, Surface, WorldViewer};
 use crate::checked::{Finite, Positive};
 use crate::kind::Kind;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::tank_viewer::{damage_tones, glass_light, hit_look, light};
 
-/// The camera of the corner.
+/// The camera of the corner and of the page.
 #[derive(Component)]
 pub struct StageCamera;
 
@@ -57,15 +57,18 @@ enum Half {
     Inside,
     /// What a cut leaves.
     Faces,
+    /// What lies behind it as it is painted.
+    Painted,
 }
 
 /// Every pass over every half that has a body for it.
-const PASSES: [(Pass, Half); 10] = [
+const PASSES: [(Pass, Half); 11] = [
     (Pass::Backing, Half::Outside),
     (Pass::Backing, Half::Inside),
     (Pass::Solid, Half::Outside),
     (Pass::Solid, Half::Inside),
     (Pass::Solid, Half::Faces),
+    (Pass::Painted, Half::Painted),
     (Pass::Seam, Half::Inside),
     (Pass::StillVeil, Half::Inside),
     (Pass::StillGlass, Half::Inside),
@@ -82,12 +85,12 @@ impl Drawer {
     fn is_for(self, way: Way, surface: Surface) -> bool {
         let Self(pass, half) = self;
         match (way, pass) {
-            (Way::Glass, Pass::Backing) => matches!(surface, Surface::World(_)),
-            (Way::Glass, Pass::Solid) => half == Half::Inside,
-            (Way::Glass, _) => true,
-            (Way::Cut { .. }, Pass::Solid) => true,
-            (Way::Bounce { .. } | Way::Outside, Pass::Solid) => half != Half::Faces,
-            (Way::Cut { .. } | Way::Bounce { .. } | Way::Outside, _) => false,
+            (_, Pass::Painted) => way.is_cut(),
+            (Way::Glass { is_cut: false }, Pass::Backing) => matches!(surface, Surface::World(_)),
+            (Way::Glass { is_cut: false }, Pass::Solid) => half == Half::Inside,
+            (Way::Glass { is_cut: false }, _) | (Way::Glass { .. }, Pass::Seam) => true,
+            (_, Pass::Solid) => way.is_cut() || half != Half::Faces,
+            _ => false,
         }
     }
 }
@@ -289,7 +292,8 @@ fn on_show<'a>(
 }
 
 /// Lay the record on show on the stage: its tank's meshes, the faces of its cut, the passes it needs and its round. The
-/// corner's camera is awake while the corner shows one, and only then: the lesson is seen by the battlefield's.
+/// stage's camera is awake while the corner or the page shows one, and only then: the lesson is seen by the
+/// battlefield's.
 pub(super) fn rebuild(
     (corner, exhibits): (Res<Corner>, Res<Exhibits>),
     mut stages: Query<(&mut Stage, &mut Transform, &mut Visibility)>,
@@ -305,7 +309,7 @@ pub(super) fn rebuild(
     let (mut stage, mut stands, mut visibility) = stages.single_mut().expect(ONE);
     let shown = on_show(&corner, &exhibits);
     cameras.single_mut().expect(ONE).is_active =
-        shown.is_some_and(|(showing, ..)| showing.surface == Surface::Corner);
+        shown.is_some_and(|(showing, ..)| !matches!(showing.surface, Surface::World(_)));
     let Some((showing, exhibit, told)) = shown else {
         visibility.set_if_neq(Visibility::Hidden);
         stage.shown = None;
@@ -317,7 +321,7 @@ pub(super) fn rebuild(
     }
     stage.shown = Some(key);
     *stands = match showing.surface {
-        Surface::Corner => Transform::IDENTITY,
+        Surface::Corner | Surface::Page(..) => Transform::IDENTITY,
         Surface::World(frame) => frame,
     };
     visibility.set_if_neq(Visibility::Visible);
@@ -326,11 +330,13 @@ pub(super) fn rebuild(
         .cut
         .as_ref()
         .map(|cut| meshes.add(form::faces(cut.plane.out, &cut.faces, forms.most)));
+    let painted = (told.painted.as_ref()).map(|painted| meshes.add(painted.clone()));
     for (entity, drawer, mut visibility) in &mut drawers {
         let mesh = match drawer.1 {
             Half::Outside => Some(outside),
             Half::Inside => Some(inside),
             Half::Faces => faces.as_ref(),
+            Half::Painted => painted.as_ref(),
         };
         let mesh = mesh.filter(|_| drawer.is_for(exhibit.plan.way, showing.surface));
         visibility.set_if_neq(match mesh {
@@ -428,12 +434,20 @@ pub(super) fn animate(
     } else {
         Pace::push(c, plan.way)
     };
-    let eye = eye(plan, told, pace, c, push, knobs.reduce_motion);
+    let mut on_stage = |eye: Eye, pixel: f32| {
+        viewers.stand(&eye);
+        let far = (eye.pose().translation - plan.impact_point).dot(eye.toward);
+        (pixel, px(far, eye.field, pixel))
+    };
+    let mut pointed = None;
     let (pixel, px) = match showing.surface {
         Surface::Corner => {
-            viewers.stand(&eye);
-            let far = (eye.pose().translation - plan.impact_point).dot(eye.toward);
-            (pixel().0, px(far, eye.field, pixel().0))
+            let eye = eye(plan, told, pace, c, push, knobs.reduce_motion);
+            on_stage(eye, pixel().0)
+        }
+        Surface::Page(eye, lit) => {
+            pointed = lit;
+            on_stage(eye, pixel().1)
         }
         Surface::World(frame) => match super::pending_viewer(viewers.world.single()) {
             Some(eye) => {
@@ -449,6 +463,7 @@ pub(super) fn animate(
         pace,
         c,
         px,
+        lit: pointed,
     };
     let scene = Scene {
         kind: &exhibit.kind,
@@ -457,14 +472,14 @@ pub(super) fn animate(
         push,
     };
     let keeps = match showing.surface {
-        Surface::Corner => 0.0,
+        Surface::Corner | Surface::Page(..) => 0.0,
         Surface::World(_) => damage_tones().keeps,
     };
     let table = scene.table(forms.most, keeps, pixel);
     write(&mut buffers, &stage.bodies, table.lanes());
 
     let mut strokes = Strokes::new(pixel);
-    if showing.surface == Surface::Corner {
+    if !matches!(showing.surface, Surface::World(_)) {
         strokes.ground();
     }
     moment.draw(&mut strokes, told.eyes.lift);
@@ -534,7 +549,7 @@ impl Scene<'_> {
             let drawn = if light_up > 0.0 {
                 Drawn::Face {
                     colour: light(colour.0) * (1.0 - dim) * light_up,
-                    holds: of == Cut::Struck,
+                    holds: of == Cut::Struck && self.is_held(),
                 }
             } else {
                 Drawn::Gone
@@ -542,6 +557,11 @@ impl Scene<'_> {
             table.draw(form::face_number(of, most) as usize, stands, drawn);
         }
         table
+    }
+
+    /// Whether the cut shows a round that a plate held.
+    fn is_held(&self) -> bool {
+        matches!(self.moment.plan.way, Way::Cut { .. })
     }
 
     /// How far before its place the plane of the cut is (m).
@@ -577,6 +597,13 @@ impl Scene<'_> {
         header.cut = Some(cut.plane.out.extend(cut.plane.at + self.cut_off()));
         (header.stop, header.along, header.left) = (cut.stop, cut.along, cut.left);
         header.dims = self.push * look.dims.0.0;
+        let channel = match plan.way {
+            Way::Cut { .. } | Way::Glass { .. } => self.channel(),
+            Way::Bounce { .. } | Way::Angle { .. } | Way::Outside { .. } => Vec::new(),
+        };
+        if !self.is_held() {
+            return (header, channel);
+        }
         let line = &plan.line;
         let since = c - moment.pace.corner(line.time_at(line.length()));
         let Vec2 { x: after, y: over } = look.held_s.0.0;
@@ -585,11 +612,19 @@ impl Scene<'_> {
         if since > 0.0 {
             header.heat = (-since * look.channel_cools_per_s.0.0).exp();
         }
-        let arc = moment.arc();
-        let first = plan.crossings[0].entry_arc.min(arc);
+        (header, channel)
+    }
+
+    /// The corners of the round's way from the first plate it went into; none where it met no plate.
+    fn channel(&self) -> Vec<Vec3> {
+        let (plan, arc) = (self.moment.plan, self.moment.arc());
+        let Some(first) = plan.crossings.first() else {
+            return Vec::new();
+        };
+        let (line, first) = (&plan.line, first.entry_arc.min(arc));
         let between = (line.arc.iter()).filter(|&&at| at > first + 1e-4 && at < arc - 1e-4);
-        let channel = [first].into_iter().chain(between.copied()).chain([arc]);
-        (header, channel.map(|arc| line.at(arc)).collect())
+        let arcs = [first].into_iter().chain(between.copied()).chain([arc]);
+        arcs.map(|arc| line.at(arc)).collect()
     }
 
     fn drawn(&self, look: Look) -> Drawn {
@@ -601,7 +636,7 @@ impl Scene<'_> {
             edges,
         };
         match look {
-            Look::Gone => Drawn::Gone,
+            Look::Gone | Look::Painted(_) => Drawn::Gone,
             Look::Paint { is_bare: true } => Drawn::Paint(light(tank.bare.1.0)),
             Look::Paint { is_bare: false } => {
                 Drawn::Paint(self.kind.livery().paints()[0].coat.truncate())
@@ -639,9 +674,14 @@ impl Scene<'_> {
                 } else {
                     (&parts.reduced, parts.rim.0.0, parts.pop.0.0, 0.0)
                 };
+                let stays = if self.moment.lit == Some(Lit::Part(index)) {
+                    parts.pointed_pop.0.0
+                } else {
+                    0.0
+                };
                 Drawn::Part {
                     colour: whole(part).lerp(light(*after.of(part.block())), share),
-                    pop: pop * (-since * parts.pop_fades_per_s.0.0).exp(),
+                    pop: (pop * (-since * parts.pop_fades_per_s.0.0).exp()).max(stays),
                     rim: rim * share,
                     seam: seam * share,
                 }
@@ -680,25 +720,35 @@ fn light_of(colour: Color) -> Vec3 {
 mod tests {
     use super::super::bodies;
     use super::super::plan::tests::Record;
-    use super::super::telling::tests::TOLD;
+    use super::super::telling::tests::{ON_PAGE, TOLD};
     use super::*;
 
-    /// Whatever a picture shows of a tank has a pass that draws it, at every moment and on either surface, and glass over
+    /// Whatever a picture shows of a tank has a pass that draws it, at every moment and on every surface, and glass over
     /// the battlefield the dark behind it. The player relies on it: a part without is missing from the picture, a gun's
     /// barrel over bright ground too. Mutant: a way without one of its passes, a half without its backing.
     #[test]
     fn every_body_shown_has_a_pass_that_draws_it() {
+        let corner = TOLD.iter().map(|told| (told, false));
         for (
-            Record {
-                stem,
-                report,
-                plan,
-                kind,
-            },
-            told,
-        ) in &*TOLD
+            (
+                Record {
+                    stem,
+                    report,
+                    plan,
+                    kind,
+                },
+                told,
+            ),
+            stands,
+        ) in corner.chain(ON_PAGE.iter().map(|told| (told, true)))
         {
-            let pace = Pace::of(plan);
+            let (pace, moments) = if stands {
+                (Pace::still(plan), vec![Pace::LONG_PAST])
+            } else {
+                let pace = Pace::of(plan);
+                let moments = vec![0.0, pace.contact, pace.hold];
+                (pace, moments)
+            };
             let halves: Vec<Half> = (bodies::of(kind, &report.stance).iter())
                 .map(|body| {
                     if form::is_outside(body) {
@@ -708,13 +758,14 @@ mod tests {
                     }
                 })
                 .collect();
-            for c in [0.0, pace.contact, pace.hold] {
+            for c in moments {
                 let moment = Moment {
                     plan,
                     traces: &told.traces,
                     pace: &pace,
                     c,
                     px: 0.001, // Fixture.
+                    lit: None,
                 };
                 let scene = Scene {
                     kind,
@@ -732,7 +783,8 @@ mod tests {
                     };
                     let world = Surface::World(Transform::IDENTITY);
                     let is_glass = matches!(pass, Pass::StillGlass | Pass::TankGlass);
-                    let passes = [(pass, Surface::Corner), (pass, world)]
+                    let page = Surface::Page(told.eyes.close, None);
+                    let passes = [(pass, Surface::Corner), (pass, world), (pass, page)]
                         .into_iter()
                         .chain(is_glass.then_some((Pass::Backing, world)));
                     for (pass, surface) in passes {

@@ -14,6 +14,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::DefaultUiCamera;
 
 use super::CornerRig;
+use super::plan::Place;
 use super::stage::StageCamera;
 use super::timeline;
 use crate::damage_cam::ShotVerdict;
@@ -72,7 +73,7 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
             ShotVerdict::Damaged,
         ]
         .into_iter()
-        .map(|verdict| (verdict, images.add(glyph_image(verdict))))
+        .map(|verdict| (verdict, images.add(sign(verdict, None))))
         .collect(),
     };
     let blank = corner_image(images, UVec2::new(16, 10));
@@ -282,11 +283,12 @@ pub fn animate(
     }
 }
 
-/// A verdict's glyph, white on clear, for tinting: drawn strokes, not font characters.
+/// A verdict's sign, white on clear, for tinting: drawn strokes, not font characters.
 ///
 /// Through: an arrow crossing a bar and continuing. Stopped: an arrow ending in a bar. Ricochet: an
-/// arrow bending off a bar. Damaged: an arrow ending in a filled box.
-fn glyph_image(verdict: ShotVerdict) -> Image {
+/// arrow bending off a bar. Damaged: an arrow ending in a filled box. Of the first two a star is where the round `burst`,
+/// behind the bar or before it, and ends the arrow unless something of the round went on through.
+pub(super) fn sign(verdict: ShotVerdict, burst: Option<Place>) -> Image {
     type Seg = ((f32, f32), (f32, f32));
     let head = |tip: (f32, f32), back: (f32, f32)| -> [Seg; 2] {
         let d = Vec2::new(tip.0 - back.0, tip.1 - back.1).normalize() * 0.2;
@@ -295,9 +297,32 @@ fn glyph_image(verdict: ShotVerdict) -> Image {
         let b = Vec2::from(tip) - d - side * 0.8;
         [(tip, (a.x, a.y)), (tip, (b.x, b.y))]
     };
+    let star = |at: Vec2| {
+        [0.0, 45.0, 90.0, 135.0_f32].map(|turn| {
+            let long = if turn % 90.0 == 0.0 { 0.23 } else { 0.16 };
+            let ray = long * Vec2::from_angle(turn.to_radians());
+            ((at - ray).into(), (at + ray).into())
+        })
+    };
     let mut strokes: Vec<Seg> = Vec::new();
     let mut boxes: Vec<(Vec2, Vec2)> = Vec::new();
     match verdict {
+        ShotVerdict::Penetration if burst == Some(Place::Inside) => {
+            strokes.push(((0.3, 0.12), (0.3, 0.88)));
+            strokes.push(((0.0, 0.5), (0.5, 0.5)));
+            strokes.extend(star(vec2(0.75, 0.5)));
+        }
+        ShotVerdict::Penetration if burst == Some(Place::Outside) => {
+            strokes.push(((0.58, 0.12), (0.58, 0.88)));
+            strokes.push(((0.25, 0.5), (0.94, 0.5)));
+            strokes.extend(head((0.94, 0.5), (0.25, 0.5)));
+            strokes.extend(star(vec2(0.25, 0.5)));
+        }
+        ShotVerdict::NonPen if burst.is_some() => {
+            strokes.push(((0.9, 0.12), (0.9, 0.88)));
+            strokes.push(((0.0, 0.5), (0.34, 0.5)));
+            strokes.extend(star(vec2(0.57, 0.5)));
+        }
         ShotVerdict::Penetration => {
             strokes.push(((0.5, 0.12), (0.5, 0.88)));
             strokes.push(((0.06, 0.5), (0.94, 0.5)));

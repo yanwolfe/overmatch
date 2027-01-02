@@ -45,8 +45,8 @@ fn draw(commands: &mut Commands, rig: Entity, rounds: &[Authored], shop: &mut Wo
     let image = hud::corner_image(shop.images(), UVec2::new(16, 10));
     let camera = stage::inset_camera(image, true);
     commands.spawn((View::Inset, camera, ChildOf(rig)));
-    let body = shop.meshes().add(form::specimen());
-    let (_, pass) = shop.bodies();
+    let passes = Pass::ALL.map(|pass| (pass, shop.meshes().add(form::specimen(pass))));
+    let (_, material) = shop.bodies();
     let (_, strokes, light) = shop.strokes();
     for (view, scope) in [
         (View::Player, VisualScope::WORLD_EFFECT),
@@ -57,8 +57,8 @@ fn draw(commands: &mut Commands, rig: Entity, rounds: &[Authored], shop: &mut Wo
         for Authored { mesh, material } in rounds {
             warm_up::show(commands, group, mesh, material);
         }
-        for of in Pass::ALL {
-            warm_up::show(commands, group, &body, &pass(of));
+        for (pass, mesh) in &passes {
+            warm_up::show(commands, group, mesh, &material(*pass));
         }
         warm_up::show(commands, group, &strokes, &light);
     }
@@ -74,11 +74,12 @@ pub(super) mod tests {
     use super::super::form::Forms;
     use super::super::light::LightMaterial;
     use super::super::material::BodyMaterial;
-    use super::super::plan::tests::Library;
-    use super::super::{Corner, Exhibit, Exhibits, Showing, Surface};
+    use super::super::plan::tests::{Library, Record};
+    use super::super::{Behind, Corner, Exhibit, Exhibits, Showing, Surface};
     use super::*;
     use crate::battle_mode::Lineup;
     use crate::render_policy::{self, CameraProfile};
+    use crate::tank_viewer::Painting;
     use crate::warm_up::Pipeline;
     use bevy::render::storage::ShaderBuffer;
 
@@ -195,7 +196,7 @@ pub(super) mod tests {
 
     /// Everything the stage draws of a hit, however it is told, is among the specimens. The player relies on it: what is not
     /// freezes the match at its first hit. Mutant: a pass without a specimen; a cut's faces of another layout than the
-    /// bodies.
+    /// bodies; a painted inside of another than its specimen.
     #[test]
     fn everything_the_stage_draws_is_in_the_warm_up() {
         let round = Mesh::from(Cuboid::default());
@@ -210,9 +211,21 @@ pub(super) mod tests {
             stage::spawn(&mut commands, &mut shop);
         };
         world.run_system_once(spawn).unwrap();
-        for (turn, record) in Library::load().records.into_iter().enumerate() {
-            let (stem, way) = (record.stem, record.plan.way);
+        let begin = |record: Record| {
             let exhibit = Exhibit::begin(record.kind, &record.report, record.plan);
+            (record.stem, exhibit)
+        };
+        let painted = |record: Record| {
+            let behind = Behind::Painted(Painting::shipped(record.kind));
+            (
+                record.stem,
+                Exhibit::on_page(record.kind, &record.report, behind),
+            )
+        };
+        let corner = Library::load().records.into_iter().map(begin);
+        let page = Library::load().records.into_iter().take(1).map(painted);
+        for (turn, (stem, exhibit)) in corner.chain(page).enumerate() {
+            let way = exhibit.plan.way;
             while exhibit.telling.told().is_none() {
                 std::thread::yield_now();
             }

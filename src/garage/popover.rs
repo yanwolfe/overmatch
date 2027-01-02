@@ -24,7 +24,7 @@ pub(super) fn plugin(app: &mut App) {
 
 /// An Esc that closes something does nothing else: whoever else reads it on the start screen does so after. The
 /// second press of the double click that opened it may land beside it, and closes nothing.
-pub(super) fn close(
+pub(crate) fn close(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pointer: MessageReader<PointerInput>,
     open: Query<Entity, With<Popover>>,

@@ -184,6 +184,11 @@ impl RoundFacts {
         self.body.mass
     }
 
+    /// What of it goes through armour.
+    pub(crate) fn penetrator(&self) -> RoundBody {
+        self.penetrator
+    }
+
     /// The round fired at `muzzle_speed` (m/s), or why the capability law cannot state it there:
     /// the body, the penetrator and a burst's nose piece each inside the law's domain at that speed
     /// ([`round_in_domain`]), so a round outside it never reaches the march.

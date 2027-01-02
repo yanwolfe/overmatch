@@ -32,7 +32,52 @@ impl View {
 pub(crate) struct ResetView;
 
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<View>().add_systems(Update, refresh);
+    app.init_resource::<View>()
+        .add_systems(Update, (switch, light).chain());
+}
+
+/// A group of [`tab`]s.
+pub(crate) fn pill<'a>(row: &'a mut ChildSpawnerCommands) -> EntityCommands<'a> {
+    row.spawn((
+        Node {
+            padding: UiRect::all(Val::Px(look::get().views.padding_px.0.0)),
+            border_radius: BorderRadius::all(Val::Px(overlay::get().action_button.radius_px.0)),
+            ..default()
+        },
+        BackgroundColor(MODAL_BG),
+    ))
+}
+
+/// A button of a [`pill`]; what a click does is its spawner's.
+#[derive(Component, Default, PartialEq)]
+#[require(Hovered)]
+pub(crate) struct Tab {
+    /// What it stands for is how things are now.
+    pub(crate) on: bool,
+}
+
+pub(crate) fn tab<'a>(
+    pill: &'a mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    label: &str,
+) -> EntityCommands<'a> {
+    let button = &overlay::get().action_button;
+    let padding = look::get().views.side_padding_px.0.0;
+    let mut tab = pill.spawn((
+        Tab::default(),
+        Node {
+            padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
+            border_radius: BorderRadius::all(Val::Px(button.radius_px.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+    ));
+    tab.with_child((
+        Text::new(label),
+        font(&fonts.hud, button.label_px.0),
+        TextColor(TEXT_DIM),
+    ));
+    tab
 }
 
 /// The row of buttons.
@@ -48,36 +93,11 @@ enum Press {
 
 /// The buttons, in the middle of a screen that is a column.
 pub(crate) fn views(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
-    let (look, button) = (&look::get().views, &overlay::get().action_button);
-    let padding = look.side_padding_px.0.0;
-    let round = BorderRadius::all(Val::Px(button.radius_px.0));
-    let pill = |row: &mut ChildSpawnerCommands, presses: &[(Press, &str)]| {
-        row.spawn((
-            Node {
-                padding: UiRect::all(Val::Px(look.padding_px.0.0)),
-                border_radius: round,
-                ..default()
-            },
-            BackgroundColor(MODAL_BG),
-        ))
-        .with_children(|pill| {
+    let look = &look::get().views;
+    let group = |row: &mut ChildSpawnerCommands, presses: &[(Press, &str)]| {
+        pill(row).with_children(|pill| {
             for &(does, label) in presses {
-                pill.spawn((
-                    does,
-                    Hovered::default(),
-                    Node {
-                        padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
-                        border_radius: round,
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .observe(press)
-                .with_child((
-                    Text::new(label),
-                    font(&fonts.hud, button.label_px.0),
-                    TextColor(TEXT_DIM),
-                ));
+                tab(pill, fonts, label).insert(does).observe(press);
             }
         });
     };
@@ -93,11 +113,11 @@ pub(crate) fn views(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             },
         ))
         .with_children(|row| {
-            pill(
+            group(
                 row,
                 &View::ALL.map(|(view, name)| (Press::Show(view), name)),
             );
-            pill(row, &[(Press::Reset, "RESET VIEW")]);
+            group(row, &[(Press::Reset, "RESET VIEW")]);
         });
 }
 
@@ -118,22 +138,27 @@ fn press(
     }
 }
 
-fn refresh(
-    view: Res<View>,
-    mut presses: Query<(&Press, &Hovered, &Children, &mut BackgroundColor)>,
+fn switch(view: Res<View>, mut tabs: Query<(&Press, &mut Tab)>) {
+    for (press, mut tab) in &mut tabs {
+        let on = matches!(press, Press::Show(what) if what == &*view);
+        tab.set_if_neq(Tab { on });
+    }
+}
+
+fn light(
+    mut tabs: Query<(&Tab, &Hovered, &Children, &mut BackgroundColor)>,
     mut words: Query<&mut TextColor>,
 ) {
     let on = overlay::color(overlay::get().lobby.button_srgba);
-    for (press, hovered, children, mut ground) in &mut presses {
-        let is_on = matches!(press, Press::Show(what) if what == &*view);
-        let (fill, ink) = match (is_on, hovered.get()) {
+    for (tab, hovered, children, mut ground) in &mut tabs {
+        let (fill, ink) = match (tab.on, hovered.get()) {
             (true, _) => (on, TEXT),
             (false, true) => (Color::NONE, TEXT),
             (false, false) => (Color::NONE, TEXT_DIM),
         };
         ground.set_if_neq(BackgroundColor(fill));
         for &word in children {
-            let mut word = words.get_mut(word).expect("a button holds its word alone");
+            let mut word = words.get_mut(word).expect("a tab holds its word alone");
             word.set_if_neq(TextColor(ink));
         }
     }

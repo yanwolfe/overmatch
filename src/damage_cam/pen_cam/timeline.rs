@@ -28,9 +28,14 @@ pub(super) struct Pace {
     pub(super) hold: f32,
     /// When the corner closes.
     pub(super) long: f32,
+    /// Of a picture that stands still: how far along the line the round is in it (m).
+    pub(super) still: Option<f32>,
 }
 
 impl Pace {
+    /// Resolution, seconds: nothing that fades shows after so long.
+    pub(super) const LONG_PAST: f32 = 1e3;
+
     /// The clock waits for the round and for what loses HP, never for debris that reaches nothing.
     pub(super) fn of(plan: &Plan) -> Self {
         /// Resolution, record seconds: a round that left is followed so long past the last thing it met, and a
@@ -82,6 +87,26 @@ impl Pace {
             turns,
             hold,
             long: least.max(hold + look.stands_s.0.0 + look.close_s.0.0),
+            still: None,
+        }
+    }
+
+    /// Of a picture that stands still at the end of it all ([`Self::long`]): what flew is where it ended, and what was hot
+    /// is cold. A round that came off a plate stands a little past it.
+    pub(super) fn still(plan: &Plan) -> Self {
+        let past = hit_look().way.stands_past_m.0.0;
+        Self {
+            contact: 0.0,
+            rate: 1.0,
+            turns: (plan.boxes.iter())
+                .map(|b| b.struck().then_some(0.0))
+                .collect(),
+            hold: 0.0,
+            long: Self::LONG_PAST,
+            still: Some(match plan.way {
+                Way::Bounce { turn } | Way::Angle { turn, .. } => plan.end_arc.min(turn + past),
+                _ => plan.end_arc,
+            }),
         }
     }
 

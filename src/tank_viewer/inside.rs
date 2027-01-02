@@ -6,12 +6,14 @@
 //! the player first opens the tank, and with it the models of the shells it carries; they are read off the main
 //! thread and let go with the last tank on view, and until they are there an opened tank is empty. Its nodes hang
 //! from the tank's own by name, so what a joint carries inside moves with what it carries outside, and its meshes
-//! are one for each part, joint and material.
+//! are one for each part, joint and material. A picture that is no tank on view reads the file for itself
+//! ([`Painting`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh, GltfNode};
+use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
@@ -81,7 +83,7 @@ pub(super) struct Inside {
 
 /// The insides of the lineup's tanks, by folder.
 #[derive(Resource)]
-pub(super) struct Insides {
+pub(crate) struct Insides {
     of: HashMap<String, Inside>,
     /// The tank last on view.
     tank: Option<String>,
@@ -145,6 +147,15 @@ impl Insides {
         (self.of.get(&kind.id().tank)).expect("a tank on view is of the lineup")
     }
 
+    /// The inside of `kind` for a picture that is no tank on view.
+    pub(crate) fn painting(&self, kind: &Kind) -> Painting {
+        let Inside { glb, replaced, .. } = self.of(kind);
+        Painting {
+            glb: glb.clone(),
+            replaced: replaced.clone(),
+        }
+    }
+
     /// The tank on view is `kind`; whether that is another tank than the last.
     pub(super) fn turn_to(&mut self, kind: &Kind) -> bool {
         let another = self.tank.as_ref() != Some(&kind.id().tank);
@@ -156,7 +167,96 @@ impl Insides {
     }
 }
 
-fn read(lineup: Res<Lineup>, mut commands: Commands) {
+/// A tank's inside as it is painted, which whoever draws it reads for itself.
+pub(crate) struct Painting {
+    glb: String,
+    replaced: BTreeSet<String>,
+}
+
+/// One mesh of a [`Painting`] where it stands in the tank, in the frame of the tank's own nodes.
+pub(crate) struct PaintedPiece {
+    pub(crate) node: String,
+    pub(crate) places: Vec<Vec3>,
+    pub(crate) normals: Vec<Vec3>,
+    /// Linear.
+    pub(crate) colours: Vec<Vec3>,
+    pub(crate) triangles: Vec<u32>,
+}
+
+impl Painting {
+    /// Of a shipped tank, which nothing of its own model makes way for.
+    #[cfg(test)]
+    pub(crate) fn shipped(kind: &Kind) -> Self {
+        Self {
+            glb: folder_file(&kind.id().tank, ".inside.glb"),
+            replaced: default(),
+        }
+    }
+
+    /// Whether it draws the `node` of the tank's own model better.
+    pub(crate) fn replaces(&self, node: &str) -> bool {
+        self.replaced.contains(node)
+    }
+
+    /// Every mesh of it, of all the tank's years, in a tank whose own nodes stand as `own` has them and that wears this
+    /// `coat`. It reads the whole file: for a task, not for a frame.
+    pub(crate) fn pieces(
+        &self,
+        own: impl Fn(&str) -> Option<Affine3A>,
+        coat: Vec3,
+    ) -> Vec<PaintedPiece> {
+        const MET: &str = "`Inside::read` met every mesh with its places, normals and colours";
+        let file = require_file(
+            &crate::assets::asset_root(),
+            &self.glb,
+            "tank_viewer::Painting",
+        );
+        let glb =
+            gltf::Gltf::from_slice(&file).unwrap_or_else(|fault| panic!("{}: {fault}", self.glb));
+        let data = (glb.blob.as_deref()).expect("a glb has its data in it");
+        let roots = glb.document.scenes().flat_map(|scene| scene.nodes());
+        let mut open: Vec<_> = roots.map(|node| (node, Affine3A::IDENTITY)).collect();
+        let mut pieces = Vec::new();
+        while let Some((node, parent)) = open.pop() {
+            let name = node.name().unwrap_or_default();
+            let under = Mat4::from_cols_array_2d(&node.transform().matrix());
+            let stands = own(name).unwrap_or_else(|| parent * Affine3A::from_mat4(under));
+            open.extend(node.children().map(|child| (child, stands)));
+            for mesh in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
+                let material = mesh.material();
+                let [red, green, blue, _] = material.pbr_metallic_roughness().base_color_factor();
+                let paint = if material.name() == Some(COAT) {
+                    coat
+                } else {
+                    Vec3::new(red, green, blue)
+                };
+                let read = mesh.reader(|_| Some(data));
+                let places = read.read_positions().expect(MET);
+                let normals = read.read_normals().expect(MET);
+                let colours = read.read_colors(0).expect(MET).into_rgb_f32();
+                let places: Vec<Vec3> = places
+                    .map(|at| stands.transform_point3(at.into()))
+                    .collect();
+                let triangles = match read.read_indices() {
+                    Some(corners) => corners.into_u32().collect(),
+                    None => (0..places.len() as u32).collect(),
+                };
+                pieces.push(PaintedPiece {
+                    node: name.to_owned(),
+                    places,
+                    normals: normals
+                        .map(|out| stands.transform_vector3(out.into()).normalize_or_zero())
+                        .collect(),
+                    colours: colours.map(|colour| paint * Vec3::from(colour)).collect(),
+                    triangles,
+                });
+            }
+        }
+        pieces
+    }
+}
+
+pub(crate) fn read(lineup: Res<Lineup>, mut commands: Commands) {
     let of = |years: &[Kind]| (years[0].id().tank.clone(), Inside::read(years));
     commands.insert_resource(Insides {
         of: lineup.tanks().map(of).collect(),

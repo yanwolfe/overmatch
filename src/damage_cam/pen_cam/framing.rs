@@ -22,9 +22,9 @@ const STEPS: usize = 30;
 const AWAY: f32 = 9.0;
 const OFF: f32 = 0.02;
 
-/// Where the corner looks from: `far` metres from `at`, along the unit `toward`.
+/// Where a picture is seen from: `far` metres from `at`, along the unit `toward`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Eye {
+pub struct Eye {
     pub(super) toward: Vec3,
     pub(super) at: Vec3,
     pub(super) far: f32,
@@ -96,6 +96,60 @@ impl Eye {
         }
     }
 
+    /// `self`, so far back that a picture of `size`, if it is narrower than the corner, shows as much from side to side.
+    pub(super) fn in_picture(self, size: Vec2) -> Self {
+        let narrower = hit_look().frame.aspect.0.0 * size.y / size.x;
+        Self {
+            far: self.far * narrower.max(1.0),
+            ..self
+        }
+    }
+
+    /// How many metres at what it looks at are as long as a picture is high.
+    pub(super) fn high(&self) -> f32 {
+        2.0 * self.far * (0.5 * self.field).tan()
+    }
+
+    /// How many pixels of a picture of `size` a metre at `point` is; `None` for one behind the eye.
+    pub(super) fn px_at(&self, point: Vec3, size: Vec2) -> Option<f32> {
+        let before = self.far - (point - self.at).dot(self.toward);
+        (before > 0.0).then(|| size.y / (2.0 * before * (0.5 * self.field).tan()))
+    }
+
+    /// Where `point` is seen in that picture, from its upper left corner.
+    pub(super) fn sees(&self, point: Vec3, size: Vec2) -> Option<Vec2> {
+        let (right, up) = basis(self.toward);
+        let off = point - self.at;
+        let across = Vec2::new(off.dot(right), -off.dot(up));
+        Some(0.5 * size + across * self.px_at(point, size)?)
+    }
+
+    /// The line of sight through `at` in that picture, in the record's frame.
+    pub(super) fn through(&self, at: Vec2, size: Vec2) -> Ray3d {
+        let (right, up) = basis(self.toward);
+        let off = (at - 0.5 * size) * self.high() / size.y;
+        let eye = self.pose().translation;
+        let seen = self.at + right * off.x - up * off.y;
+        let along = Dir3::new(seen - eye).expect("the eye stands off what it looks at");
+        Ray3d::new(eye, along)
+    }
+
+    /// Turned by a hand, `turn` radians round what it looks at, to its left, and over it, within `steepest` of level.
+    pub(super) fn by_hand(&self, turn: Vec2, steepest: f32) -> Self {
+        let (round, over) = (self.toward.x.atan2(self.toward.z), self.toward.y.asin());
+        let over = (over + turn.y).clamp(-steepest, steepest);
+        Self {
+            toward: Quat::from_euler(EulerRot::YXZ, round - turn.x, -over, 0.0) * Vec3::Z,
+            ..*self
+        }
+    }
+
+    /// What it looks at once a hand has drawn that along by `drawn`, in shares of the picture's height.
+    pub(super) fn drawn_along(&self, drawn: Vec2) -> Vec3 {
+        let (right, up) = basis(self.toward);
+        self.at + (up * drawn.y - right * drawn.x) * self.high()
+    }
+
     pub(super) fn pose(&self) -> Transform {
         Transform::from_translation(self.at + self.toward * self.far).looking_at(self.at, Vec3::Y)
     }
@@ -165,13 +219,21 @@ impl Eyes {
         let look = &hit_look().eyes;
         let hull = met.bodies.iter().filter(|body| body.part.is_hull());
         let tank = outline(hull);
-        let (whole, close) = match plan.way {
-            Way::Cut { .. } => {
-                let opened = cut.expect("a tank told by a cut is cut");
-                onto_cut(look, plan, opened, &tank)
+        let (whole, close) = match (plan.way, cut) {
+            (Way::Cut { plate }, Some(opened)) => onto_cut(look, plan, plate, opened, &tank),
+            (Way::Angle { normal, .. }, Some(opened)) => {
+                onto_angle(look, plan, normal, opened, &tank)
             }
-            Way::Bounce { turn } => beside_bounce(look, plan, turn, &tank),
-            Way::Outside | Way::Glass => among_parts(look, plan, met, traces, &tank),
+            (Way::Cut { .. }, None) => unreachable!("a tank told by a cut is cut"),
+            (Way::Angle { turn, .. }, None) | (Way::Bounce { turn }, _) => {
+                beside_bounce(look, plan, turn, &tank)
+            }
+            (Way::Outside { .. }, Some(opened)) => {
+                beside_cut(look, opened, plan.entry, look.cut.width_m.0.high, &tank)
+            }
+            (Way::Outside { .. }, None) | (Way::Glass { .. }, _) => {
+                among_parts(look, plan, met, traces, &tank)
+            }
         };
         let mut eyes = Self {
             whole,
@@ -179,7 +241,7 @@ impl Eyes {
             clear: BTreeSet::new(),
             lift: 0.0,
         };
-        if plan.way == Way::Glass {
+        if matches!(plan.way, Way::Glass { .. }) {
             eyes.clear = hiding(plan, met, close.toward);
             eyes.lift = lift(plan, met, close.toward);
         }
@@ -195,28 +257,52 @@ impl Eyes {
     }
 }
 
-/// Across the path of the round, a little from outside and from above, or the plate would hide who sits behind it; as near as
-/// lets the tank still be known round it.
-fn onto_cut(look: &HitEyes, plan: &Plan, cut: &Opened, tank: &[Vec3]) -> (Eye, Eye) {
-    let (by, field) = (&look.cut, look.cut.field_deg.0.0.to_radians());
-    let out = cut.plane.out;
-    let right = Vec3::Y.cross(out);
-    let (aside, square) = by.aside_deg.0.0.to_radians().sin_cos();
-    let toward = (out * square - right * aside + Vec3::Y * by.up.0.0).normalize();
+/// Onto the cut through `crossings[plate]`, which held the round, as near as lets the tank still be known round it.
+fn onto_cut(look: &HitEyes, plan: &Plan, plate: usize, cut: &Opened, tank: &[Vec3]) -> (Eye, Eye) {
+    let by = &look.cut;
     let (first, exit) = (plan.crossings[0].entry, cut.exit());
-    let Way::Cut { plate } = plan.way else {
-        unreachable!("only a cut is looked onto");
-    };
     let steel = plan.crossings[plate].entry.distance(cut.stop) + cut.left;
     let least = by.width_m.0;
     let wide = (steel * by.steel_wide.0.0)
         .clamp(least.low, least.high)
         .max(first.distance(exit) * by.path_wide.0.0);
-    let middle = first.midpoint(exit);
+    beside_cut(look, cut, first.midpoint(exit), wide, tank)
+}
+
+/// Across the path of the round, which comes from the left, a little from outside and from above, or the plate would hide
+/// who sits behind it: onto so `wide` a part of the cut round `middle` (m).
+fn beside_cut(look: &HitEyes, cut: &Opened, middle: Vec3, wide: f32, tank: &[Vec3]) -> (Eye, Eye) {
+    let (by, field) = (&look.cut, look.cut.field_deg.0.0.to_radians());
+    let out = cut.plane.out;
+    let right = Vec3::Y.cross(out);
+    let (aside, square) = by.aside_deg.0.0.to_radians().sin_cos();
+    let toward = (out * square - right * aside + Vec3::Y * by.up.0.0).normalize();
     let ends = [-0.5, 0.5].map(|end| middle + right * wide * end);
     let whole = Eye::fit(tank, toward, look.edge.0.0, field);
     let close = Eye::fit(&ends, toward, 0.0, field);
     (whole, if close.far < whole.far { close } else { whole })
+}
+
+/// Onto the plane of a bounce's angle, a little from outside, or a plate that stands upright would be a line seen from
+/// straight above; and far enough off to show where on the tank it is. The point the round touched stands out from the
+/// middle, with the tank on its other side.
+fn onto_angle(
+    look: &HitEyes,
+    plan: &Plan,
+    normal: Vec3,
+    cut: &Opened,
+    tank: &[Vec3],
+) -> (Eye, Eye) {
+    let (by, field) = (&look.angle, look.field_deg.0.0.to_radians());
+    let (aside, square) = by.aside_deg.0.0.to_radians().sin_cos();
+    let toward = cut.plane.out * square + normal * aside;
+    let whole = Eye::fit(tank, toward, look.edge.0.0, field);
+    let mut close = Eye {
+        far: whole.far * by.nearest.0.0,
+        ..whole
+    };
+    close.at = plan.entry - normal * by.inward.0.0 * close.high();
+    (whole, close)
 }
 
 /// Where one sees the angle and the face it was met at, the round coming from the left.
@@ -276,7 +362,7 @@ fn among_parts(
     tank: &[Vec3],
 ) -> (Eye, Eye) {
     let field = look.field_deg.0.0.to_radians();
-    let is_outside = plan.way == Way::Outside;
+    let is_outside = plan.is_outside();
     let all = &look.parts;
     let by = if is_outside { &all.outside } else { &all.glass };
     let into = plan.line.way((plan.contact_arc - OFF).max(0.0));

@@ -83,10 +83,9 @@ impl Eye {
         Transform::from_translation(eye.about + turned * Vec3::Z * eye.off).with_rotation(turned)
     }
 
-    /// As a hand turns the tank that draws by `drawn`, in shares of the window's height.
-    fn turned(self, drawn: Vec2) -> Self {
+    /// Turned by a hand ([`Drawn::Round`]).
+    fn turned(self, turn: Vec2) -> Self {
         let room = room::get();
-        let turn = drawn * room.eye.turn.0.0 * f32::to_radians(1.0);
         let eye = self.held(room);
         Self {
             round: eye.round - turn.x,
@@ -103,9 +102,10 @@ impl Eye {
         self.about + (pose.up() * drawn.y - pose.right() * drawn.x) * (2.0 * half * self.off)
     }
 
-    fn nearer(self, notches: f32) -> Self {
+    /// `times` as far off.
+    fn away(self, times: f32) -> Self {
         let room = room::get();
-        let off = self.off * (-notches * room.eye.zoom.0.0).exp();
+        let off = self.off * times;
         Self {
             off: off.clamp(room.eye.nearest.0.0, room.view().farthest.0.0),
             ..self
@@ -137,6 +137,8 @@ pub(super) fn plugin(app: &mut App) {
                 .chain(),
         )
         .add_observer(warm_the_last_pass)
+        .add_observer(cover)
+        .add_observer(uncover)
         .add_observer(drag)
         .add_observer(wheel);
 }
@@ -222,6 +224,23 @@ fn hand_over(
     }
 }
 
+/// On what covers the whole start screen: the room behind it is not drawn.
+#[derive(Component, Default)]
+pub(crate) struct Covers;
+
+fn cover(_over: On<Add<Covers>>, mut eyes: Query<&mut CameraProfile, With<EyeCamera>>) {
+    for mut profile in &mut eyes {
+        *profile = CameraProfile::CoveredGarage;
+    }
+}
+
+/// The eye may have gone before, with its screen.
+fn uncover(_gone: On<Remove<Covers>>, mut eyes: Query<&mut CameraProfile, With<EyeCamera>>) {
+    for mut profile in &mut eyes {
+        *profile = CameraProfile::Garage;
+    }
+}
+
 /// The start screen's root, which covers the window behind its panels: where the mouse is on no panel, it
 /// is on the room. A drag that begins there, and the wheel there, move the eye; elsewhere they are the
 /// panel's.
@@ -229,8 +248,52 @@ fn hand_over(
 #[require(DirectlyHovered)]
 pub(crate) struct BareRoom;
 
-/// The hand takes hold of the tank. With the left button it turns it: drawn right, the eye goes left; drawn
-/// down, the eye rises. With the right one, or Shift held, it draws it along.
+/// What a hand that drags over a tank does, here and wherever a player looks at one.
+pub(crate) enum Drawn {
+    /// It turns it: radians by which the eye goes to its own left round the tank, and over it.
+    Round(Vec2),
+    /// It draws it along, by shares of the window's height.
+    Along(Vec2),
+}
+
+impl Drawn {
+    /// With the left button the hand turns the tank: drawn right, the eye goes left; drawn down, the eye rises. With the
+    /// right one, or Shift held, it draws it along. `None` where it does neither, and in a window that is minimised.
+    pub(crate) fn by(
+        drag: &PointerDrag,
+        window: &Window,
+        keys: &ButtonInput<KeyCode>,
+    ) -> Option<Self> {
+        let height = window.height();
+        if height == 0.0 {
+            return None; // Minimised.
+        }
+        let drawn = drag.delta / height;
+        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        match drag.button {
+            PointerButton::Primary if !shift => Some(Self::Round(
+                drawn * room::get().eye.turn.0.0 * f32::to_radians(1.0),
+            )),
+            PointerButton::Primary | PointerButton::Secondary => Some(Self::Along(drawn)),
+            PointerButton::Middle => None,
+        }
+    }
+}
+
+/// How many times as far from a tank the wheel puts the eye: drawn up, it brings the tank nearer.
+pub(crate) fn wheeled(scroll: &PointerScroll, line: &MouseScrollPixelsPerLine) -> f32 {
+    // A wheel that is spun tells of several notches at once.
+    let notches = scroll.to_lines(line).y.clamp(-1.0, 1.0);
+    (-notches * room::get().eye.zoom.0.0).exp()
+}
+
+/// How near a tank an eye may come (m), and how steeply it may look down on it (radians).
+pub(crate) fn nearest_and_steepest() -> (f32, f32) {
+    let eye = &room::get().eye;
+    (eye.nearest.0.0, eye.steepest.0.0.to_radians())
+}
+
+/// The hand takes hold of the tank.
 fn drag(
     drag: On<PointerDrag>,
     rooms: Query<(), With<BareRoom>>,
@@ -245,22 +308,15 @@ fn drag(
     let Some(window) = crate::state::primary_window(windows.single()) else {
         return; // The window is closing.
     };
-    let height = window.height();
-    if height == 0.0 {
-        return; // The window is minimised.
-    }
-    let drawn = drag.delta / height;
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    match drag.button {
-        PointerButton::Primary if !shift => *eye = eye.turned(drawn),
-        PointerButton::Primary | PointerButton::Secondary => {
+    match Drawn::by(&drag, window, &keys) {
+        Some(Drawn::Round(turn)) => *eye = eye.turned(turn),
+        Some(Drawn::Along(drawn)) => {
             eye.about = places.nearest(garage.tank(), eye.drawn_along(drawn));
         }
-        PointerButton::Middle => {}
+        None => {}
     }
 }
 
-/// The wheel brings the tank nearer, drawn up.
 fn wheel(
     scroll: On<PointerScroll>,
     rooms: Query<(), With<BareRoom>>,
@@ -270,9 +326,7 @@ fn wheel(
     if scroll.original_event_target() != scroll.entity || !rooms.contains(scroll.entity) {
         return;
     }
-    // A wheel that is spun tells of several notches at once.
-    let notches = scroll.to_lines(&line).y.clamp(-1.0, 1.0);
-    *eye = eye.nearer(notches);
+    *eye = eye.away(wheeled(&scroll, &line));
 }
 
 /// Another tank is picked, perhaps a smaller one: the eye turns about a point of that one.

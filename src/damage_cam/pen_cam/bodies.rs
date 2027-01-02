@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use crate::bake::MeshGeometry;
 use crate::damage_cam::{Stance, shapes};
 use crate::kind::Kind;
+use crate::kind::words::Spot;
 use crate::spec::VolumeSpec;
 use crate::tank::proxy_of;
 use crate::tank_viewer::{Block, hit_look};
@@ -70,6 +71,16 @@ impl Body<'_> {
     pub(super) fn corners(&self) -> impl Iterator<Item = Vec3> + '_ {
         (self.mesh.positions.iter()).map(|&at| self.stands.transform_point3(at.into()))
     }
+}
+
+/// Where the words of `kind` have the volume `node`: with its piece, or where its whole component is. `None` for what is
+/// no volume and in no piece.
+pub(super) fn spot(kind: &Kind, node: &str) -> Option<Spot> {
+    let (words, year) = (kind.words(), kind.id().year);
+    words.volume(year, node).or_else(|| {
+        let (whole, _) = kind.sheet().volume_on(node)?;
+        words.volume(year, whole)
+    })
 }
 
 /// Every body of a tank of `kind` that stands so, a shell in each place of its racks.

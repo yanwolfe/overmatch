@@ -31,7 +31,7 @@ impl CutPlane {
     }
 
     /// From where to where along `line` it leaves what is there; `None` where it takes the whole line away.
-    pub(in crate::tank_viewer) fn leaves(self, line: Ray3d) -> Option<(f32, f32)> {
+    pub(crate) fn leaves(self, line: Ray3d) -> Option<(f32, f32)> {
         let depth = self.at - self.out.dot(line.origin);
         let to_plane = depth / self.out.dot(*line.direction);
         match (depth >= 0.0, to_plane > 0.0) {
