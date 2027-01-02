@@ -48,7 +48,8 @@ const INSIDE_M: f32 = 0.12;
 const CALM_M_S: f32 = 0.12;
 const CALM_S: f32 = 0.12;
 /// Resolution: and so is one that has lain in touch for so long, s: rocking on two corners, it would for
-/// ever. One that then still stands in another at rest comes up out of it first.
+/// ever. One slower than a blow has not left what it touched, and one faster loses that time again as it falls. One
+/// that then still stands in another at rest comes up out of it first.
 const TOUCHED_S: f32 = 3.0;
 /// Resolution: the fastest a bit turns, rad/s: 13° a step.
 pub(super) const SPIN_RAD_S: f32 = 28.0;
@@ -70,6 +71,15 @@ impl Flight {
             velocity,
             spin,
             ..default()
+        }
+    }
+
+    /// It went for `dt` s in touch with nothing but what goes by itself.
+    fn lies_loose(&mut self, dt: f32) {
+        if self.velocity.length() > BLOW_M_S {
+            self.touched_s = (self.touched_s - dt).max(0.0);
+        } else if self.touched_s > 0.0 {
+            self.touched_s += dt;
         }
     }
 }
@@ -184,8 +194,7 @@ impl Scene<'_> {
                 };
                 let went = h * self.goes(crumb, &mean, h, near);
                 flight.velocity = came - Vec3::Y * G * went;
-                // No faster than it was spent: one that comes up out of a cleft would fall back into it as new.
-                flight.touched_s = (flight.touched_s - went).max(0.0);
+                flight.lies_loose(went);
                 left -= went;
                 others.iter_mut().for_each(|other| other.go(went));
                 continue;
@@ -223,7 +232,11 @@ impl Scene<'_> {
             let went = h * self.goes(crumb, &flight, h, near);
             left -= went;
             others.iter_mut().for_each(|other| other.go(went));
-            flight.touched_s += if borne { went } else { 0.0 };
+            if borne {
+                flight.touched_s += went;
+            } else {
+                flight.lies_loose(went);
+            }
             flight.calm_s += if calm { went } else { 0.0 };
         }
         // It lies where it met things for what is left.
