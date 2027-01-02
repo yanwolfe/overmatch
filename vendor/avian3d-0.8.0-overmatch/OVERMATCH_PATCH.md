@@ -22,7 +22,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1085 in all (MEASURED), every one in an upstream file.
+of `src/` against the published crate: 1135 in all (MEASURED), every one in an upstream file.
 
 Guards run as the game's own tests, each named in its patch's section.
 
@@ -333,7 +333,21 @@ continuous collision's per-body floor remains unmeasured.
 through 561 manifolds, a crossover MEASURED on that stack (Bevy 0.19, two compute threads); nothing
 measured on this one supports carrying it.
 
-## Collider-transform propagation dispatch (`src/collision/collider/collider_transform/plugin.rs`): kept bug fix
+## Summary ticks: kept
+
+Subject: the game's server tick, game state only.
+
+`Position`, `Rotation`, `Collider`, `CollisionLayers`, `ColliderTransform` and `ColliderOf` carry
+Bevy's summary tick (`#[component(summary_tick)]`): the last write anywhere in one table's column.
+A reader that asks for changes by tables (`avian_ext::written::Written`) then passes over the tables
+nobody wrote, where a `Changed` filter asks each of a map's 20,000 standing colliders in every
+system and every tick. A write pays one relaxed store more.
+
+Kept, because a component's own definition is the only place that can ask for it. 7 fork lines
+(MEASURED). Guard: `Written` does not compile over a component without one. Local draft:
+`upstream/avian-summary-ticks.md`.
+
+## Collider-transform propagation (`src/collision/collider/collider_transform/plugin.rs`): kept bug fix
 
 Subject: the game's server physics step, game state only.
 
@@ -354,9 +368,17 @@ median of 10 runs). That evidence lives in the 0.7 patch record at `ff62d411^:ve
 (`src/net/server_host.rs::task_pool_options`); the 0.8.0 comparison above used 10, not 2.
 No new timing measurement is claimed.
 
-Kept as a bug fix: a per-entity floor does not measure hierarchy work. 6 fork lines (MEASURED),
-separate from the child-placement export. No result depends on dispatch, and no invariant test
-was removed by `00bb0a04`. Local draft: `upstream/avian-collider-propagation-floor-counts-roots.md`.
+Kept as a bug fix: a per-entity floor does not measure hierarchy work. No result depends on
+dispatch, and no invariant test was removed by `00bb0a04`. Local draft:
+`upstream/avian-collider-propagation-floor-counts-roots.md`.
+
+Upstream also walks every tree in every step, and writes only below a node whose `Transform` or
+parent changed or whose `ColliderTransform` is new. The fork first asks for those nodes and walks
+their trees alone; any other walk wrote nothing. MEASURED in the 30 tanks at rest in the valley, 20,000
+standing colliders, hosted, two CPUs: the walk took 0.68 ms of CPU a tick. Guard:
+`a_colliders_offset_follows_each_change_above_it` in `src/tests/avian_child_pose_churn.rs`. Local
+draft: `upstream/avian-collider-propagation-walks-standing-trees.md`. Both patches: 49 fork lines
+(MEASURED), apart from the child-placement export.
 
 ## Body size metrics once per body (`src/dynamics/rigid_body/body_size_metrics.rs`): kept
 

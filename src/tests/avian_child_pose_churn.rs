@@ -381,6 +381,70 @@ fn the_physics_step_carries_a_child_re_enabled_frames_before_the_next_step() {
     );
 }
 
+/// A collider's offset is its place in its body through the mount between them, after each change
+/// that can move it there: the fork's propagation walks only the trees that hold one of these.
+/// Mutant: a change left out of its filter leaves the collider where it stood.
+#[test]
+fn a_colliders_offset_follows_each_change_above_it() {
+    let mut app = physics_app();
+    let (body, _) = standing_compound(&mut app);
+    let world = app.world_mut();
+    let [mount, other] = [Vec3::X, Vec3::NEG_Y].map(|at| {
+        let stands = Transform::from_translation(at).with_rotation(Quat::from_rotation_z(0.4));
+        world.spawn((ChildOf(body), stands)).id()
+    });
+    let on = |mount| {
+        let stands = Transform::from_xyz(0.0, 0.5, 0.0);
+        (ChildOf(mount), stands, Collider::cuboid(1.0, 1.0, 1.0))
+    };
+    let first = world.spawn(on(mount)).id();
+    let (held, stands, shape) = on(mount);
+    let bare = world.spawn((held, stands)).id();
+    app.update();
+    type Change = Box<dyn FnOnce(&mut World) -> Entity>;
+    let changes: [(&str, Change); 4] = [
+        ("nothing since its birth", Box::new(move |_| first)),
+        (
+            "its mount turned",
+            Box::new(move |world| {
+                let mut stands = world.get_mut::<Transform>(mount).expect("a node");
+                stands.rotate_x(0.3);
+                first
+            }),
+        ),
+        (
+            "it was hung on another mount",
+            Box::new(move |world| world.entity_mut(first).insert(ChildOf(other)).id()),
+        ),
+        (
+            "a standing node got it",
+            Box::new(move |world| {
+                // As on the server, where nothing but a spawn reads or writes a body's
+                // `GlobalTransform` (`net::physics`): Avian's hook places the collider from one
+                // that is as old as the body.
+                (world.resource_mut::<avian3d::physics_transform::PhysicsTransformConfig>())
+                    .transform_to_position = false;
+                world.entity_mut(body).insert(GlobalTransform::IDENTITY);
+                world.entity_mut(bare).insert(shape).id()
+            }),
+        ),
+    ];
+    for (change, apply) in changes {
+        let collider = apply(app.world_mut());
+        app.update();
+        app.update();
+        let node = |entity| *app.world().get::<Transform>(entity).expect("a node");
+        let mounted = app.world().get::<ChildOf>(collider).expect("mounted");
+        let expected = node(mounted.parent()) * node(collider);
+        let offset = (app.world().get::<ColliderTransform>(collider)).expect("the child's offset");
+        assert!(
+            offset.translation.abs_diff_eq(expected.translation, 1e-5)
+                && offset.rotation.abs_diff_eq(expected.rotation, 1e-5),
+            "after {change} its offset is {offset:?}, and {expected:?} its place"
+        );
+    }
+}
+
 /// Every placement boundary reaches a moved body's colliders only through `RigidBodyColliders`,
 /// which Avian's `ColliderOf` hook fills only when both entities have a `GlobalTransform`. The
 /// networked composition disables `PhysicsTransformPlugin`, which otherwise requires `Transform`
