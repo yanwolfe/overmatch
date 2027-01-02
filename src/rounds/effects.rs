@@ -215,19 +215,6 @@ impl BodyModel {
                 format!("no round model {name:?}; the embedded models are {known:?}")
             })
     }
-
-    /// FIXTURE DATA: a body whose files are all `name`.
-    #[cfg(test)]
-    pub(crate) const fn fixture(name: &'static str, diameter_m: f32, length_m: f32) -> Self {
-        Self {
-            name,
-            flight: name,
-            near: name,
-            rack: name,
-            diameter_m,
-            length_m,
-        }
-    }
 }
 
 /// A tracer streak's look: a capsule along the travel, its drawn length the round's speed × a

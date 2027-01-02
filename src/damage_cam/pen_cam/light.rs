@@ -334,7 +334,7 @@ impl Moment<'_> {
             return;
         }
         let is_hot = matches!(plan.way, Way::Glass | Way::Outside);
-        let contact = Some(plan.contact_arc).filter(|_| is_hot);
+        let contact = is_hot.then_some(plan.contact_arc);
         let mut stops: Vec<f32> = (line.arc.iter().copied())
             .chain(contact)
             .filter(|arc| (start..end).contains(arc))

@@ -1111,6 +1111,24 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
     })
 }
 
+/// bevy_gltf's conversion of the same name, verbatim.
+fn node_transform(node: &gltf::Node) -> Transform {
+    match node.transform() {
+        gltf::scene::Transform::Matrix { matrix } => {
+            Transform::from_matrix(Mat4::from_cols_array_2d(&matrix))
+        }
+        gltf::scene::Transform::Decomposed {
+            translation,
+            rotation,
+            scale,
+        } => Transform {
+            translation: Vec3::from(translation),
+            rotation: Quat::from_array(rotation),
+            scale: Vec3::from(scale),
+        },
+    }
+}
+
 /// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
 /// for both runtime and offline compilation: every node but the ones its year lacks. Beside it, what
 /// the report tells the author of a pair that passed.
@@ -1207,21 +1225,7 @@ fn capture_tank_geometry(
         if parts.lacks.contains(&name) {
             continue; // With everything below it.
         }
-        // bevy_gltf's `node_transform` conversion, verbatim.
-        let transform = match node.transform() {
-            gltf::scene::Transform::Matrix { matrix } => {
-                Transform::from_matrix(Mat4::from_cols_array_2d(&matrix))
-            }
-            gltf::scene::Transform::Decomposed {
-                translation,
-                rotation,
-                scale,
-            } => Transform {
-                translation: Vec3::from(translation),
-                rotation: Quat::from_array(rotation),
-                scale: Vec3::from(scale),
-            },
-        };
+        let transform = node_transform(&node);
         // `rig_world_pose`'s composition, verbatim (root at identity): bit-equal by construction.
         let root_position =
             nodes[parent].root_position + nodes[parent].root_rotation * transform.translation;

@@ -52,7 +52,9 @@ impl Pace {
                 let met = met
                     .filter(|&(&arc, _)| arc <= left + 1e-3)
                     .map(|(_, &time)| time);
-                let last = met.last().expect("the line begins before it leaves");
+                let last = met
+                    .max_by(f32::total_cmp)
+                    .expect("the line begins before it leaves");
                 line.time_at(plan.end_arc).min(last + PAST.0)
             }
         };
