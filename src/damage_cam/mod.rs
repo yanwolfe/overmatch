@@ -23,6 +23,7 @@
 //! `synthetic` marks a report whose numbers were authored, not simulated; [`wire`] never sends one.
 
 pub(crate) mod delivery;
+pub(crate) mod hits;
 pub mod pen_cam;
 pub mod record;
 pub(crate) mod recorder;

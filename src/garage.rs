@@ -42,7 +42,7 @@ mod shade;
 mod stand;
 mod yard;
 
-pub(crate) use eye::{BareRoom, Eye};
+pub(crate) use eye::{BareRoom, Drawn, Eye, nearest_and_steepest, wheeled};
 #[cfg(test)]
 pub(crate) use shade::ShadeMaterial;
 pub(crate) use stand::SetDown;

@@ -140,7 +140,8 @@ pub(super) enum Look {
 /// The faces a cut leaves.
 pub(super) struct Opened {
     pub(super) plane: CutPlane,
-    /// A unit, the way the round went in the plate, and where it stopped.
+    /// A unit, the way the round went in the plate, and where it stopped; at a bounce its way to the face, and where it
+    /// touched it.
     pub(super) along: Vec3,
     pub(super) stop: Vec3,
     /// The steel it still had before it (m).
@@ -156,7 +157,7 @@ pub(super) enum Cut {
     Bare,
     /// Met on the way.
     Passed,
-    /// The plate that held the round.
+    /// The plate that held the round, or that it came off.
     Struck,
 }
 
@@ -217,7 +218,8 @@ impl Told {
             marks: marks(plan, &met),
         };
         let cut = match plan.way {
-            Way::Cut { plate } => Some(Opened::of(&bodies, plan, plate)),
+            Way::Cut { plate } => Some(Opened::held(&bodies, plan, plate)),
+            Way::Angle { turn, normal, .. } => Some(Opened::beside(&bodies, plan, turn, normal)),
             Way::Bounce { .. } | Way::Outside | Way::Glass => None,
         };
         let eyes = framing::Eyes::of(plan, &met, &traces, cut.as_ref());
@@ -336,7 +338,8 @@ impl Pass {
 }
 
 impl Opened {
-    fn of(bodies: &[Body], plan: &Plan, plate: usize) -> Self {
+    /// Along the path of the round that the plate `crossings[plate]` held.
+    fn held(bodies: &[Body], plan: &Plan, plate: usize) -> Self {
         let (line, held) = (&plan.line, &plan.crossings[plate]);
         let stop = line.at(line.length());
         let along = (stop - held.entry).try_normalize();
@@ -353,24 +356,40 @@ impl Opened {
         let of_plate = bodies.iter().filter(|body| body.node == held.node);
         let depth = stop.distance(held.entry);
         let left = steel_left(&Rays::new(of_plate), held.entry, along, depth, plan.calibre);
-        let mut whole = BTreeMap::<Cut, (Vec<Vec3>, Vec<u32>)>::new();
-        for body in bodies {
-            if let Some(cut) = Cut::of(body, plan, &held.node) {
-                let (corners, triangles) = whole.entry(cut).or_default();
-                let first = corners.len() as u32;
-                corners.extend(body.corners());
-                triangles.extend(body.mesh.indices.iter().map(|corner| first + corner));
-            }
-        }
-        let faces = (whole.into_iter())
-            .map(|(cut, (corners, triangles))| (cut, cut_face(corners, triangles, plane)))
-            .filter(|(_, face)| !face.is_empty());
         Self {
             plane,
             along,
             stop,
             left,
-            faces: faces.collect(),
+            faces: cut_faces(bodies, plan, &held.node, plane),
+        }
+    }
+
+    /// Along the path of a round that turned at `turn` off a face of this `normal`, and square to that face.
+    fn beside(bodies: &[Body], plan: &Plan, turn: f32, normal: Vec3) -> Self {
+        /// Resolution: a plane that leans less than this (a sine) is seen from a side, where the round comes from the
+        /// left; any other from above.
+        const LEANS: f32 = 0.05;
+        let along = plan.line.way((turn - OFF).max(0.0));
+        let across = along.cross(normal).try_normalize();
+        let out = across.expect("a round bounces only where it comes aslant");
+        let is_shown = if out.y.abs() > LEANS {
+            out.y > 0.0
+        } else {
+            Vec3::Y.cross(out).dot(along) > 0.0
+        };
+        let out = if is_shown { out } else { -out };
+        let plane = CutPlane {
+            out,
+            at: out.dot(plan.entry),
+        };
+        let struck = (plan.struck.as_deref()).expect("a bounce names the volume it was off");
+        Self {
+            plane,
+            along,
+            stop: plan.entry,
+            left: 0.0,
+            faces: cut_faces(bodies, plan, struck, plane),
         }
     }
 
@@ -378,6 +397,28 @@ impl Opened {
     pub(super) fn exit(&self) -> Vec3 {
         self.stop + self.along * self.left
     }
+}
+
+/// The faces `plane` cuts into the tank, of which `struck` is the plate the shot is about.
+fn cut_faces(
+    bodies: &[Body],
+    plan: &Plan,
+    struck: &str,
+    plane: CutPlane,
+) -> Vec<(Cut, Vec<[Vec3; 3]>)> {
+    let mut whole = BTreeMap::<Cut, (Vec<Vec3>, Vec<u32>)>::new();
+    for body in bodies {
+        if let Some(cut) = Cut::of(body, plan, struck) {
+            let (corners, triangles) = whole.entry(cut).or_default();
+            let first = corners.len() as u32;
+            corners.extend(body.corners());
+            triangles.extend(body.mesh.indices.iter().map(|corner| first + corner));
+        }
+    }
+    let faces = (whole.into_iter())
+        .map(|(cut, (corners, triangles))| (cut, cut_face(corners, triangles, plane)))
+        .filter(|(_, face)| !face.is_empty());
+    faces.collect()
 }
 
 impl Cut {
@@ -400,7 +441,7 @@ impl Cut {
 /// The steel a round of `calibre` still had before it, `depth` into the `plate` it met at `entry` along the unit `along`,
 /// as the game's plate walk reckons it: the mean over the lines of its disc, each from where it met the plate itself. One
 /// line alone would run the length of a hollow mantlet's lip.
-fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
+pub(super) fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
     /// Resolution: no plate is as thick, met however aslant.
     const FAR: f32 = 3.0;
     let laws = WalkLaws::default();
@@ -460,7 +501,7 @@ impl Look {
             },
             _ if body.is_outside => Self::Paint { is_bare },
             Way::Bounce { .. } | Way::Outside => Self::Gone,
-            Way::Cut { .. } => {
+            Way::Cut { .. } | Way::Angle { .. } => {
                 let opened = cut.expect("a tank told by a cut is cut");
                 let whole = index.map(|index| &met.boxes[index][..]);
                 let is_before = |bodies| part == Part::Crew && eyes.is_before(bodies, opened);
@@ -484,18 +525,20 @@ fn marks(plan: &Plan, met: &Met) -> Vec<Mark> {
         t: 0.0,
         kind,
     };
+    // Where the line turns at `turn` off the face of this `normal` that `on` lies on.
+    let scar = |turn: f32, normal: Vec3, on: Vec3| {
+        let (at, away) = (plan.line.at(turn), plan.line.way(turn));
+        let along = (away - normal * away.dot(normal)).try_normalize();
+        Mark {
+            at: at - normal * (at - on).dot(normal),
+            normal,
+            ..impact(MarkKind::Scar(along.unwrap_or(away)))
+        }
+    };
     match plan.way {
         Way::Cut { .. } => return Vec::new(),
-        Way::Bounce { turn } => {
-            let at = plan.line.at(turn);
-            let normal = plan.impact_normal;
-            let away = plan.line.way(turn);
-            let along = (away - normal * away.dot(normal)).try_normalize();
-            return vec![Mark {
-                at: at - normal * (at - plan.impact_point).dot(normal),
-                ..impact(MarkKind::Scar(along.unwrap_or(away)))
-            }];
-        }
+        Way::Bounce { turn } => return vec![scar(turn, plan.impact_normal, plan.impact_point)],
+        Way::Angle { turn, normal, .. } => return vec![scar(turn, normal, plan.entry)],
         Way::Outside if plan.burst.is_some() => return Vec::new(),
         Way::Outside | Way::Glass => {}
     }
@@ -921,6 +964,19 @@ pub(super) mod tests {
             (record, told)
         };
         Library::load().records.into_iter().map(told).collect()
+    });
+
+    /// Those the page after the battle tells otherwise than the corner, told so.
+    pub(in super::super) static ON_PAGE: LazyLock<Vec<(Record, Told)>> = LazyLock::new(|| {
+        let told = |record: Record| {
+            let plan = Plan::on_page(&record.report);
+            let told = Told::of(record.kind, &record.report, &plan);
+            (Record { plan, ..record }, told)
+        };
+        let is_other = |record: &Record| matches!(record.plan.way, Way::Bounce { .. });
+        (Library::load().records.into_iter().filter(is_other))
+            .map(told)
+            .collect()
     });
 
     /// What hides what: where a part went out of action, nothing solid that only lost some HP stands before much of it, seen

@@ -22,9 +22,9 @@ const STEPS: usize = 30;
 const AWAY: f32 = 9.0;
 const OFF: f32 = 0.02;
 
-/// Where the corner looks from: `far` metres from `at`, along the unit `toward`.
+/// Where a picture is seen from: `far` metres from `at`, along the unit `toward`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Eye {
+pub struct Eye {
     pub(super) toward: Vec3,
     pub(super) at: Vec3,
     pub(super) far: f32,
@@ -94,6 +94,50 @@ impl Eye {
             toward: Quat::from_rotation_y(turn) * self.toward,
             ..*self
         }
+    }
+
+    /// `self`, so far back that a picture of `size`, if it is narrower than the corner, shows as much from side to side.
+    pub(super) fn in_picture(self, size: Vec2) -> Self {
+        let narrower = hit_look().frame.aspect.0.0 * size.y / size.x;
+        Self {
+            far: self.far * narrower.max(1.0),
+            ..self
+        }
+    }
+
+    /// How many metres at what it looks at are as long as a picture is high.
+    pub(super) fn high(&self) -> f32 {
+        2.0 * self.far * (0.5 * self.field).tan()
+    }
+
+    /// How many pixels of a picture of `size` a metre at `point` is; `None` for one behind the eye.
+    pub(super) fn px_at(&self, point: Vec3, size: Vec2) -> Option<f32> {
+        let before = self.far - (point - self.at).dot(self.toward);
+        (before > 0.0).then(|| size.y / (2.0 * before * (0.5 * self.field).tan()))
+    }
+
+    /// Where `point` is seen in that picture, from its upper left corner.
+    pub(super) fn sees(&self, point: Vec3, size: Vec2) -> Option<Vec2> {
+        let (right, up) = basis(self.toward);
+        let off = point - self.at;
+        let across = Vec2::new(off.dot(right), -off.dot(up));
+        Some(0.5 * size + across * self.px_at(point, size)?)
+    }
+
+    /// Turned by a hand, `turn` radians round what it looks at, to its left, and over it, within `steepest` of level.
+    pub(super) fn by_hand(&self, turn: Vec2, steepest: f32) -> Self {
+        let (round, over) = (self.toward.x.atan2(self.toward.z), self.toward.y.asin());
+        let over = (over + turn.y).clamp(-steepest, steepest);
+        Self {
+            toward: Quat::from_euler(EulerRot::YXZ, round - turn.x, -over, 0.0) * Vec3::Z,
+            ..*self
+        }
+    }
+
+    /// What it looks at once a hand has drawn that along by `drawn`, in shares of the picture's height.
+    pub(super) fn drawn_along(&self, drawn: Vec2) -> Vec3 {
+        let (right, up) = basis(self.toward);
+        self.at + (up * drawn.y - right * drawn.x) * self.high()
     }
 
     pub(super) fn pose(&self) -> Transform {
@@ -171,6 +215,10 @@ impl Eyes {
                 onto_cut(look, plan, opened, &tank)
             }
             Way::Bounce { turn } => beside_bounce(look, plan, turn, &tank),
+            Way::Angle { turn, normal, .. } => {
+                let opened = cut.expect("a tank opened beside a bounce is cut");
+                onto_angle(look, plan, (turn, normal), opened, &tank)
+            }
             Way::Outside | Way::Glass => among_parts(look, plan, met, traces, &tank),
         };
         let mut eyes = Self {
@@ -217,6 +265,32 @@ fn onto_cut(look: &HitEyes, plan: &Plan, cut: &Opened, tank: &[Vec3]) -> (Eye, E
     let whole = Eye::fit(tank, toward, look.edge.0.0, field);
     let close = Eye::fit(&ends, toward, 0.0, field);
     (whole, if close.far < whole.far { close } else { whole })
+}
+
+/// Onto the plane of a bounce's angle, a little from outside, or a plate that stands upright would be a line seen from
+/// straight above: near enough for the angle's arms and the face under it.
+fn onto_angle(
+    look: &HitEyes,
+    plan: &Plan,
+    (turn, normal): (f32, Vec3),
+    cut: &Opened,
+    tank: &[Vec3],
+) -> (Eye, Eye) {
+    let (by, field) = (&look.angle, look.field_deg.0.0.to_radians());
+    let (aside, square) = by.aside_deg.0.0.to_radians().sin_cos();
+    let toward = cut.plane.out * square + normal * aside;
+    let (at, line) = (plan.entry, &plan.line);
+    let shown = [
+        at - cut.along * by.before_m.0.0,
+        at + line.way(turn) * by.after_m.0.0 + normal * plan.calibre,
+        at + normal * by.over_m.0.0,
+        at - normal * by.under_m.0.0,
+    ];
+    let edge = look.edge.0.0;
+    (
+        Eye::fit(tank, toward, edge, field),
+        Eye::fit(&shown, toward, edge, field),
+    )
 }
 
 /// Where one sees the angle and the face it was met at, the round coming from the left.

@@ -94,7 +94,7 @@ impl View {
 /// once it is due, while the phase change is still in flight. Rounded up so the line reads zero
 /// only once the deadline has come. DERIVED: the wrapped signed difference is exact because the
 /// server's phase spans never exceed `i32::MAX` ticks (`battle::CycleRules`).
-fn seconds_left(deadline: crate::sim_tick::SimTick, now: u32, tick: Duration) -> u32 {
+pub(super) fn seconds_left(deadline: crate::sim_tick::SimTick, now: u32, tick: Duration) -> u32 {
     let ahead = crate::sim_tick::SimTick::new(now).remaining_until(deadline);
     let nanos = u128::from(ahead) * tick.as_nanos();
     u32::try_from(nanos.div_ceil(1_000_000_000))
@@ -102,7 +102,7 @@ fn seconds_left(deadline: crate::sim_tick::SimTick, now: u32, tick: Duration) ->
 }
 
 /// `m:ss`.
-fn clock(seconds: u32) -> String {
+pub(super) fn clock(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
@@ -129,7 +129,7 @@ fn rows(board: &Scoreboard) -> Vec<Row> {
     rows
 }
 
-fn name(combatant: CombatantId) -> String {
+pub(super) fn name(combatant: CombatantId) -> String {
     format!("PLAYER {}", combatant.0)
 }
 

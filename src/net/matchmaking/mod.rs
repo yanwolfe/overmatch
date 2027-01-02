@@ -29,6 +29,7 @@ use std::net::SocketAddr;
 use bevy::prelude::*;
 use lightyear::prelude::client::{Connected, NetcodeClient};
 
+use crate::damage_cam::hits::{self, HitsTaken};
 use crate::flow::Flow;
 use crate::garage::Garage;
 
@@ -251,7 +252,9 @@ pub(super) fn install(app: &mut App, servers: Servers) {
     .add_message::<ServerGone>()
     .add_message::<LeaveMatch>()
     .add_observer(lobby_ui::clicked)
+    .init_resource::<HitsTaken>()
     .add_systems(OnEnter(Flow::Lobby), lobby_ui::spawn)
+    .add_systems(OnEnter(Flow::Joining), hits::forget)
     .add_systems(
         Update,
         (

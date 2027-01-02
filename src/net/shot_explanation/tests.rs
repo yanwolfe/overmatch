@@ -264,6 +264,7 @@ fn an_armed_client_logs_each_draw_arrival_and_release_once() {
     {
         let mut app = App::new();
         app.init_resource::<Time<Virtual>>()
+            .init_resource::<Time<Fixed>>()
             .init_resource::<LocalTimeline>()
             .init_resource::<crate::net::view_clock::ViewClock>()
             .insert_resource(ShotTrace::for_test(&path, None))
@@ -315,6 +316,70 @@ fn an_armed_client_logs_each_draw_arrival_and_release_once() {
             row("xpres", 1200, "timed_out"),
         ]
     );
+}
+
+/// A battle's first hit is still listed at its end, by the clock it was taken at: the page after the battle shows them
+/// all. The store drops its oldest meanwhile, a lost link that is found again empties it, and the battle's deadline is
+/// gone from its state once its results stand. Mutants: a list with the store's room; one that goes with the connection; a
+/// clock read from the results' own deadline; a list with the hits the player scored.
+#[test]
+fn a_battles_first_hit_is_listed_at_its_end() {
+    let report = report("s2_stopped_mantlet");
+    let vocabulary = vocabulary(&report);
+    let struck = TankLife {
+        combatant: STRUCK,
+        life: CombatantLife(0),
+    };
+    let at = |fire_tick: u32| {
+        BuiltExplanation::build(&vocabulary, &recorded(&report, SHOOTER, fire_tick, struck))
+            .unwrap()
+            .projections()
+    };
+    /// As [`receive_shot_explanations`] does with one that has arrived.
+    fn arrive(In(explanation): In<ShotExplanation>, mut arrival: Arrival) {
+        let battle = arrival.battle.follow();
+        arrival.take(explanation, battle);
+    }
+    let mut app = App::new();
+    app.init_resource::<Time<Virtual>>()
+        .init_resource::<Time<Fixed>>()
+        .insert_resource(vocabulary.clone());
+    install_client(&mut app);
+    let fixture = BattleState::combat_fixture();
+    let BattlePhase::Combat { ends_at, .. } = fixture.phase else {
+        panic!("a fixture of combat");
+    };
+    let battle = app.world_mut().spawn(fixture).id();
+    // Fixture: a hit a tick, more than the store holds, the last one at the combat's end.
+    let most = crate::damage_cam::delivery::RETAINED as u32 + 5;
+    let fired = |nth: u32| ends_at.raw() - most + nth;
+    for nth in 0..most {
+        if nth == 1 {
+            let mut battle = app.world_mut().get_mut::<BattleState>(battle).unwrap();
+            battle.phase = BattlePhase::Results {
+                ends_at: ends_at.after(crate::sim_tick::TickSpan::of(2 * most)), // Fixture.
+                outcome: crate::net::battle::BattleOutcome::Draw,
+            };
+        }
+        for (_, explanation) in at(fired(nth)) {
+            (app.world_mut().run_system_cached_with(arrive, explanation)).unwrap();
+        }
+    }
+    app.world_mut()
+        .spawn((RemoteId(PeerId::Netcode(1)), Connected));
+    app.update();
+    assert_eq!(app.world().resource::<ShotExplanations>().iter().count(), 0);
+
+    let tick = app.world().resource::<Time<Fixed>>().timestep();
+    let listed: Vec<_> = (app.world().resource::<HitsTaken>().iter())
+        .map(|(hit, _)| (&*hit.by, hit.left.as_deref()))
+        .collect();
+    let clocks: Vec<String> = (0..most)
+        .map(|nth| battle_hud::seconds_left(ends_at, fired(nth) + 1, tick))
+        .map(battle_hud::clock)
+        .collect();
+    let taken = clocks.iter().map(|clock| ("PLAYER 7", Some(&**clock)));
+    assert_eq!(listed, taken.collect::<Vec<_>>());
 }
 
 /// The game's damage model: live authority records always carry the shot identity stamped at

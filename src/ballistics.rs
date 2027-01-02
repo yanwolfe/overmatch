@@ -322,7 +322,7 @@ fn bound(round: RoundBody) -> mechanism::SolidShot {
 /// calibre at fixed mass; local speed exponent 2 at low speed, below 2 above it. Evaluated in f64
 /// and cast once: finite for every round [`round_in_domain`] admits. Thin-plate geometry changes
 /// the charged work, not this bulk reference unit (design doc §3b).
-fn capability(round: RoundBody, speed: f32) -> f32 {
+pub(crate) fn capability(round: RoundBody, speed: f32) -> f32 {
     capability_of(round.terms(), speed as f64) as f32
 }
 

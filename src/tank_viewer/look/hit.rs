@@ -137,6 +137,7 @@ pub(crate) struct HitEyes {
     pub(crate) field_deg: Sourced<Positive>,
     pub(crate) cut: CutEye,
     pub(crate) bounce: BounceEye,
+    pub(crate) angle: AngleEye,
     pub(crate) parts: PartsEye,
 }
 
@@ -165,6 +166,18 @@ pub(crate) struct BounceEye {
     pub(crate) over: Sourced<Share>,
     pub(crate) under: Sourced<Share>,
     pub(crate) nearest: Sourced<Fraction>,
+}
+
+/// Onto the angle of a bounce. What is in the frame besides the point the round touched: so much of its way to it and off
+/// it, and of the line that stands on the face, over it and under it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AngleEye {
+    pub(crate) aside_deg: Sourced<Finite>,
+    pub(crate) before_m: Sourced<Positive>,
+    pub(crate) after_m: Sourced<Positive>,
+    pub(crate) over_m: Sourced<Positive>,
+    pub(crate) under_m: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
@@ -291,6 +304,7 @@ pub(crate) struct WayLook {
     pub(crate) before_m: Sourced<Positive>,
     pub(crate) before_near_m: Sourced<Positive>,
     pub(crate) after_bounce_m: Sourced<Positive>,
+    pub(crate) stands_past_m: Sourced<Positive>,
     pub(crate) colour: Sourced<Tint>,
     pub(crate) inside: Sourced<Tint>,
     pub(crate) round: StrokeLook,
@@ -364,6 +378,8 @@ pub(crate) struct BurstLook {
     pub(crate) lasts_s: Sourced<Positive>,
     pub(crate) glows: Sourced<(Share, Share)>,
     pub(crate) glow_fades_per_s: Sourced<Positive>,
+    /// The age of the flash and the glow in a picture that stands still.
+    pub(crate) still: Sourced<(Share, Share)>,
     pub(crate) lamp: Sourced<Tint>,
     pub(crate) lamp_reach_m: Sourced<Positive>,
     pub(crate) lamp_flash: Sourced<Share>,

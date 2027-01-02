@@ -7,6 +7,8 @@
 //! logs its second on [`Time<Real>`], which `SPIKE_FRAME_COST`'s rows carry, so a swap's cost is read
 //! there.
 //!
+//! The player comes back to it with the plan's `hits` ([`taken`]).
+//!
 //! The plan's `hand` works the start screen as a player's mouse does, from what lies under the pointer
 //! on ([`move_hand`]).
 
@@ -22,9 +24,14 @@ use bevy::window::PrimaryWindow;
 
 use super::{Capture, FrameEpoch, WARM_UP, capture, clock, plan};
 use crate::battle_mode::Lineup;
+use crate::damage::KnockoutHit;
+use crate::damage_cam::delivery::ExplanationKey;
+use crate::damage_cam::hits::{HitsTaken, TakenHit};
+use crate::damage_cam::wire::TankLife;
 use crate::flow::Flow;
 use crate::garage::{self, Eye, Garage};
 use crate::kind::Kind;
+use crate::{CombatantId, CombatantLife, ShotId};
 
 #[derive(Resource)]
 struct Tour {
@@ -65,6 +72,7 @@ pub(crate) fn garage_plugin(app: &mut App) {
     }
     let garage = Garage::kept(kept, lineup);
     app.insert_resource(garage)
+        .insert_resource(taken(&plan.hits))
         .insert_resource(Tour {
             ahead: tour.into(),
             hand: plan.hand.clone().into(),
@@ -81,6 +89,32 @@ pub(crate) fn garage_plugin(app: &mut App) {
                 .before(garage::SetDown)
                 .in_set(clock::Cues),
         );
+}
+
+/// The game's damage model: hits of no battle, a shot each.
+fn taken(cues: &[plan::TakenCue]) -> HitsTaken {
+    let mut hits = HitsTaken::default();
+    for (cue, fire_tick) in cues.iter().zip(1..) {
+        let shot = ShotId {
+            combatant: CombatantId(0),
+            weapon: 0,
+            fire_tick,
+        };
+        let struck = TankLife {
+            combatant: CombatantId(1),
+            life: CombatantLife(0),
+        };
+        let hit = TakenHit {
+            by: cue.by.clone(),
+            left: Some(cue.left.clone()),
+            report: cue.report.whole().clone(),
+        };
+        hits.take(None, ExplanationKey::of_struck(shot, struck, 0), hit);
+        if cue.knocked_out {
+            hits.note_knockout(&KnockoutHit { shot, encounter: 0 });
+        }
+    }
+    hits
 }
 
 fn admit(stop: &plan::GarageStop, lineup: &Lineup) -> Result<Stop, String> {

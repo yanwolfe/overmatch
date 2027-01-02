@@ -72,7 +72,7 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
             ShotVerdict::Damaged,
         ]
         .into_iter()
-        .map(|verdict| (verdict, images.add(glyph_image(verdict))))
+        .map(|verdict| (verdict, images.add(sign(verdict, false))))
         .collect(),
     };
     let blank = corner_image(images, UVec2::new(16, 10));
@@ -282,11 +282,12 @@ pub fn animate(
     }
 }
 
-/// A verdict's glyph, white on clear, for tinting: drawn strokes, not font characters.
+/// A verdict's sign, white on clear, for tinting: drawn strokes, not font characters.
 ///
 /// Through: an arrow crossing a bar and continuing. Stopped: an arrow ending in a bar. Ricochet: an
-/// arrow bending off a bar. Damaged: an arrow ending in a filled box.
-fn glyph_image(verdict: ShotVerdict) -> Image {
+/// arrow bending off a bar. Damaged: an arrow ending in a filled box. Of a round that `burst` the first two end in a
+/// star, behind the bar and before it.
+pub(super) fn sign(verdict: ShotVerdict, burst: bool) -> Image {
     type Seg = ((f32, f32), (f32, f32));
     let head = |tip: (f32, f32), back: (f32, f32)| -> [Seg; 2] {
         let d = Vec2::new(tip.0 - back.0, tip.1 - back.1).normalize() * 0.2;
@@ -295,9 +296,26 @@ fn glyph_image(verdict: ShotVerdict) -> Image {
         let b = Vec2::from(tip) - d - side * 0.8;
         [(tip, (a.x, a.y)), (tip, (b.x, b.y))]
     };
+    let star = |at: Vec2| {
+        [0.0, 45.0, 90.0, 135.0_f32].map(|turn| {
+            let long = if turn % 90.0 == 0.0 { 0.23 } else { 0.16 };
+            let ray = long * Vec2::from_angle(turn.to_radians());
+            ((at - ray).into(), (at + ray).into())
+        })
+    };
     let mut strokes: Vec<Seg> = Vec::new();
     let mut boxes: Vec<(Vec2, Vec2)> = Vec::new();
     match verdict {
+        ShotVerdict::Penetration if burst => {
+            strokes.push(((0.3, 0.12), (0.3, 0.88)));
+            strokes.push(((0.0, 0.5), (0.5, 0.5)));
+            strokes.extend(star(vec2(0.75, 0.5)));
+        }
+        ShotVerdict::NonPen if burst => {
+            strokes.push(((0.9, 0.12), (0.9, 0.88)));
+            strokes.push(((0.0, 0.5), (0.34, 0.5)));
+            strokes.extend(star(vec2(0.57, 0.5)));
+        }
         ShotVerdict::Penetration => {
             strokes.push(((0.5, 0.12), (0.5, 0.88)));
             strokes.push(((0.06, 0.5), (0.94, 0.5)));

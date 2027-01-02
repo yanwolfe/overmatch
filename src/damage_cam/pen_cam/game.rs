@@ -28,10 +28,13 @@
 //!   client's disconnect). Every one goes at once ([`Rig::teardown`]): the camera, lights, stage,
 //!   UI and the images they own.
 //!
+//! In the Garage, where the slot holds nothing, the same stage draws the page of the hits taken ([`page`]).
+//!
 //! No input reaches the corner. While the player's tank is knocked out the slot holds nothing and
 //! its rig is the kill cam's ([`killcam`]); a player firing as a free shooter has no kill cam.
 
 mod killcam;
+mod page;
 mod xray;
 
 use std::collections::BTreeSet;
@@ -40,6 +43,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
+pub(crate) use self::page::button as hits_button;
 pub(crate) use self::xray::XRaySubject;
 use super::hud::{self, CornerImages, Glyphs};
 use super::plan::{Plan, Way};
@@ -50,7 +54,7 @@ use crate::damage::TankKnockedOut;
 use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::{ExplanationKey, ImpactPresence, ShotExplanations};
 use crate::damage_cam::wire::{Audience, ShotExplanation, TankLife};
-use crate::kind::Kinds;
+use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::Controlled;
 use crate::{CombatantId, CombatantLife, FreeShooter};
@@ -84,6 +88,7 @@ fn wire(app: &mut App) {
         .init_resource::<XRaySubject>()
         .init_resource::<xray::XRayState>()
         .add_observer(close)
+        .add_observer(page::clear)
         .add_observer(xray::forget_shown)
         .add_systems(
             Update,
@@ -93,7 +98,9 @@ fn wire(app: &mut App) {
                 killcam::give_way
                     .after(crate::state::PlayerInputSet)
                     .after(crate::overlay::OverlaySet::Toggle),
+                page::drive(),
                 super::present(),
+                page::dress(),
                 // The x-ray reads this frame's kill cam run, so after its drive.
                 xray::drive,
                 xray::animate,
@@ -117,12 +124,14 @@ fn log_presence(
         let way = match exhibits.0[showing.record].plan.way {
             Way::Cut { .. } => "Cut",
             Way::Bounce { .. } => "Bounce",
+            Way::Angle { .. } => "Angle",
             Way::Outside => "Outside",
             Way::Glass => "Glass",
         };
         let surface = match showing.surface {
             Surface::Corner => "Corner",
             Surface::World(_) => "World",
+            Surface::Page(_) => "Page",
         };
         (way, surface)
     });
@@ -234,11 +243,15 @@ pub(crate) struct Rig<'w, 's> {
 }
 
 impl Rig<'_, '_> {
+    /// The tank that a decoded record calls `vehicle`.
+    fn kind(&self, vehicle: &str) -> &Kind {
+        (self.kinds.named(vehicle))
+            .expect("a record decodes against the vocabulary of this build's own kinds")
+    }
+
     /// Begin to tell `report` by `plan`, on the tank that a decoded record calls `vehicle`.
     fn exhibit(&self, vehicle: &str, report: &PenetrationReport, plan: Plan) -> Exhibit {
-        let kind = (self.kinds.named(vehicle))
-            .expect("a record decodes against the vocabulary of this build's own kinds");
-        Exhibit::begin(kind, report, plan)
+        Exhibit::begin(self.kind(vehicle), report, plan)
     }
 
     /// Spawn the inset, its lights, the stage and the corner's UI, where they are not.
@@ -250,9 +263,14 @@ impl Rig<'_, '_> {
         }
     }
 
+    fn teardown(&mut self, state: &mut Slot) {
+        self.clear();
+        state.rigged = false;
+    }
+
     /// Despawn every entity of the corner and drop every image and resource it holds. One under
     /// another of the corner's goes with it.
-    fn teardown(&mut self, state: &mut Slot) {
+    fn clear(&mut self) {
         for (entity, parent) in &self.entities {
             if parent.is_none_or(|parent| !self.rigged.contains(parent.parent())) {
                 self.commands.entity(entity).despawn();
@@ -262,7 +280,6 @@ impl Rig<'_, '_> {
         self.commands.remove_resource::<Glyphs>();
         self.corner.set_if_neq(Corner::default());
         self.exhibits.0.clear();
-        state.rigged = false;
     }
 }
 

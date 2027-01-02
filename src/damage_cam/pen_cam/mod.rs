@@ -3,12 +3,14 @@
 //! The pen cam: a hit told in a small corner picture, top-right over the game. It shows what happened as the record has
 //! it, much slowed, and no word or number: a tank opened along the path of a round that it held, the tank as glass round what
 //! the shot took HP from, or the tank from outside ([`plan::Way`]). It opens just after the impact and closes on its
-//! own.
+//! own. After the battle the page with the hits the player took shows one of them at a time, standing still and with its
+//! numbers.
 //!
 //! The presentation (this module's [`Corner`], [`Exhibits`], [`Knobs`], the stage and the corner's frame under it) draws
 //! whatever its driver puts in [`Corner`]: a record on show and its clock. The driver is [`game`], the corner slot in
 //! play: the shooter's corner, each explanation of the local player's own hit once its world impact is drawn, by
-//! the delivery store's rule, and the victim's kill cam. Beside it the x-ray, the player's own tank drawn as
+//! the delivery store's rule, and the victim's kill cam; in the Garage it is that page ([`game`]), whose picture is
+//! the corner's without its clock. Beside them the x-ray, the player's own tank drawn as
 //! its damage model on the battlefield (`crate::tank_viewer::DrawnAsMet`) under the latest record that struck it, is
 //! its own presentation (`game::xray`), which shares the light ([`light`]). The recorded scenarios in
 //! `assets/dev/pen_cam/` are the tests' fixtures.
@@ -39,6 +41,7 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
+use self::framing::Eye;
 use self::plan::Plan;
 use self::telling::Telling;
 use self::timeline::Pace;
@@ -90,6 +93,8 @@ pub enum Surface {
     Corner,
     /// On the battlefield, over the struck tank itself, the record's frame standing there: the kill cam's lesson.
     World(Transform),
+    /// The picture of the page with the hits taken, seen from where the player looks.
+    Page(Eye),
 }
 
 /// One record as the stage draws it.
@@ -123,6 +128,15 @@ impl Exhibit {
             pace: Arc::new(Pace::of(&plan)),
             telling: Telling::begin(kind.share(), report.clone(), Arc::clone(&plan)),
             plan,
+        }
+    }
+
+    /// Begin to tell `report`, of a tank of `kind`, as the page after the battle has it, which stands still.
+    fn on_page(kind: &Kind, report: &PenetrationReport) -> Self {
+        let plan = Plan::on_page(report);
+        Self {
+            pace: Arc::new(Pace::still(&plan)),
+            ..Self::begin(kind, report, plan)
         }
     }
 }
@@ -181,10 +195,15 @@ pub(super) fn presentation(app: &mut App) {
         .init_resource::<Knobs>();
 }
 
-/// The corner's drawing, in order, from [`Corner`] as its driver left it this frame: its size and image, the stage,
-/// the record played on it and the corner's frame.
+/// The drawing, in order, from [`Corner`] as its driver left it this frame: the corner's size and image, the stage,
+/// the record played on it and the corner's frame. The page has an image and a frame of its own.
 pub(super) fn present() -> ScheduleConfigs<ScheduleSystem> {
-    (hud::layout, stage::rebuild, stage::animate, hud::animate)
+    (
+        hud::layout.run_if(any_with_component::<hud::CornerRoot>),
+        stage::rebuild,
+        stage::animate,
+        hud::animate.run_if(any_with_component::<hud::CornerRoot>),
+    )
         .chain()
         .run_if(any_with_component::<stage::Stage>)
         .into_configs()

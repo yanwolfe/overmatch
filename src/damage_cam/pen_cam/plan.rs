@@ -1,7 +1,6 @@
-//! What the corner, the x-ray and the kill cam's lesson take of one record of the game's damage model (game
-//! state only), and nothing else: the line as an arc-length polyline, the plate it is about, the burst, each
-//! component's HP before and after and the moment the picture reaches it, and the way the corner tells it
-//! ([`Way`]). Positions are in the record's frame (hull-local, metres), times the record's own (s, 0 at the
+//! What the corner, the x-ray, the kill cam's lesson and the page after the battle take of one record of the game's
+//! damage model (game state only), and nothing else: the line as an arc-length polyline, the plate it is about, the
+//! burst, each component's HP before and after and the moment the picture reaches it, and the way it is told ([`Way`]). Positions are in the record's frame (hull-local, metres), times the record's own (s, 0 at the
 //! contact); the corner plays them slowed (`super::timeline::Pace`).
 //!
 //! Whether the round stopped, where it left the tank and where the line entered a component are the
@@ -27,6 +26,10 @@ pub enum Way {
     Cut { plate: usize },
     /// The tank from outside, and the round off it at the line's arc length `turn`.
     Bounce { turn: f32 },
+    /// The tank opened beside a bounce, in the plane of the angle the round came at to the face of this `normal`, out of
+    /// it. The record's line is that of the round's middle and turns `lift` over the face (m); this plan's line lies so
+    /// much lower, where the round's side went, so that it turns where the two touched: [`Plan::entry`].
+    Angle { turn: f32, normal: Vec3, lift: f32 },
     /// The tank from outside: the shot took nothing that lies in it.
     Outside,
     /// The tank as glass round what the shot took HP from.
@@ -328,6 +331,26 @@ impl Plan {
         !matches!(self.way, Way::Glass)
     }
 
+    /// The plan of `report` as the page after the battle has it: a bounce by its angle, and all else as the corner does.
+    pub(super) fn on_page(report: &PenetrationReport) -> Self {
+        let plan = Self::new(report);
+        let (Way::Bounce { turn }, Some(bounce)) = (plan.way, report.ricochets.first()) else {
+            return plan;
+        };
+        let normal = Vec3::from(bounce.normal).normalize();
+        let lift = (plan.line.at(turn) - Vec3::from(bounce.point)).dot(normal);
+        let mut plan = Self {
+            way: Way::Angle { turn, normal, lift },
+            struck: Some(body_of(&bounce.volume).to_owned()),
+            ..plan
+        };
+        for point in &mut plan.line.points {
+            *point -= normal * lift;
+        }
+        plan.entry = plan.line.at(turn);
+        plan
+    }
+
     /// The plan of `report` over a tank shown as glass, whatever the corner makes of it.
     pub fn through_glass(report: &PenetrationReport) -> Self {
         Self {
@@ -425,6 +448,7 @@ pub(super) mod tests {
                     }
                     bounced += 1;
                 }
+                Way::Angle { .. } => panic!("{stem}: an angle is the page's alone"),
                 Way::Outside => assert!(!plan.boxes.iter().any(BoxPlan::struck), "{stem}"),
                 Way::Glass => glass += 1,
             }
