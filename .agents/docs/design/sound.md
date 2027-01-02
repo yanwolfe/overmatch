@@ -50,7 +50,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at, and whether they have a silencer, is on its sheet, unmeasured for both tanks.
 - **One wheel of the drive sings by its teeth** (`sings` on the tank sheet). A Tiger II's gears whine with the crank in every gear and a T-34's howl with the road (MEASURED: against the crank's angle the one's lines stay level, the other's jump with each gear). So the T-34 holds its note while its engine drops through a change. On the owner's page the whine was "very dominant": inside and under load the Tiger's stood 4 dB over the sound a third of an octave around its note, the T-34-85's 10. Now it is 0 and 2, and the Tiger's comes 3 dB forward as the throttle shuts (DERIVED, with the law run outside the game).
 - **The cooling fans** grow louder with the revs, their high half more steeply than their deep one. The recording is an air conditioner's, for no tank's fan was found alone.
-- **Only the player's own engine has the full form:** the engine from inside, and the weight under it. Another's is its exhausts, its fans and its gear, each bank from its own pipe as the player's are. Share of a block of sound on the slowest of three hosted machines (Windows): 0.76 % for the own, 0.34 % for another's, so about 11 % for a battle of 32 (DERIVED: MEASURED there without the gear and the fans, which add 5 and 9 %, MEASURED on one). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
+- **Only the player's own engine has the full form:** the engine from inside, and the weight under it. Another's is its exhausts, its fans and its gear, each bank from its own pipe as the player's are. Share of a block of sound, by the revs and most at low ones: 0.5 to 0.6 % for the own and 0.3 to 0.4 % for another's on the faster of two hosted machines, half as much again on the slower (MEASURED; "How to build it" has the whole battle). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
 - A bigger engine sounds fuller: its loudness follows its peak torque. All of them are heard as a V whose cylinders fire into two pipes in turn; another construction needs a field on the sheet.
 - A tank brings its node when it spawns. MEASURED: forty added under a steady tone left the tone the same to the sample.
 - The silence after an engine stops needs a way to stop it. In the game's damage model it stops only when it, or the Driver, is out of action.
@@ -66,7 +66,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - Pins squeak as on a dry night, for no rain falls in the game; on the owner's page, in rain, less than a third as many did.
 - The game's grounds are natural, so the page's paved road, where links clunk most, has none here.
 - Another's tank has no shake in it.
-- **The eight loudest are heard**, by speed and nearness, the player's own always among them; the others fade out and cost nothing. At 14 m/s the eight take 5 to 6 % of the sound thread's time (MEASURED on hosted machines of all three systems); a battle's thirty took over a fifth. One more sound for the drowned ones together is the next step if a big attack sounds thin.
+- **The eight loudest are heard**, by speed and nearness, the player's own always among them; the others fade out and cost nothing. At 14 m/s one costs 0.3 to 0.5 % of a block of sound, by its links and wheels, on the faster of two hosted machines and 1.7 times that on the slower (MEASURED). So on the faster the eight take up to 4 %, and a battle's thirty would take 15 (DERIVED). One more sound for the drowned ones together is the next step if a big attack sounds thin.
 
 ## The turret
 
@@ -252,7 +252,16 @@ Game state only. Built (`src/sfx/shell_burst.rs`) from a page with three directi
 - **Nodes of our own**: the engine, the tracks, the turret, what the two ears have of a sound from its place (`src/sfx/hearing.rs`) and the soft rounding of loud shots. The ear, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
 - MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac.
-- What our own head costs, MEASURED on a hosted Linux machine, optimized, without the synths and the echoes, as the view turns all the time, of a block of 10.67 ms: the own tank with every part sounding 0.17 ms on average and 0.29 at worst; thirty tanks within 600 m, eight of them on the move, 1.6 and 1.9; the same and 32 shots at once 2.2 and 4.3. A third of the thirty tanks' is their filters, the rest 60 ways through the head.
+- **What a battle costs**, of a block of 10.67 ms, on average and at worst. MEASURED on two hosted Linux machines, optimized: every node and the room's echo, the view turning all the time, the tanks within 600 m and on the move. A battle with shots takes a third of the sound thread's time on the one and over half on the other.
+
+  | | AMD EPYC 9V45, ms | Xeon 8573C, ms |
+  |---|---|---|
+  | The own tank, its turret turning | 0.5, 2.2 | 1.0, 1.5 |
+  | Thirty tanks, the tracks of eight | 3.0, 5.1 | 5.5, 7.4 |
+  | The same and 32 shots at once | 3.5, 7.5 | 6.5, 8.7 |
+  | The same through speakers | 2.3, 4.8 | 4.3, 5.8 |
+
+  Of the thirty tanks' time 1.6 ms is what the two ears have of each place, a third of that the filters and the rest 60 ways through the head (MEASURED alone, on a third machine). A view that stands still saves a fifth.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
 - Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node).
 

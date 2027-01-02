@@ -31,9 +31,10 @@ pub(in crate::sfx) const GROUND: [usize; 2] = [6, 7];
 pub(in crate::sfx) const BUMPS: [[usize; 2]; 2] = [[8, 9], [10, 11]];
 pub(in crate::sfx) const SHAKE: usize = 12;
 
-/// Resolution: pieces at once, a bound on what a step costs. Past it a piece is not begun; some 70
-/// sound at a tank's top speed (MEASURED on dirt).
-const PIECES: usize = 96;
+/// Resolution: pieces at once, a bound on what a step costs. Past it a piece is not begun. At 14 m/s
+/// on black earth, which has the most bumps, half the steps have 50 to 80, by the tank, and the
+/// fullest of two minutes 176 (MEASURED, forwards and in reverse).
+const PIECES: usize = 192;
 /// Resolution: bumps under the wheels at once. The next one waits to be met until one has gone.
 const UNDER: usize = 8;
 /// Resolution: a share of a sound this small, 40 dB under the other, costs a piece and is not heard.
