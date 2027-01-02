@@ -21,20 +21,29 @@ use crate::avian_ext::contact_reduction::{
 /// Fixture: Avian's default rest speed, m/s.
 const REST: f32 = 0.15;
 
-/// The owner's gap tolerance between two dynamic bodies: [`gap_tolerance`] over the soft-contact
-/// coefficients, gravity and substep of a physics app at the owner's step.
-fn owner_tolerance() -> f32 {
-    static TOLERANCE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *TOLERANCE.get_or_init(|| {
+/// The owner's gap tolerances between two dynamic bodies, and of one on a body that is not:
+/// [`gap_tolerance`] over the soft-contact coefficients, gravity and substep of a physics app at the
+/// owner's step.
+fn owner_tolerances() -> [f32; 2] {
+    static TOLERANCES: std::sync::OnceLock<[f32; 2]> = std::sync::OnceLock::new();
+    *TOLERANCES.get_or_init(|| {
         let mut app = app();
         steps(&mut app, 2);
         let world = app.world();
-        gap_tolerance(
-            world.resource::<Gravity>().0.length(),
-            world.resource::<ContactSoftnessCoefficients>().dynamic,
-            world.resource::<Time<Substeps>>().delta_secs(),
-        )
+        let softness = world.resource::<ContactSoftnessCoefficients>();
+        [softness.dynamic, softness.non_dynamic].map(|softness| {
+            gap_tolerance(
+                world.resource::<Gravity>().0.length(),
+                softness,
+                world.resource::<Time<Substeps>>().delta_secs(),
+            )
+        })
     })
+}
+
+/// [`owner_tolerances`] between two dynamic bodies.
+fn owner_tolerance() -> f32 {
+    owner_tolerances()[0]
 }
 
 /// The reducer's step in unit lengths at `gap_tolerance`.
@@ -632,7 +641,8 @@ fn a_flat_many_hull_seam_keeps_its_corners_and_what_lies_below_them() {
                 (-2..=2).map(move |z| flat_patch(Vec3::new(x as f32, 0.0, z as f32), 0.4, 0.0))
             })
             .collect();
-        manifolds[11].points[1].penetration = depth;
+        let at = manifolds[11].points[1].point;
+        manifolds[11].points[1] = point(at, depth);
         let mut pairs = pairs_of(manifolds);
         reduce(&mut pairs);
         pairs
@@ -1049,7 +1059,7 @@ fn body_at(app: &mut App, at: Vec3, reducible: bool, extra: Vec3) -> Entity {
 
 /// A body of a 4×4 grid of 1 m box hulls standing on the floor, its hulls' seams offset from the
 /// floor's so every box meets several. `hooked` spawns its hulls with the contact hook, as the
-/// game's belts and standing walls do.
+/// game's belts do.
 fn slab_at(app: &mut App, at: Vec3, reducible: bool, extra: Vec3, hooked: bool) -> Entity {
     let root = body_at(app, at, reducible, extra);
     for x in 0..4 {
@@ -1085,10 +1095,15 @@ fn stack(app: &mut App, reducible: bool, extra: Vec3, hooked: bool) -> (Entity, 
 
 /// A wide, heavy, marked dynamic slab on the floor: a stable table the test body stands on.
 fn wide_base(app: &mut App) -> Entity {
+    wide_base_of(app, RigidBody::Dynamic)
+}
+
+/// [`wide_base`], its body of type `kind`.
+fn wide_base_of(app: &mut App, kind: RigidBody) -> Entity {
     let root = app
         .world_mut()
         .spawn((
-            RigidBody::Dynamic,
+            kind,
             Transform::from_xyz(0.0, 0.5, 0.0),
             ReducibleContacts,
             Mass(50_000.0),
@@ -1255,13 +1270,13 @@ struct Rest {
     points: usize,
 }
 
-/// A body on the marked base standing on four long legs at (±1, ±1), with four more at (±2, ±2)
-/// that stop [`SHORT`] above the base, released `drop` above rest at `offset` and stepped until it
-/// sleeps; panics if it stays awake.
-fn legged_rest(reducible: bool, drop: f32, offset: f32) -> Rest {
+/// A body on the marked base, of type `under`, standing on four long legs at (±1, ±1), with four
+/// more at (±2, ±2) that stop [`SHORT`] above the base, released `drop` above rest at `offset` and
+/// stepped until it sleeps; panics if it stays awake.
+fn legged_rest(under: RigidBody, reducible: bool, drop: f32, offset: f32) -> Rest {
     let mut world = app();
     floor_of(&mut world, 14);
-    let base = wide_base(&mut world);
+    let base = wide_base_of(&mut world, under);
     let body = body_at(
         &mut world,
         Vec3::new(offset, 1.5 + drop, offset),
@@ -1343,18 +1358,19 @@ fn legged_rest(reducible: bool, drop: f32, offset: f32) -> Rest {
 /// body's. The rigid pose is the sink, read from the poses, less the compression the solver's law
 /// gives its loaded points from their solved impulses (fewer kept points carry more each and
 /// compress deeper): a body on legs that stop short sinks further than that compression explains.
-/// Who relies on it: the server's rubble, whose piles rest and sleep on reduced pairs. Fixture: the
-/// sixteen cells of [`DROPS`] by [`OFFSETS`] at the owner's step, the outer legs stopping
-/// [`SHORT`] above the base. A selection that lets the outer legs enclose the touching ones, or
-/// that reads last step's impulse as load, rests the body on short legs in some cells.
+/// Who relies on it: the server's rubble, whose piles rest and sleep on reduced pairs, with each
+/// other and with what is crushed under them. Fixture: on a moving base and on a static one, the
+/// sixteen cells of [`DROPS`] by [`OFFSETS`] at the owner's step, the outer legs stopping [`SHORT`]
+/// above the base. A selection that lets the outer legs enclose the touching ones, or that reads last
+/// step's impulse as load, rests the body on short legs in some cells.
 #[test]
 fn a_reduced_body_rests_where_the_whole_one_does_and_sleeps() {
-    let tolerance = owner_tolerance();
-    for offset in OFFSETS {
-        for drop in DROPS {
-            let reduced = legged_rest(true, drop, offset);
-            let whole = legged_rest(false, drop, offset);
-            let cell = format!("dropped {drop} m at {offset} m");
+    let bases = [RigidBody::Dynamic, RigidBody::Static];
+    for (under, tolerance) in bases.into_iter().zip(owner_tolerances()) {
+        for (offset, drop) in OFFSETS.iter().flat_map(|&o| DROPS.map(|d| (o, d))) {
+            let reduced = legged_rest(under, true, drop, offset);
+            let whole = legged_rest(under, false, drop, offset);
+            let cell = format!("on a {under:?} base, dropped {drop} m at {offset} m");
             assert!(
                 reduced.points < whole.points,
                 "fixture, {cell}: {} points reduced from {}",
@@ -1426,31 +1442,35 @@ fn an_island_split_keeps_pairs_reduced_to_nothing() {
     steps(&mut app, 40);
 }
 
-/// Reduction applies only between two dynamic marked bodies: a static side (marked here, so a
-/// mutant ignoring the body kind is caught), an unmarked dynamic body (a tank) and any pair
-/// carrying a contact hook (a belt, a standing wall) keep every manifold, so their contacts
-/// match an unreduced world. A mutant reducing by default or ignoring a side's marker breaks it.
+/// Reduction applies only between two marked bodies: an unmarked side, dynamic (a tank) or static (a
+/// standing wall), and any pair carrying a contact hook (a belt) keep every manifold, so their
+/// contacts match an unreduced world, while a marked static side (crushed rubble) reduces like a
+/// moving one. Mutants: reducing by default; ignoring a side's marker; passing over a static side.
 #[test]
-fn only_marked_dynamic_body_pairs_reduce() {
+fn only_marked_body_pairs_reduce() {
     let per_pair = |pairs: Vec<&ContactPair>| {
         assert!(pairs.len() > 4, "fixture: {} hull pairs", pairs.len());
         pairs
             .iter()
             .all(|pair| pair.manifolds.len() == 1 && pair.manifolds[0].points.len() == 4)
     };
-    // A marked body on a marked static floor: static bodies do not take reduction.
-    let mut on_floor = app();
-    let floor = floor_of(&mut on_floor, 14);
-    on_floor
-        .world_mut()
-        .entity_mut(floor)
-        .insert(ReducibleContacts);
-    let body = slab(&mut on_floor, true, Vec3::ZERO, false);
-    steps(&mut on_floor, 20);
-    assert!(
-        per_pair(body_pairs(&on_floor, body)),
-        "a static side was reduced"
-    );
+    // A marked body on a static floor, unmarked and marked.
+    for marked in [false, true] {
+        let mut on_floor = app();
+        let floor = floor_of(&mut on_floor, 14);
+        if marked {
+            (on_floor.world_mut().entity_mut(floor)).insert(ReducibleContacts);
+        }
+        let body = slab(&mut on_floor, true, Vec3::ZERO, false);
+        steps(&mut on_floor, 20);
+        let pairs = body_pairs(&on_floor, body);
+        if marked {
+            let (_, _, points) = contact_counts(&pairs);
+            assert_eq!(points, 4, "a flat rest on a marked static floor");
+        } else {
+            assert!(per_pair(pairs), "an unmarked static side was reduced");
+        }
+    }
 
     // An unmarked body on a marked one.
     let mut unmarked = app();
@@ -1659,21 +1679,49 @@ fn the_gap_tolerance_is_avians_compliance_at_each_pairs_stiffness() {
     );
 }
 
-/// Recycling must not keep a reduced set past the step that reduced it: a taken pair loses its
-/// recycling cache, so Avian regenerates it next step. A pair reduced to no manifold and recycled
-/// keeps none while its body moves less than the recycle distance, and the body sinks through it.
-/// Fixture: the stack with recycling on at Avian's default distance, its body lifted 5 cm and
-/// dropped back onto the base.
+/// WHAT LIES ON ANOTHER BODY AND IS STRUCK LANDS ON ALL THE POINTS THE TWO MEET AT, not on the few
+/// its rest was reduced to: the law of a landing shares a blow out by its points
+/// (`debris::crumble`). Fixture: the stack at rest, its body then set moving down at 1 m/s, or
+/// turning so that it lands along one side alone. Mutants: a landing not looked for among kept
+/// points; only the collider pairs that land forgotten.
 #[test]
-fn a_recycled_pair_is_regenerated_after_reduction() {
+fn a_blow_on_kept_contacts_lands_on_every_point() {
+    let points = |app: &App, body| contact_counts(&body_pairs(app, body)).2;
+    for (down, turn) in [(1.0, 0.0), (0.0, 0.2)] {
+        // At rest, and the most in the steps after the blow: the first may only wake it.
+        let [(rest, struck), (_, whole)] = [true, false].map(|reducible| {
+            let mut app = app();
+            floor_of(&mut app, 14);
+            let (_, body) = stack(&mut app, reducible, Vec3::ZERO, false);
+            steps(&mut app, 20);
+            let rest = points(&app, body);
+            let mut moves = app.world_mut().entity_mut(body);
+            moves.insert(LinearVelocity(Vec3::NEG_Y * down));
+            moves.insert(AngularVelocity(Vec3::NEG_Z * turn));
+            let struck = (0..3).map(|_| {
+                app.update();
+                points(&app, body)
+            });
+            (rest, struck.max().unwrap())
+        });
+        assert!(rest < whole, "fixture: {rest} of {whole} points at rest");
+        assert_eq!(struck, whole, "{down} m/s down, {turn} rad/s: points met");
+    }
+}
+
+/// A PAIR NEVER KEEPS THE NOTHING IT WAS LEFT: on it the body would sink while it moves less than the
+/// recycle distance. Fixture: the stack, its body lifted by that distance and dropped back onto the
+/// base. Mutant: the pass leaves an emptied pair its recycling cache.
+#[test]
+fn a_pair_left_empty_is_found_anew() {
     let mut app = app();
-    app.insert_resource(NarrowPhaseConfig::default());
     floor_of(&mut app, 14);
     let (_, body) = stack(&mut app, true, Vec3::ZERO, false);
     steps(&mut app, 20);
     let height = |app: &App| app.world().get::<Position>(body).unwrap().0.y;
     let settled = height(&app);
-    app.world_mut().get_mut::<Position>(body).unwrap().0.y += 0.05;
+    let lift = app.world().resource::<NarrowPhaseConfig>().recycle_distance;
+    app.world_mut().get_mut::<Position>(body).unwrap().0.y += lift;
     let mut lowest = f32::MAX;
     for _ in 0..30 {
         app.update();
@@ -1688,6 +1736,4 @@ fn a_recycled_pair_is_regenerated_after_reduction() {
         "the body sank {} m below its rest",
         settled - lowest
     );
-    let (_, _, points) = contact_counts(&body_pairs(&app, body));
-    assert_eq!(points, 4, "the reduced footprint after the drop");
 }
