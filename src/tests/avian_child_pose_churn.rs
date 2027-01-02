@@ -28,9 +28,7 @@ use bevy::time::TimeUpdateStrategy;
 use crate::avian_ext::child_poses::{ReenabledPlugin, place_child_colliders};
 
 /// Avian's default plugins and the game's half of the fork, one owner timestep per `update`: the manual
-/// clock advances one owner timestep per update. Contact recycling is off, as the game
-/// composes physics (`net::physics`): a recycled pair keeps last step's contacts and skips the
-/// narrow phase's matching and hooks.
+/// clock advances one owner timestep per update. The narrow phase's settings are the game's.
 pub(super) fn physics_app() -> App {
     physics_app_on(App::new())
 }
