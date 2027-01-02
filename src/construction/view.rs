@@ -206,12 +206,13 @@ struct TwigsFile {
 }
 
 /// One kite of twigs: its owning law chunk, its four corners on one plane, construction frame at authored
-/// size, and each one's place in the twig picture.
+/// size, and each one's place in the twig picture and its share of the twigs' light.
 #[derive(Debug, Clone, PartialEq)]
 struct Kite {
     owner: usize,
     corners: [Vec3; 4],
     uv: [[f32; 2]; 4],
+    shades: [f32; 4],
 }
 
 /// A construction's dressing, resolved against its layout (module doc).
@@ -277,7 +278,7 @@ struct Limbs {
 /// The twigs that limbs hold.
 #[derive(Debug, Clone, PartialEq)]
 struct Twigs {
-    /// The kites' vertex colour.
+    /// The kites' vertex colour, where no shade darkens it.
     tint: [f32; 4],
     kites: Vec<Kite>,
 }
@@ -742,6 +743,7 @@ impl Kite {
             owner: holder(&name, file.base.into(), layout)?,
             corners,
             uv: file.uv,
+            shades: file.shades,
         })
     }
 
@@ -1238,21 +1240,22 @@ impl Faces {
             .extend(other.indices.iter().map(|&v| first + v));
     }
 
-    /// `kite` under `tint`, drawn once, as its material culls no side, `offset` back and tagged to read
-    /// no hole; its UV is its place in the twig picture.
+    /// `kite` under `tint`, as dark as its shades say, drawn once, as its material culls no side, `offset`
+    /// back and tagged to read no hole; its UV is its place in the twig picture.
     fn kite(&mut self, kite: &Kite, tint: [f32; 4], offset: Vec3) {
         let n = Kite::normal(&kite.corners).expect("an admitted kite is flat");
         // Any unit tangent of its plane: the vertex stage reads the instance's scale off it, and a
         // twig wears no normal map.
         let t = n.any_orthonormal_vector();
         let first = u32::try_from(self.positions.len()).expect("a construction's mesh fits u32");
-        for (corner, uv) in kite.corners.into_iter().zip(kite.uv) {
+        let [r, g, b, a] = tint;
+        for ((corner, uv), shade) in kite.corners.into_iter().zip(kite.uv).zip(kite.shades) {
             self.positions.push((corner - offset).to_array());
             self.normals.push(n.to_array());
             self.tangents.push(t.extend(1.0).to_array());
             self.uvs.push(uv);
             self.packs.push([Shown::Twig.code(), 0.0]);
-            self.colors.push(tint);
+            self.colors.push([r * shade, g * shade, b * shade, a]);
         }
         self.indices
             .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
@@ -4085,6 +4088,7 @@ pub(crate) mod tests {
             base: base.to_array(),
             corners: corners.map(|corner| corner.to_array()),
             uv: KITE_UV,
+            shades: [1.0; 4],
         }
     }
 
@@ -4417,6 +4421,25 @@ pub(crate) mod tests {
         for (&k, uv) in kites.iter().zip(KITE_UV.iter().cycle()) {
             assert_eq!((shown[k], tags[k], uvs[k]), (Shown::Twig.code(), 0.0, *uv));
         }
+    }
+
+    /// A KITE IS AS DARK AS ITS CORNERS SAY: all twigs are lit alike, so that a hedge's, many deep, would else be one
+    /// flat sheet. Mutants: the shades left in the file; one corner's given to all four.
+    #[test]
+    fn a_kite_is_as_dark_as_its_corners_say() {
+        let kind = shipped_house();
+        let base = Vec3::from(kind.asset.chunks[kind.layout.chunks[0] as usize].centroid);
+        let shades = [1.0, 0.75, 0.5, 0.25];
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y].map(|at| base + at);
+        let file = drawn::Kite {
+            shades,
+            ..kite(base, corners)
+        };
+        let mut faces = Faces::default();
+        let kite = Kite::resolve(&file, &kind.layout).expect("a sound kite");
+        faces.kite(&kite, [0.5, 0.25, 0.125, 1.0], Vec3::ZERO);
+        let lit = shades.map(|shade| [0.5 * shade, 0.25 * shade, 0.125 * shade, 1.0]);
+        assert_eq!(faces.colors, lit);
     }
 
     /// A KITE HAS ONE OWNER, OR THE CONSTRUCTION IS REFUSED: its base inside a chunk names that

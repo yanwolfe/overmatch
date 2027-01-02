@@ -16,7 +16,8 @@
 //!   ([`Patch::skies`]). The bake measures how far each far one strays from `near` and adds that to its extras
 //!   (`gap_m`).
 //! - `twigs`, the kites over every shape: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
-//!   picture and `_BASE` the point it grows from, which the bake moves into the solid that carries it.
+//!   picture, `_BASE` the point it grows from, which the bake moves into the solid that carries it, and `_SHADE` as a
+//!   part has it.
 //! - `cut`, which the bake adds: the near parts that break with their solid, dealt out to its chunks
 //!   ([`Pieces`]), and in its extras the hash of what they were cut from (`sources`). `bark` has the
 //!   number of its chunk at each corner (`_CHUNK`). `walls` has at each corner the wall's own number and
@@ -96,6 +97,9 @@ pub struct Kite {
     pub base: [f32; 3],
     pub corners: [[f32; 3]; 4],
     pub uv: [[f32; 2]; 4],
+    /// How much of its twigs' light each corner gives back, as [`Patch::shades`]: where many stand one behind the other,
+    /// only that parts them.
+    pub shades: [f32; 4],
 }
 
 /// What holds a part of the near shape, as the dressing states it.
@@ -337,18 +341,7 @@ fn patch_of(node: &gltf::Node, blob: &[u8]) -> Result<Patch, String> {
     let mesh = Mesh::of(node, blob)?;
     let normals = mesh.column::<[f32; 3]>(Semantic::Normals)?;
     let uvs = mesh.column::<[f32; 2]>(Semantic::TexCoords(0))?;
-    let fractions = |name: &str| {
-        let column = Semantic::Extras(name.into());
-        let shares = match mesh.primitive.get(&column) {
-            Some(_) => mesh.column::<f32>(column)?,
-            None => Vec::new(),
-        };
-        for (v, &share) in shares.iter().enumerate() {
-            Fraction::try_from(share).map_err(|must| format!("_{name}[{v}]: {must}"))?;
-        }
-        Ok::<_, String>(shares)
-    };
-    let (shades, skies) = (fractions("SHADE")?, fractions("SKY")?);
+    let (shades, skies) = (mesh.fractions("SHADE")?, mesh.fractions("SKY")?);
     Ok(Patch {
         corners: (mesh.places.iter().zip(normals).zip(uvs))
             .map(|((&at, normal), uv)| (at, normal, uv))
@@ -363,16 +356,22 @@ fn kites_of(limb: &str, node: &gltf::Node, blob: &[u8]) -> Result<Vec<Kite>, Str
     let mesh = Mesh::of(node, blob)?;
     let uvs = mesh.column::<[f32; 2]>(Semantic::TexCoords(0))?;
     let bases = mesh.column::<[f32; 3]>(Semantic::Extras("BASE".into()))?;
+    let mut shades = mesh.fractions("SHADE")?;
+    if shades.is_empty() {
+        shades = vec![1.0; mesh.places.len()];
+    }
     let (corners, []) = mesh.places.as_chunks::<4>() else {
         return Err("give each kite four corners".into());
     };
     Ok((corners.iter().zip(uvs.as_chunks::<4>().0))
         .zip(bases.iter().step_by(4))
-        .map(|((&corners, &uv), &base)| Kite {
+        .zip(shades.as_chunks::<4>().0)
+        .map(|(((&corners, &uv), &base), &shades)| Kite {
             limb: limb.to_owned(),
             base,
             corners,
             uv,
+            shades,
         })
         .collect())
 }
@@ -547,6 +546,19 @@ impl<'a> Mesh<'a> {
         }
         Ok(column)
     }
+
+    /// Its column `_<name>`, each entry over 0 and at most 1; empty where it has none.
+    fn fractions(&self, name: &str) -> Result<Vec<f32>, String> {
+        let column = Semantic::Extras(name.into());
+        if self.primitive.get(&column).is_none() {
+            return Ok(Vec::new());
+        }
+        let shares = self.column::<f32>(column)?;
+        for (v, &share) in shares.iter().enumerate() {
+            Fraction::try_from(share).map_err(|must| format!("_{name}[{v}]: {must}"))?;
+        }
+        Ok(shares)
+    }
 }
 
 /// `primitive`'s column `semantic`. Refuses one that is not of finite f32.
@@ -672,7 +684,7 @@ impl File {
 
     fn kites(&mut self, limb: &str, kites: &[&Kite]) -> Index<json::Node> {
         let bases = kites.iter().flat_map(|kite| [kite.base; 4]);
-        let columns = vec![
+        let mut columns = vec![
             self.places(kites.iter().flat_map(|kite| kite.corners)),
             self.column(
                 Semantic::TexCoords(0),
@@ -680,6 +692,10 @@ impl File {
             ),
             self.column(Semantic::Extras("BASE".into()), bases),
         ];
+        if kites.iter().any(|kite| kite.shades != [1.0; 4]) {
+            let shades = (kites.iter().flat_map(|kite| kite.shades)).map(|shade| [shade]);
+            columns.push(self.column(Semantic::Extras("SHADE".into()), shades));
+        }
         let triangles: Vec<[u32; 3]> = (0..kites.len())
             .flat_map(|k| [[0, 1, 2], [0, 2, 3]].map(|triangle| after(4 * k, triangle)))
             .collect();
@@ -920,6 +936,7 @@ mod tests {
             base: [x, 0.5, 0.25],
             corners: [0.0, 1.0, 2.0, 3.0].map(|y| [x, y, -y]),
             uv: [0.0, 0.25, 0.5, 0.75].map(|u| [u, 1.0 - u]),
+            shades: [x / 4.0, x / 5.0, x / 7.0, 1.0],
         };
         let far = |gap: f32, z: f32| Far {
             gap_m: checked::of(gap),
