@@ -18,8 +18,8 @@ mod impact;
 pub(crate) mod look;
 pub(crate) use look::{
     ConstructionCracks, construction_coat, construction_cracks, construction_holes,
-    construction_joinery, construction_pressed, construction_twigs, construction_wood, diagram,
-    wires,
+    construction_joinery, construction_mends, construction_pressed, construction_twigs,
+    construction_wood, diagram, wires,
 };
 pub(crate) mod noise;
 mod rubble_dust;

@@ -28,7 +28,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::{PresentationLoads, require_text};
-use crate::checked::{Albedo, Fraction, Positive, Positives, Tint};
+use crate::checked::{Albedo, Fraction, Positive, Positives, Share, Tint};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::view::ViewProfile;
@@ -60,9 +60,9 @@ const CUT: &str = include_str!("../assets/constructions/surfaces/layers.txt");
 /// how [`Shown::code`] parts its two. `construction_bindings.wesl` states it again.
 const LAYERS_MAX: usize = 16;
 
-/// Resolution: how many colours a visual that has any gives the constructions that wear it: what a layer's
-/// [`LayerParams::washes`] holds. `construction_bindings.wesl` states it again.
-const WASHES: usize = 8;
+/// Resolution: the most washes there may be in all ([`SurfaceParams::washes`]). `construction_bindings.wesl` states it
+/// again.
+const WASHES_MAX: usize = 64;
 
 /// A visual the constructions wear, as `visuals.ron` states it: a layer of the arrays.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -73,12 +73,73 @@ pub(crate) struct LayerSpec {
     metres_per_repeat: Sourced<Positive>,
     /// What the picture's linear albedo is multiplied by: a scan holds the light it was taken in.
     tint: Sourced<Tint>,
-    /// What it is coloured over that, each construction in one of them by its number on the map; `None` where
-    /// all are alike.
-    #[serde(deserialize_with = "Option::deserialize")]
-    washes: Option<Sourced<[Albedo; WASHES]>>,
-    /// Whether it comes off the matter it is laid on, in patches (`construction_coat.wesl`).
-    comes_off: bool,
+    wear: Wear,
+}
+
+/// How a layer differs from one construction to another. Each wears one of its washes, colours over the tint, by its
+/// number on the map: with as many as no two that stand near each other are numbers apart, no neighbours are alike.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Wear {
+    /// It does not.
+    Alike,
+    Washed(Sourced<Vec<Tint>>),
+    /// And is mended in places, in whole courses of new stuff (`construction_mends.wesl`).
+    Mended {
+        old: Sourced<Vec<Tint>>,
+        new: Sourced<Tint>,
+        course_m: Sourced<Positive>,
+    },
+    /// And comes off the matter it is laid on, in patches (`construction_coat.wesl`).
+    Limed(Sourced<Vec<Lime>>),
+}
+
+/// How a house was limed.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lime {
+    wall: Albedo,
+    /// The band at its foot.
+    plinth: Albedo,
+    /// How long ago, from this spring's at 0 to the oldest at 1.
+    age: Share,
+}
+
+impl Wear {
+    /// As `construction_bindings.wesl` names them.
+    fn code(&self) -> u32 {
+        match self {
+            Self::Alike | Self::Washed(_) => 0,
+            Self::Mended { .. } => 1,
+            Self::Limed(_) => 2,
+        }
+    }
+
+    /// Its washes over `tint`.
+    fn washes(&self, tint: Vec3) -> Vec<Wash> {
+        let plain = |colour: Vec3| Wash {
+            colour: tint * colour,
+            ..default()
+        };
+        match self {
+            Self::Alike => vec![plain(Vec3::ONE)],
+            Self::Washed(colours) => colours.0.iter().map(|colour| plain(colour.0)).collect(),
+            Self::Mended { old, new, course_m } => (old.0.iter())
+                .map(|colour| Wash {
+                    other: tint * new.0.0,
+                    course_m: course_m.0.0,
+                    ..plain(colour.0)
+                })
+                .collect(),
+            Self::Limed(limes) => (limes.0.iter())
+                .map(|lime| Wash {
+                    age: lime.age.0,
+                    other: tint * lime.plinth.0,
+                    ..plain(lime.wall.0)
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A visual the constructions wear, by its place in the [`Palette`].
@@ -125,6 +186,15 @@ impl Layer {
         Some(sheets[sheet].1.side_m.0.0)
     }
 
+    /// Which of its limes the construction `number` wears; `None` of what is not [`Wear::Limed`].
+    #[cfg(test)]
+    pub(crate) fn lime_of(self, number: u16) -> Option<usize> {
+        match &palette().layers.get(usize::from(self.0))?.1.wear {
+            Wear::Limed(limes) => Some(usize::from(number) % limes.0.len()),
+            Wear::Alike | Wear::Washed(_) | Wear::Mended { .. } => None,
+        }
+    }
+
     /// Its [`LayerSpec::tint`]; a sheet is painted as it is seen.
     pub(crate) fn tint(self) -> Vec3 {
         (palette().layers.get(usize::from(self.0))).map_or(Vec3::ONE, |(_, spec)| spec.tint.0.0)
@@ -140,7 +210,8 @@ struct Palette {
 }
 
 /// That of `visuals`, the text of `visuals.ron`, its layers in the order of the arrays that `cut` says of. Refuses
-/// arrays cut from anything else than the visuals state, and more than [`LAYERS_MAX`] in all.
+/// arrays cut from anything else than the visuals state, more than [`LAYERS_MAX`] in all, and washes that are none or
+/// more than [`WASHES_MAX`].
 fn palette_of(visuals: &str, cut: &str) -> Result<Palette, String> {
     let library = crate::tank_surface::VisualLibrary::parse(visuals)?;
     let sheets: Vec<_> = (library.iter())
@@ -173,6 +244,16 @@ fn palette_of(visuals: &str, cut: &str) -> Result<Palette, String> {
     if all > LAYERS_MAX {
         return Err(format!(
             "{all} visuals are Layers or Sheets, and a face can name {LAYERS_MAX}; raise LAYERS_MAX"
+        ));
+    }
+    let washes = |spec: &LayerSpec| spec.wear.washes(Vec3::ONE).len();
+    if let Some((key, _)) = layers.iter().find(|(_, spec)| washes(spec) == 0) {
+        return Err(format!("{key:?}: wear: name one colour at least, or Alike"));
+    }
+    let all = layers.iter().map(|(_, spec)| washes(spec)).sum::<usize>() + sheets.len();
+    if all > WASHES_MAX {
+        return Err(format!(
+            "the Layers and Sheets have {all} washes, and the shader holds {WASHES_MAX}; raise WASHES_MAX"
         ));
     }
     Ok(Palette { layers, sheets })
@@ -263,44 +344,66 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
 pub(crate) struct LayerParams {
     pub per_m: f32,
-    /// [`LayerSpec::comes_off`].
-    pub comes_off: u32,
+    /// [`Wear::code`].
+    pub wear: u32,
     /// [`SheetSpec::roughness`]; 0 on a layer, which has a picture of it.
     pub roughness: f32,
-    /// What its picture's albedo is multiplied by in each of [`LayerSpec::washes`]: that and its tint.
-    pub washes: [Vec4; WASHES],
+    /// Where its washes begin in [`SurfaceParams::washes`], and how many they are.
+    pub washes_from: u32,
+    pub washes: u32,
     /// Its visual's break records ([`crate::construction::view::break_params`]).
     pub breaks: [Vec4; 3],
 }
 
-impl LayerParams {
-    fn of((visual, spec): &(String, LayerSpec)) -> Self {
-        let washes = spec.washes.as_ref().map(|washes| washes.0);
-        let tint = spec.tint.0.0;
-        Self {
-            per_m: spec.metres_per_repeat.0.0.recip(),
-            comes_off: u32::from(spec.comes_off),
-            roughness: 0.0,
-            washes: washes
-                .map_or([tint; WASHES], |washes| washes.map(|wash| tint * wash.0))
-                .map(|light| light.extend(0.0)),
-            breaks: crate::construction::view::break_params(visual),
-        }
-    }
+/// What a construction wears of a layer or a sheet, laid out as `assets/shaders/construction_bindings.wesl` declares it.
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
+pub(crate) struct Wash {
+    /// What its picture's albedo is multiplied by.
+    pub colour: Vec3,
+    /// [`Lime::age`]; 0 on what was not limed.
+    pub age: f32,
+    /// That of [`Lime::plinth`], or of the new stuff of [`Wear::Mended`]; black on what has neither.
+    pub other: Vec3,
+    /// The height of a course of that stuff, m; 0 on what is not mended.
+    pub course_m: f32,
+}
 
-    fn of_sheet((visual, spec): &(String, SheetSpec)) -> Self {
-        Self {
-            per_m: spec.side_m.0.0.recip(),
-            comes_off: 0,
-            roughness: spec.roughness.0.0,
-            washes: [Vec4::ONE; WASHES],
+/// What the shader reads of every layer and sheet of `palette`, and their washes.
+fn laid_out(palette: &Palette) -> ([LayerParams; LAYERS_MAX], [Wash; WASHES_MAX]) {
+    let layers = palette.layers.iter().map(|(visual, spec)| {
+        let params = LayerParams {
+            per_m: spec.metres_per_repeat.0.0.recip(),
+            wear: spec.wear.code(),
             breaks: crate::construction::view::break_params(visual),
-        }
+            ..default()
+        };
+        (params, spec.wear.washes(spec.tint.0.0))
+    });
+    let sheets = palette.sheets.iter().map(|(visual, spec)| {
+        let params = LayerParams {
+            per_m: spec.side_m.0.0.recip(),
+            roughness: spec.roughness.0.0,
+            breaks: crate::construction::view::break_params(visual),
+            ..default()
+        };
+        (params, Wear::Alike.washes(Vec3::ONE))
+    });
+    let (mut params, mut washes) = ([default(); LAYERS_MAX], [default(); WASHES_MAX]);
+    let mut from = 0;
+    for (at, (layer, own)) in params.iter_mut().zip(layers.chain(sheets)) {
+        *at = LayerParams {
+            washes_from: from as u32,
+            washes: own.len() as u32,
+            ..layer
+        };
+        washes[from..from + own.len()].copy_from_slice(&own);
+        from += own.len();
     }
+    (params, washes)
 }
 
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
-#[derive(ShaderType, Reflect, Debug, Clone, Default)]
+#[derive(ShaderType, Reflect, Debug, Clone)]
 pub(crate) struct SurfaceParams {
     /// [`TwigPicture::cutoff`] and [`TwigPicture::far_level`]; 0 on a material no twig wears.
     pub twig_cutoff: f32,
@@ -346,6 +449,7 @@ pub(crate) struct SurfaceParams {
     pub coat_damp_apart: f32,
     pub coat_damp_roughness: f32,
     pub coat_age: f32,
+    pub coat_bared: f32,
     pub coat_plinth_m: f32,
     pub coat_plinth_apart: f32,
     pub coat_plinth_waver_m: f32,
@@ -370,12 +474,100 @@ pub(crate) struct SurfaceParams {
     pub splinter_strays_m: f32,
     pub coat_soil: Vec3,
     pub coat_damp: Vec3,
-    pub coat_plinth: Vec3,
     pub coat_splash: Vec3,
+    /// Where roofs are mended ([`crate::vfx::construction_mends`]).
+    pub mend_every_m: Vec2,
+    pub mend_share: f32,
+    pub mend_least: f32,
+    pub mend_ragged_m: f32,
     /// Where the sheets begin in `layers`.
     pub sheets_from: u32,
     /// The arrays' layers in their order, then the sheets; empty past the last.
     pub layers: [LayerParams; LAYERS_MAX],
+    /// Those of each, one after the other; empty past the last.
+    pub washes: [Wash; WASHES_MAX],
+}
+
+impl SurfaceParams {
+    /// Those of the shared material, which no twig wears and no kind's own bark.
+    pub(crate) fn shared() -> Self {
+        let twig_look = crate::vfx::construction_twigs();
+        let wood_look = crate::vfx::construction_wood();
+        let coat_look = crate::vfx::construction_coat();
+        let hole_look = crate::vfx::construction_holes();
+        let mend_look = crate::vfx::construction_mends();
+        let (layers, washes) = laid_out(palette());
+        Self {
+            twig_cutoff: 0.0,
+            twig_far_level: 0,
+            barked: 0,
+            wood_roughness: wood_look.wood_roughness,
+            fibre_m: wood_look.fibre_m,
+            fibre_run_m: wood_look.fibre_run_m,
+            fibre_shade: wood_look.fibre_shade,
+            fibre_relief: wood_look.fibre_relief,
+            finer_run: wood_look.finer_run,
+            finer_wide: wood_look.finer_wide,
+            finer_counts: wood_look.finer_counts,
+            stave_size: wood_look.stave_size,
+            stave_relief: wood_look.stave_relief,
+            groove_shade: wood_look.groove_shade,
+            darkest: wood_look.darkest,
+            wood: Vec3::ZERO,
+            pressed: 0,
+            rods: Vec2::ZERO,
+            twig_lean: twig_look.sky_lean,
+            twig_roughness: twig_look.roughness,
+            coat_patch_m: coat_look.patch_m,
+            coat_ragged_m: coat_look.ragged_m,
+            coat_ragged: coat_look.ragged,
+            coat_corner_m: coat_look.corner_m,
+            coat_corner: coat_look.corner,
+            coat_foot_m: coat_look.foot_m,
+            coat_foot: coat_look.foot,
+            coat_soiled: coat_look.soiled,
+            coat_run_m: Vec2::new(coat_look.run_m, coat_look.run_long_m),
+            coat_runs: coat_look.runs,
+            coat_rim: coat_look.rim,
+            coat_rim_shade: coat_look.rim_shade,
+            coat_damp_m: coat_look.damp_m,
+            coat_damp_apart: coat_look.damp_apart,
+            coat_damp_roughness: coat_look.damp_roughness,
+            coat_age: coat_look.age,
+            coat_bared: coat_look.bared,
+            coat_plinth_m: coat_look.plinth_m,
+            coat_plinth_apart: coat_look.plinth_apart,
+            coat_plinth_waver_m: coat_look.plinth_waver_m,
+            coat_splash_m: coat_look.splash_m,
+            coat_drop_m: coat_look.drop_m,
+            coat_drops: coat_look.drops,
+            coat_clumps: coat_look.clumps,
+            coat_struck: coat_look.struck,
+            broken_share: hole_look.broken_share,
+            broken_m: hole_look.broken_m,
+            chipped_m: hole_look.chipped_m,
+            bedded_share: hole_look.bedded_share,
+            unit_apart: hole_look.unit_apart,
+            chips: hole_look.chips,
+            chip_m: hole_look.chip_m,
+            splinter_long: hole_look.splinter_long,
+            splinter_longer_m: hole_look.splinter_longer_m,
+            splinter_m: Vec2::new(hole_look.splinter_wide_m, hole_look.splinter_deep_m),
+            stripped: hole_look.stripped,
+            splinter_strays: hole_look.splinter_strays,
+            splinter_strays_m: hole_look.splinter_strays_m,
+            coat_soil: coat_look.soil_linear,
+            coat_damp: coat_look.damp_linear,
+            coat_splash: coat_look.splash_linear,
+            mend_every_m: mend_look.every_m.into(),
+            mend_share: mend_look.share,
+            mend_least: mend_look.least,
+            mend_ragged_m: mend_look.ragged_m,
+            sheets_from: palette().layers.len() as u32,
+            layers,
+            washes,
+        }
+    }
 }
 
 /// What a [`ConstructionMaterial`] binds beside the standard half: the arrays of the layers, and a kind's
@@ -586,84 +778,10 @@ pub(crate) fn material(
 ) -> ConstructionMaterial {
     let [albedo, normal, arm] = pack(server, loads, LAYERS);
     let [sheet_albedo, sheet_normal] = sheets.arrays.clone();
-    let twig_look = crate::vfx::construction_twigs();
-    let wood_look = crate::vfx::construction_wood();
-    let coat_look = crate::vfx::construction_coat();
-    let hole_look = crate::vfx::construction_holes();
-    let mut layers = [LayerParams::default(); LAYERS_MAX];
-    let worn = (palette().layers.iter().map(LayerParams::of))
-        .chain(palette().sheets.iter().map(LayerParams::of_sheet));
-    for (at, worn) in layers.iter_mut().zip(worn) {
-        *at = worn;
-    }
     ConstructionMaterial {
         base: StandardMaterial::default(),
         extension: Surface {
-            params: SurfaceParams {
-                twig_cutoff: 0.0,
-                twig_far_level: 0,
-                barked: 0,
-                wood_roughness: wood_look.wood_roughness,
-                fibre_m: wood_look.fibre_m,
-                fibre_run_m: wood_look.fibre_run_m,
-                fibre_shade: wood_look.fibre_shade,
-                fibre_relief: wood_look.fibre_relief,
-                finer_run: wood_look.finer_run,
-                finer_wide: wood_look.finer_wide,
-                finer_counts: wood_look.finer_counts,
-                stave_size: wood_look.stave_size,
-                stave_relief: wood_look.stave_relief,
-                groove_shade: wood_look.groove_shade,
-                darkest: wood_look.darkest,
-                wood: Vec3::ZERO,
-                pressed: 0,
-                rods: Vec2::ZERO,
-                twig_lean: twig_look.sky_lean,
-                twig_roughness: twig_look.roughness,
-                coat_patch_m: coat_look.patch_m,
-                coat_ragged_m: coat_look.ragged_m,
-                coat_ragged: coat_look.ragged,
-                coat_corner_m: coat_look.corner_m,
-                coat_corner: coat_look.corner,
-                coat_foot_m: coat_look.foot_m,
-                coat_foot: coat_look.foot,
-                coat_soiled: coat_look.soiled,
-                coat_run_m: Vec2::new(coat_look.run_m, coat_look.run_long_m),
-                coat_runs: coat_look.runs,
-                coat_rim: coat_look.rim,
-                coat_rim_shade: coat_look.rim_shade,
-                coat_damp_m: coat_look.damp_m,
-                coat_damp_apart: coat_look.damp_apart,
-                coat_damp_roughness: coat_look.damp_roughness,
-                coat_age: coat_look.age,
-                coat_plinth_m: coat_look.plinth_m,
-                coat_plinth_apart: coat_look.plinth_apart,
-                coat_plinth_waver_m: coat_look.plinth_waver_m,
-                coat_splash_m: coat_look.splash_m,
-                coat_drop_m: coat_look.drop_m,
-                coat_drops: coat_look.drops,
-                coat_clumps: coat_look.clumps,
-                coat_struck: coat_look.struck,
-                broken_share: hole_look.broken_share,
-                broken_m: hole_look.broken_m,
-                chipped_m: hole_look.chipped_m,
-                bedded_share: hole_look.bedded_share,
-                unit_apart: hole_look.unit_apart,
-                chips: hole_look.chips,
-                chip_m: hole_look.chip_m,
-                splinter_long: hole_look.splinter_long,
-                splinter_longer_m: hole_look.splinter_longer_m,
-                splinter_m: Vec2::new(hole_look.splinter_wide_m, hole_look.splinter_deep_m),
-                stripped: hole_look.stripped,
-                splinter_strays: hole_look.splinter_strays,
-                splinter_strays_m: hole_look.splinter_strays_m,
-                coat_soil: coat_look.soil_linear,
-                coat_damp: coat_look.damp_linear,
-                coat_plinth: coat_look.plinth_linear,
-                coat_splash: coat_look.splash_linear,
-                sheets_from: palette().layers.len() as u32,
-                layers,
-            },
+            params: SurfaceParams::shared(),
             albedo,
             normal,
             arm,
@@ -830,7 +948,7 @@ pub(crate) mod tests {
         let layer = |key: &str, pack: &str| {
             format!(
                 "{key:?}: Layer((pack: {pack:?}, metres_per_repeat: (1.0, Fixture(\"a test's\")), \
-                 tint: ((1.0, 1.0, 1.0), Fixture(\"a test's\")), washes: None, comes_off: false)),"
+                 tint: ((1.0, 1.0, 1.0), Fixture(\"a test's\")), wear: Alike)),"
             )
         };
         let sheet = "\"on_props\": Sheet((maps: \"a\", side_m: (1.0, Fixture(\"a test's\")), \
@@ -1004,6 +1122,7 @@ pub(crate) mod tests {
         let read = |name| wgsl_lanes(&shader, name);
         assert_eq!(typed_lanes::<SurfaceParams>(), read("SurfaceParams"));
         assert_eq!(typed_lanes::<LayerParams>(), read("LayerParams"));
+        assert_eq!(typed_lanes::<Wash>(), read("Wash"));
     }
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel

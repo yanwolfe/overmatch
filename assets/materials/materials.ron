@@ -585,8 +585,8 @@
                     by a measured across-fibre fracture energy of dry spruce"))),
             )),
         ),
-        // Three lumps of loose things, each held as one even matter: boards or logs with the air between them, and
-        // straw. None states units, so what it bears before it packs down is not yet judged.
+        // Lumps of loose things, each held as one even matter with the air in it: boards, logs, straw, brushwood and
+        // dung. None states units, so what it bears before it packs down is not yet judged.
         "Boarding": Hard(
             resistance: Effective((8.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
                 share of its weight, 90 of 448 kg/m³"))),
@@ -718,7 +718,7 @@
                 blast: Some((
                     compressive_strength: Some((1000.0, Unknown("ASSUMED: 1 kPa presses a heap of twigs down, three times its own weight on its foot; nothing read for a heap of brush; settled by a test of one"))),
                     compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for a heap of brush; settled by a test of one"))),
-                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: twigs are cell wall, water and air"))),
+                    solid_density: Some((1290.0, Derived("twigs pressed until no air is left in them: a third of their weight water at 1000 kg/m³, as the density above assumes, and the rest cell wall at 1500: 1 / (1 / 3 / 1000 + 2 / 3 / 1500) = 1286"))),
                     youngs_modulus: Some((20000.0, Unknown("ASSUMED: as many times its strength as the Straw row's; nothing read for a heap of brush; settled by a test of one"))),
                     tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for a heap of brush; settled by a test of one"))),
                 )),

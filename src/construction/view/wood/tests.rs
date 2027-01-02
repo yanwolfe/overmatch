@@ -179,6 +179,7 @@ fn authored_in(foot: f32, hold: &str) -> Authored {
             [1.0, 3.2, 0.0],
         ],
         uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        shades: [1.0; 4],
     };
     let drawn = Drawn {
         near: [trunk(0.6), ("bough".to_owned(), bough)].into(),
