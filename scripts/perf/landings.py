@@ -128,6 +128,8 @@ COUNTS = {"Awake pieces", "Contact points", "Bytes/s per client", "Draws", "Shad
 SLICE_S, SLICES, THAW_S = 7.0, 5, 2.0
 # Resolution: s a client draws before its numbers count, past its warm-up's last pipeline; and s of its spans.
 SETTLE_S, SPANS_S = 8.0, 40.0
+# Resolution: s that a run waits at most for the machine to fall quiet, past the 4 min that one took (MEASURED).
+QUIET_S = 900.0
 
 
 # ------------------------------------------------------------------------------------ one run
@@ -147,6 +149,23 @@ def wrapper(at: Path, script: str) -> Path:
     at.write_text(f"#!/bin/sh\n{script}\n")
     at.chmod(0o755)
     return at
+
+
+def quiet() -> None:
+    """Waits until nothing else works here: after a build the hosted machine's own upkeep takes a whole CPU for minutes,
+    and the rounds beside it read 40 % too high (MEASURED)."""
+    def worked() -> float:
+        """s of CPU, but for idling and waiting for the disk."""
+        user, nice, system, _idle, _wait, *more = map(int, Path("/proc/stat").read_text().split("\n")[0].split()[1:9])
+        return sum((user, nice, system, *more)) / os.sysconf("SC_CLK_TCK")
+
+    until = time.monotonic() + QUIET_S
+    while time.monotonic() < until:
+        before = worked()
+        time.sleep(5)
+        if worked() - before < 0.5:
+            return
+    print("the machine never fell quiet", flush=True)
 
 
 @contextmanager
@@ -215,6 +234,7 @@ def server_run(scene: Scene, turn: int, arm: Arm, out: Path) -> tuple[dict, list
     held = out / "bin"
     for name, on in (("overmatch-server", own), ("overmatch", others)):
         wrapper(held / name, f'exec taskset -c {on} "{arm.bins / name}" "$@"')
+    quiet()
     with sampled(out, own):
         if scene.workload:
             run = subprocess.run(drive(scene, turn, arm, held, out), cwd=arm.tree, capture_output=True, text=True)
