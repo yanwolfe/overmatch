@@ -2286,20 +2286,18 @@ fn evaluate_owner(
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
     let Breakage { live, hold, .. } = breakage;
-    let mut loads: Vec<Load> = taken
-        .line_loads
-        .iter()
-        .copied()
+    let mut loads: Vec<Load> = (taken.line_loads.iter().copied())
         .chain(Load::field(&taken.field, |c| {
             kind.layout.materials[c].crush
         }))
-        .chain(Load::blast(&taken.blast))
         .collect();
+    let mut blast = taken.blast.clone();
     let beds = match hold {
         Hold::Placed(placed) => Some(&*placed.beds),
         Hold::Moving(_) => None,
     };
-    let cuts = cutting::cut(&kind, live, beds, taken, &mut loads);
+    let cuts = cutting::cut(&kind, live, beds, taken, &mut loads, &mut blast);
+    loads.extend(Load::blast(&blast));
     let element_of = &kind.layout.element_of;
     let (changes, asks) = match hold {
         Hold::Placed(placed) => {

@@ -38,16 +38,19 @@ const ABOUT_BORE: usize = 256;
 
 /// One hole in one chunk, as the record carries it: in millimetres about the baked chunk's centroid
 /// ([`super::schema::Chunk::centroid`]) in the construction frame. A coordinate saturates at the
-/// `i16` range, ±32.767 m.
+/// `i16` range, ±32.767 m. Its way is kept apart from its depth: between two ends kept to the
+/// millimetre a pit a centimetre deep would tilt by degrees.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hole {
-    /// Its axis: from the face the push came to, to the back that let go or to where a blind bore
-    /// ends.
+    /// Where its axis begins, on the face the push came to.
     pub(crate) from: [i16; 3],
-    pub(crate) to: [i16; 3],
+    /// The axis's way into the wall: a unit vector in parts of `i16::MAX`.
+    pub(crate) way: [i16; 3],
+    /// How far it runs from there, to the back that let go or to where a blind bore ends.
+    pub(crate) long: u16,
     /// Its radius at `from`.
     pub(crate) front: u16,
-    /// Its radius at `to`; 0 for a blind bore, which the wall closes there.
+    /// Its radius at its end; 0 for a blind bore, which the wall closes there.
     pub(crate) back: u16,
     /// The mean speed of what left by the back, whole m/s.
     pub(crate) speed: u16,
@@ -67,18 +70,16 @@ pub(crate) struct Cut {
 }
 
 impl Cut {
-    /// It as the chunk of baked centroid `centroid` keeps it; `None` where it rounds to nothing.
+    /// It as the chunk of baked centroid `centroid` keeps it; `None` where it rounds to nothing, which
+    /// no centroid decides.
     pub(crate) fn hole(&self, centroid: Vec3) -> Option<Hole> {
-        let mm = |p: Vec3| {
-            ((p - centroid) * 1000.0)
-                .round()
-                .to_array()
-                .map(|x| x as i16)
-        };
+        let parts = |v: Vec3, of: f32| (v * of).round().to_array().map(|x| x as i16);
         let whole = |x: f32| x.round() as u16;
+        let along = self.to - self.from;
         let hole = Hole {
-            from: mm(self.from),
-            to: mm(self.to),
+            from: parts(self.from - centroid, 1000.0),
+            way: parts(along.normalize_or_zero(), f32::from(i16::MAX)),
+            long: whole(along.length() * 1000.0),
             front: whole(self.front * 1000.0),
             back: whole(self.back * 1000.0),
             speed: whole(self.speed),
@@ -88,9 +89,11 @@ impl Cut {
     }
 
     pub(crate) fn solid(&self) -> Solid {
+        let along = (self.to - self.from).as_dvec3();
         Solid::new(
             self.from.as_dvec3(),
-            self.to.as_dvec3(),
+            along.normalize(),
+            along.length(),
             (f64::from(self.front), f64::from(self.back)),
             self.burst,
         )
@@ -98,27 +101,28 @@ impl Cut {
 }
 
 impl Hole {
-    /// Whether it opens anything: it has a length and a front, and is no wider there than at its back.
+    /// Whether it opens anything: it has a way, a length and a front, and is no wider there than at its
+    /// back.
     pub(crate) fn opens(&self) -> bool {
-        self.from != self.to && self.front > 0 && (self.back == 0 || self.back >= self.front)
+        self.way != [0; 3]
+            && self.long > 0
+            && self.front > 0
+            && (self.back == 0 || self.back >= self.front)
     }
 
     /// From the face the push came to, to its back or its end, m.
     pub(crate) fn long(&self) -> f32 {
-        let m = |mm: [i16; 3]| Vec3::from(mm.map(f32::from)) / 1000.0;
-        m(self.from).distance(m(self.to))
+        f32::from(self.long) / 1000.0
     }
 
     /// What it takes of its chunk, in a frame that holds the chunk's baked centroid at `centroid`.
     pub(crate) fn solid(&self, centroid: Vec3) -> Solid {
-        let m = |mm: [i16; 3]| centroid.as_dvec3() + DVec3::from(mm.map(f64::from)) / 1000.0;
+        let m = |mm: u16| f64::from(mm) / 1000.0;
         Solid::new(
-            m(self.from),
-            m(self.to),
-            (
-                f64::from(self.front) / 1000.0,
-                f64::from(self.back) / 1000.0,
-            ),
+            centroid.as_dvec3() + DVec3::from(self.from.map(f64::from)) / 1000.0,
+            DVec3::from(self.way.map(f64::from)).normalize(),
+            m(self.long),
+            (m(self.front), m(self.back)),
             self.burst,
         )
     }
@@ -209,8 +213,7 @@ impl Span {
 const PARALLEL: f64 = 1e-12;
 
 impl Solid {
-    fn new(from: DVec3, to: DVec3, (front, back): (f64, f64), burst: bool) -> Self {
-        let long = from.distance(to);
+    fn new(from: DVec3, axis: DVec3, long: f64, (front, back): (f64, f64), burst: bool) -> Self {
         let past = |radius: f64| if burst { PAST_M } else { radius.max(PAST_M) };
         let blind = back == 0.0;
         let widens = if blind {
@@ -220,7 +223,7 @@ impl Solid {
         };
         Self {
             from,
-            axis: (to - from) / long,
+            axis,
             opens: -past(front),
             flares: long - widens,
             ends: if blind { long } else { long + past(back) },

@@ -506,7 +506,8 @@ mod tests {
         // Fixture: a hole with no length, which has no axis to open along.
         let point = Hole {
             from: [0; 3],
-            to: [0; 3],
+            way: [0, 0, i16::MAX],
+            long: 0,
             front: 50,
             back: 50,
             speed: 0,
@@ -973,8 +974,8 @@ mod tests {
 
     /// A HOLE CROSSES THE WIRE WHOLE, IN A LATE JOINER'S SNAPSHOT TOO: a ledger holding hole
     /// entries, encoded as replicon encodes it (postcard) and decoded, is the same ledger; so is an
-    /// entry sent alone as a diff, with its position. One hole entry costs 24 bytes for the fixture
-    /// cut (a chunk index past 127, millimetres past ±63, a tick past eight minutes at 32 Hz) and 40
+    /// entry sent alone as a diff, with its position. One hole entry costs 27 bytes for the fixture
+    /// cut (a chunk index past 127, millimetres past ±63, a tick past eight minutes at 32 Hz) and 43
     /// at most; its position adds 3 from 16384 entries to 2097151. The replicas' holes are these
     /// entries, and [`crate::construction::breakage::HOLES_PER_CHUNK`] bounds the record by them.
     #[test]
@@ -985,7 +986,8 @@ mod tests {
                 200,
                 Hole {
                     from: [-120, 80, 100],
-                    to: [-118, 81, -100],
+                    way: [328, 164, -32764],
+                    long: 200,
                     front: 51,
                     back: 185,
                     speed: 13,
@@ -1000,7 +1002,8 @@ mod tests {
                 u16::MAX,
                 Hole {
                     from: [i16::MIN; 3],
-                    to: [i16::MAX; 3],
+                    way: [i16::MAX; 3],
+                    long: u16::MAX,
                     front: u16::MAX,
                     back: u16::MAX,
                     speed: u16::MAX,
@@ -1018,8 +1021,8 @@ mod tests {
         };
         let sent = postcard::to_allocvec(&diff).unwrap();
         assert_eq!(postcard::from_bytes::<Appended>(&sent).unwrap(), diff);
-        assert_eq!(postcard::to_allocvec(&typical).unwrap().len(), 24);
-        assert_eq!(sent.len(), 27);
-        assert_eq!(postcard::to_allocvec(&widest).unwrap().len(), 40);
+        assert_eq!(postcard::to_allocvec(&typical).unwrap().len(), 27);
+        assert_eq!(sent.len(), 30);
+        assert_eq!(postcard::to_allocvec(&widest).unwrap().len(), 43);
     }
 }

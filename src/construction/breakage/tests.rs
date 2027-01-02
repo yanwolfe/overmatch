@@ -1046,7 +1046,7 @@ fn bore(kind: &ConstructionKind, e: usize, c: usize, off: Vec3, radius: f32) -> 
 /// What `ways` alone cut in `live`, as a deposit's.
 fn cut_by(kind: &ConstructionKind, live: &mut Live, ways: Vec<cutting::Way>) -> Cuts {
     let taken = Taken { ways, ..default() };
-    cutting::cut(kind, live, None, &taken, &mut [])
+    cutting::cut(kind, live, None, &taken, &mut [], &mut [])
 }
 
 /// The record entries of `changes` on the composed house (ordinal 3) at `tick`.

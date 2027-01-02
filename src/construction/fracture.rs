@@ -1607,29 +1607,25 @@ impl Load {
     }
 
     /// One load per (chunk, face) of `hits`, each ray keyed by the chunk it stopped on, at its
-    /// rays' impulse-weighted centroid. The face normal is
-    /// shared by its rays, so their pushes are parallel and this point preserves their angular
-    /// impulse about every pivot. Opposing faces stay separate even if their blows cancel.
+    /// rays' impulse-weighted centroid, or at its first ray where an opening took all their push
+    /// (`breakage::cutting`). The face normal is shared by its rays, so their pushes are parallel and
+    /// this point preserves their angular impulse about every pivot. Opposing faces stay separate even
+    /// if their blows cancel.
     /// Energy never gates the volume or the push: a pressure load needs neither chemical-energy
     /// wear nor a Lamé source to exist.
     pub(crate) fn blast(hits: &[(usize, RayHit)]) -> Vec<Self> {
         let mut faces = BTreeMap::new();
         for (chunk, hit) in hits {
             let weight = hit.impulse.length();
-            if weight == 0.0 {
-                // A cone whose intercepted share is zero delivers nothing.
-                assert!(
-                    hit.crushed == 0.0 && hit.peak == Vec3::ZERO,
-                    "a nonempty blast patch carries a positive impulse"
-                );
-                continue;
+            if weight == 0.0 && hit.crushed == 0.0 {
+                continue; // A cone whose intercepted share is zero, or one an opening took.
             }
             let key = (*chunk, hit.normal.to_array().map(f32::to_bits));
-            let (load, total) = faces.entry(key).or_insert_with(|| {
+            let (load, middle, total) = faces.entry(key).or_insert_with(|| {
                 (
                     Self {
                         chunk: *chunk,
-                        at: Vec3::ZERO,
+                        at: hit.at,
                         energy: 0.0,
                         crushed: 0.0,
                         blow: Vec3::ZERO,
@@ -1637,10 +1633,11 @@ impl Load {
                         peak: Some(Vec3::ZERO),
                         origin: Origin::Field,
                     },
+                    Vec3::ZERO,
                     0.0,
                 )
             });
-            load.at += hit.at * weight;
+            *middle += hit.at * weight;
             load.crushed += hit.crushed;
             load.blow += hit.impulse;
             *load
@@ -1650,8 +1647,12 @@ impl Load {
             *total += weight;
         }
         (faces.into_values())
-            .map(|(load, weight)| Self {
-                at: load.at / weight,
+            .map(|(load, middle, weight)| Self {
+                at: if weight > 0.0 {
+                    middle / weight
+                } else {
+                    load.at
+                },
                 ..load
             })
             .collect()

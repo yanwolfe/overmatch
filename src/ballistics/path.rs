@@ -79,7 +79,8 @@ pub enum PathImpact {
     Through {
         at: Vec3,
         normal: Vec3,
-        /// Outward from the face it left by, a hair behind [`FlightOutcome::resume`].
+        /// Outward from the face it left by, a hair behind [`FlightOutcome::resume`]: which way what it
+        /// threw there flies, for the view that draws it (#638).
         exit_normal: PackedDirection,
         ordinal: u32,
         feedback: crate::substances::SurfaceFeedback,
@@ -100,7 +101,8 @@ pub enum PathImpact {
 }
 
 /// The game's damage model: whether a round bursts where a stretch of its path ends, and behind
-/// what: a closed hull lets light and smoke out only where it is open.
+/// what: a closed hull lets light and smoke out only where it is open, which the burst's picture is to
+/// show (#638).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PathBurst {
     None,

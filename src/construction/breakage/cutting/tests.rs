@@ -98,7 +98,7 @@ fn an_opening_takes_the_same_of_any_cells() {
             let taken = taken(&wall);
             let pool = |live: &Live| live.state.pool.iter().sum::<f32>();
             let before = pool(&wall.live);
-            cut(&wall.kind, &mut wall.live, None, &taken, &mut []);
+            cut(&wall.kind, &mut wall.live, None, &taken, &mut [], &mut []);
             before - pool(&wall.live)
         });
         // DERIVED: what the sampled volumes and the crumbs of [`CRUMB_SHARE`] leave open.
@@ -116,7 +116,7 @@ fn an_opening_takes_the_same_of_any_cells() {
 fn a_cell_an_opening_empties_tells_how_it_left() {
     let [_, mut wall] = walls();
     let taken = burst(&wall, 0.2, SHELL);
-    let cuts = cut(&wall.kind, &mut wall.live, None, &taken, &mut []);
+    let cuts = cut(&wall.kind, &mut wall.live, None, &taken, &mut [], &mut []);
     let speed = cuts.holes[0].1.speed;
     let judge = Judge::Answer {
         gone: None,
@@ -143,28 +143,49 @@ fn a_cell_an_opening_empties_tells_how_it_left() {
 }
 
 /// A FACE WHOSE BACK HOLDS LOSES WHAT A BURST CRUSHED OF IT, AND NO MORE: a pit of that volume, seen and
-/// passed through, closed by the wall behind; spread too thin for one, it cuts nothing and wears the
-/// chunks instead. A burst on a tree or a thick wall shows by it alone. Mutants: nothing cut where nothing
-/// leaves the back; a pit through the wall; a whole wall scoured by a far burst; a pit's matter worn off
-/// its chunk a second time.
-/// Fixture: 2 l crushed by a ring of fragments too light to push a unit out, about a blast too weak to.
+/// passed through, closed by the wall behind; what lies beside it, or is spread too thin for one, wears
+/// the chunks instead. A burst on a tree or a thick wall shows by it alone. Mutants: nothing cut where
+/// nothing leaves the back; a pit through the wall; a whole wall scoured by a far burst; a pit's matter
+/// worn off its chunk a second time; a face's blast settled whole by where its middle lies.
+/// Fixture: 2 l crushed by a ring of fragments too light to push a unit out and 1 l by a ring of the
+/// blast's rays, too weak to.
 #[test]
 fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
     const CRUSHED: f32 = 2e-3;
     const FRAGMENTS: usize = 64;
-    for (ring, pits) in [(0.03, true), (0.9, false)] {
+    for (ring, rays, pit) in [
+        (0.03, 0.05, 1.5 * CRUSHED),
+        (0.03, 0.9, CRUSHED),
+        (0.9, 0.9, 0.0),
+    ] {
         let [mut wall, _] = walls();
         let kind = wall.kind.clone();
         let layout = &kind.layout;
         let mut taken = burst(&wall, 0.2, 1e3);
+        let on_ring = |k: usize, ring: f32| {
+            let turn = k as f32 / FRAGMENTS as f32 * 2.0 * PI;
+            let at = PLACE + Vec3::new(turn.cos(), turn.sin(), 0.0) * ring;
+            let inside = at + Vec3::Z * BEHIND_M;
+            let chunk = (layout.blocks.iter())
+                .position(|block| block.outside(inside) == 0.0)
+                .expect("the ring is on the wall");
+            (chunk, at)
+        };
+        taken.blast.extend((0..FRAGMENTS).map(|k| {
+            let (chunk, at) = on_ring(k, rays);
+            let hit = RayHit {
+                at,
+                normal: Vec3::NEG_Z,
+                impulse: Vec3::Z / FRAGMENTS as f32,
+                peak: Vec3::Z,
+                crushed: 0.5 * CRUSHED / FRAGMENTS as f32,
+            };
+            (chunk, hit)
+        }));
+        taken.bursts[0].blast = 0..taken.blast.len();
         taken.field = (0..FRAGMENTS)
             .map(|k| {
-                let turn = k as f32 / FRAGMENTS as f32 * 2.0 * PI;
-                let at = PLACE + Vec3::new(turn.cos(), turn.sin(), 0.0) * ring;
-                let inside = at + Vec3::Z * BEHIND_M;
-                let chunk = (layout.blocks.iter())
-                    .position(|block| block.outside(inside) == 0.0)
-                    .expect("the ring is on the wall");
+                let (chunk, at) = on_ring(k, ring);
                 let energy = CRUSHED * layout.materials[chunk].crush / FRAGMENTS as f32;
                 (chunk, at, energy, Vec3::Z / FRAGMENTS as f32)
             })
@@ -173,16 +194,55 @@ fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
         let pool = |live: &Live| live.state.pool.iter().sum::<f32>();
         let before = pool(&wall.live);
         let mut loads = Load::field(&taken.field, |c| layout.materials[c].crush);
-        let cuts = cut(&kind, &mut wall.live, None, &taken, &mut loads);
+        let mut blast = taken.blast.clone();
+        let cuts = cut(&kind, &mut wall.live, None, &taken, &mut loads, &mut blast);
         let cut_out = before - pool(&wall.live);
+        loads.extend(Load::blast(&blast));
         let worn: f32 = loads.iter().map(|load| load.crushed).sum();
-        assert_eq!(!cuts.holes.is_empty(), pits, "a ring of {ring} m");
+        assert_eq!(!cuts.holes.is_empty(), pit > 0.0, "a ring of {ring} m");
         assert!(cuts.dusted.is_empty() && cuts.holes.iter().all(|(_, hole)| hole.back == 0));
-        let expected = if pits { (CRUSHED, 0.0) } else { (0.0, CRUSHED) };
-        assert!(
-            (cut_out - expected.0).abs() < 0.05 * CRUSHED,
-            "{cut_out} m³"
-        );
-        assert!((worn - expected.1).abs() < 0.05 * CRUSHED, "{worn} m³");
+        assert!((cut_out - pit).abs() < 0.05 * CRUSHED, "{cut_out} m³");
+        let beside = 1.5 * CRUSHED - pit;
+        assert!((worn - beside).abs() < 0.05 * CRUSHED, "{worn} m³");
+    }
+}
+
+/// A PIT SHIELDS NOTHING: a shell that bursts before an earlier one's pit opens the thinner wall there as
+/// wide as it opens a whole one, also where the pit's floor reads a hair off the wall's own face, as a
+/// turned wall's does. Mutant: a pit's floor taken for a face of its own, or for none.
+#[test]
+fn a_shell_opens_a_pitted_wall_like_a_whole_one() {
+    let opened = |pit: Option<Cut>, tilt: f32| {
+        let [mut wall, _] = walls();
+        for c in (0..wall.live.holes.len()).filter(|_| pit.is_some()) {
+            let hole = pit.and_then(|pit| pit.hole(wall.kind.baked_centroid(c)));
+            wall.live.holes[c].extend(hole);
+        }
+        let mut taken = burst(&wall, 0.2, SHELL);
+        let floor = PLACE.z + 2.0 * BEHIND_M;
+        for (_, hit) in taken.blast.iter_mut().filter(|(_, hit)| hit.at.z > floor) {
+            hit.normal = (hit.normal + Vec3::X * tilt).normalize();
+        }
+        let cuts = cut(&wall.kind, &mut wall.live, None, &taken, &mut [], &mut []);
+        (cuts.holes.iter().map(|(_, hole)| hole.back).max()).unwrap_or(0)
+    };
+    let whole = opened(None, 0.0);
+    assert!(whole > 0);
+    for wide in [0.1, 0.26] {
+        let pit = Cut {
+            from: PLACE,
+            to: PLACE + Vec3::Z * 0.05,
+            front: wide,
+            back: 0.0,
+            speed: 0.0,
+            burst: true,
+        };
+        for tilt in [0.0, 1e-4] {
+            let pitted = opened(Some(pit), tilt);
+            assert!(
+                f32::from(pitted) > 0.9 * f32::from(whole),
+                "{pitted} mm behind a pit {wide} m wide, {whole} mm through the whole wall"
+            );
+        }
     }
 }

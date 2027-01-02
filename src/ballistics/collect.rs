@@ -3590,7 +3590,8 @@ mod tests {
         let slab = Collider::cuboid(2.0, 2.0, 0.5);
         let hole = crate::construction::hole::Hole {
             from: [0, 0, -250],
-            to: [0, 0, 250],
+            way: [0, 0, i16::MAX],
+            long: 500,
             front: 200,
             back: 200,
             speed: 0,

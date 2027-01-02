@@ -615,7 +615,8 @@ fn a_chunk_that_draws_no_wood_shows_no_hole() {
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![Hole {
         from: [-250, 0, 0],
-        to: [250, 0, 0],
+        way: [i16::MAX, 0, 0],
+        long: 500,
         front: 60,
         back: 60,
         speed: 0,
@@ -637,9 +638,10 @@ fn a_chunk_that_draws_no_wood_shows_no_hole() {
 #[test]
 fn a_hole_in_a_tree_opens_in_its_bark() {
     let kind = stem();
-    let hole = |from, to, back, burst| Hole {
+    let hole = |from, way: [i16; 3], long, back, burst| Hole {
         from,
-        to,
+        way: way.map(|part| part * i16::MAX),
+        long,
         front: 60,
         back,
         speed: 0,
@@ -650,11 +652,11 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
     // whose centroid is (0.25, 1, 0). A round's goes on past a face by its radius, 6 cm.
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![
-        hole([-250, 0, 100], [250, 0, 100], 60, false),
-        hole([-250, 0, 0], [50, 0, 0], 0, false),
-        hole([0, 0, 500], [0, 0, -500], 60, true),
+        hole([-250, 0, 100], [1, 0, 0], 500, 60, false),
+        hole([-250, 0, 0], [1, 0, 0], 300, 0, false),
+        hole([0, 0, 500], [0, 0, -1], 1000, 60, true),
     ];
-    holes[1] = vec![hole([-250, 0, 100], [250, 0, 100], 60, false)];
+    holes[1] = vec![hole([-250, 0, 100], [1, 0, 0], 500, 60, false)];
     let ends = [
         [Vec3::new(-0.6, 1.0, 0.1), Vec3::new(0.06, 1.0, 0.1)],
         [Vec3::new(-0.6, 1.0, 0.0), Vec3::new(-0.2, 1.0, 0.0)],

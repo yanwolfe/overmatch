@@ -7,17 +7,17 @@
 //!   crossed, and its push may throw out the back. What a round leaves at the face alone (a skid, a
 //!   carrier it sheds) crushes a pit as deep as wide (ASSUMED) along its push ([`Pit`]).
 //! - **A burst** ([`Burst`]) pushes each plane face it sees with the blast and the casing that stop on
-//!   it, about the middle of the push that reaches the back. Where the back holds, the face keeps a pit
-//!   of what they crushed. One inside a wall pushes its own cavity apart, toward the nearest free face
-//!   and the one behind it.
+//!   it, in an earlier pit as deep under it as its floor lies, about the middle of the push that reaches
+//!   the back. Where the back holds, the face keeps a pit of what they crushed. One inside a wall pushes
+//!   its own cavity apart, toward the nearest free face and the one behind it.
 //! - **The back** ([`back`]) is the first face along the push that no touching chunk covers. Other
 //!   matter there, or the ground, takes the push instead: nothing leaves into it.
 //! - **The pool** of every chunk of that wall gives what the solid takes of it that no earlier hole
 //!   took; what leaves takes its push off the loads in the opening.
 //!
-//! SIMPLIFIED: an earlier hole thins no wall for a later push, what pushes a hole's own wall opens no
-//! more of it, a round whose way through a wall falls into two ticks opens it by its last part alone,
-//! and the weight on the beds is the untouched building's. ASSUMED: the air takes no time from the
+//! SIMPLIFIED: what an earlier hole took still counts to the weight a later push throws, a blast on a
+//! hole's sides opens no more of it, a round whose way through a wall falls into two ticks opens it by
+//! its last part alone, and the weight on the beds is the untouched building's. ASSUMED: the air takes no time from the
 //! burst to the wall and nothing slows a fragment on its way; in a wall's width both are under what
 //! the push needs to reach the back.
 
@@ -96,14 +96,15 @@ pub(crate) struct Cuts {
 }
 
 /// Cut what `taken` opens in `live`, of `kind`, whose chunks' beds the building's own weight presses
-/// by `beds`, Pa (`None` for a moving group, which carries nothing), and take what left off `loads`,
-/// the same deposits' loads.
+/// by `beds`, Pa (`None` for a moving group, which carries nothing), and take what left off the same
+/// deposits' `loads` and `blast`.
 pub(super) fn cut(
     kind: &ConstructionKind,
     live: &mut Live,
     beds: Option<&[f32]>,
     taken: &Taken,
     loads: &mut [Load],
+    blast: &mut [(usize, RayHit)],
 ) -> Cuts {
     let owner = Owner { kind, live, beds };
     let opened: Vec<Opened> = (taken.pits.iter())
@@ -118,14 +119,14 @@ pub(super) fn cut(
         .collect();
     let mut cuts = Cuts::default();
     for opened in &opened {
-        let solid = opened.cut.solid();
         let Some(&seed) = opened.seeds.first() else {
             continue; // No chunk is pushed within it.
         };
         let material = live.structure.chunks[seed].material;
-        let volume = take(kind, live, &material, opened, &solid, &mut cuts);
+        let volume = take(kind, live, &material, opened, &mut cuts);
         let mass = (volume - opened.crushed).max(0.0) * material.density;
-        thrown(loads, &solid, mass * opened.cut.speed);
+        let pushes = (loads.iter_mut().map(Pushed::load)).chain(blast.iter_mut().map(Pushed::ray));
+        thrown(pushes, &opened.cut, mass * opened.cut.speed);
     }
     cuts.worn.sort_unstable();
     cuts.worn.dedup();
@@ -142,6 +143,22 @@ fn touching<'a>(
     (state.incident(c).iter())
         .filter(move |&&j| !state.separated[j] && state.live(&structure.joints[j]))
         .filter_map(move |&j| structure.joints[j].across(c))
+}
+
+/// Those that hold `p` of chunk `c`, the chunks that touch it and those that touch these: behind a
+/// corner three meet at, no joint leads from the first to the last.
+fn holding<'a>(
+    kind: &'a ConstructionKind,
+    live: &'a Live,
+    c: usize,
+    p: Vec3,
+) -> impl Iterator<Item = usize> + 'a {
+    let (structure, state) = (&*live.structure, &live.state);
+    let near = move |c| touching(structure, state, c);
+    std::iter::once(c)
+        .chain(near(c))
+        .chain(near(c).flat_map(near))
+        .filter(move |&n| structure.block(n, &kind.layout.blocks).outside(p) == 0.0)
 }
 
 /// A wall's free back along a push.
@@ -182,10 +199,7 @@ pub(super) fn back(
         if grounded {
             return None;
         }
-        let behind = leaves + dir * BEHIND_M;
-        let next = touching(structure, state, c).find(|&n| {
-            !crossed.contains(&n) && structure.block(n, &kind.layout.blocks).outside(behind) == 0.0
-        });
+        let next = holding(kind, live, c, leaves + dir * BEHIND_M).find(|n| !crossed.contains(n));
         match next {
             None => return Some(Back { at: leaves, normal }),
             Some(n) if structure.chunks[n].material == material => crossed.push(n),
@@ -208,10 +222,11 @@ fn strokes<'a>(live: &'a Live, ways: &'a [Way]) -> impl Iterator<Item = &'a [Way
     })
 }
 
-/// What the blast's `hit` brings along unit `way`, its distance from the axis still to be told.
+/// What the blast's `hit` brings along unit `way`, its place in the wall still to be told.
 fn pulse(hit: &RayHit, way: Vec3) -> Arrival {
     Arrival {
         off: 0.0,
+        under: 0.0,
         push: hit.impulse.dot(way),
         at: 0.0,
         // DERIVED: the base of a triangular pulse of this impulse and peak.
@@ -234,10 +249,19 @@ struct Face {
 struct Push {
     chunk: usize,
     at: Vec3,
-    /// What came, its distance from the axis still to be told.
+    /// What came, its place in the wall still to be told.
     arrival: Arrival,
     /// The matter it crushes, m³.
     crushed: f32,
+}
+
+impl Push {
+    /// How far it lands from the axis through `from` along unit `into`, and how deep past `from`, m.
+    fn about(&self, from: Vec3, into: Vec3) -> (f32, f32) {
+        let to = self.at - from;
+        let under = to.dot(into);
+        ((to - into * under).length(), under.max(0.0))
+    }
 }
 
 struct Owner<'a> {
@@ -250,6 +274,22 @@ impl Owner<'_> {
     /// The pressure on the beds of chunk `c`, Pa.
     fn bedded(&self, c: usize) -> f32 {
         self.beds.map_or(0.0, |beds| beds[c])
+    }
+
+    /// The free face toward unit `out` that `at`, on chunk `c`, lies on, or under on the floor of an
+    /// earlier hole that begins there: its unit normal and its offset.
+    fn over(&self, c: usize, at: Vec3, out: Vec3) -> Option<(Vec3, f32)> {
+        let block = self.live.structure.block(c, &self.kind.layout.blocks);
+        let own = (block.planes.iter()).find(|(face, offset)| {
+            face.dot(out) > SAME_WAY_COS && (face.dot(at) - offset).abs() < SAME_PLACE_M
+        });
+        own.copied().or_else(|| {
+            let (centroid, over) = (self.kind.baked_centroid(c), at + out * BEHIND_M);
+            (self.live.holes[c].iter())
+                .map(|hole| hole.solid(centroid))
+                .find(|solid| solid.axis.as_vec3().dot(out) < -SAME_WAY_COS && solid.holds(over))
+                .map(|solid| (out, out.dot(solid.from.as_vec3())))
+        })
     }
 
     fn pit(&self, pit: &Pit) -> Option<Opened> {
@@ -301,11 +341,8 @@ impl Owner<'_> {
             _ => {
                 // It stopped in the wall, or came out of it, or into other matter behind.
                 let beyond = last.to + way * BEHIND_M;
-                let (structure, blocks) = (&self.live.structure, &self.kind.layout.blocks);
-                let inside = touching(structure, &self.live.state, last.chunk)
-                    .filter(|&n| structure.chunks[n].material == *material)
-                    .chain([last.chunk])
-                    .any(|c| structure.block(c, blocks).outside(beyond) == 0.0);
+                let inside = holding(self.kind, self.live, last.chunk, beyond)
+                    .any(|c| self.live.structure.chunks[c].material == *material);
                 (last.to, if inside { 0.0 } else { channel }, 0.0)
             }
         };
@@ -331,21 +368,20 @@ impl Owner<'_> {
         blast: &[(usize, RayHit)],
     ) -> Vec<Opened> {
         let chunks = &self.live.structure.chunks;
-        let own = |c: usize, normal| {
-            let planes = &self.kind.layout.blocks[c].planes;
-            planes.iter().any(|&(face, _)| face == normal)
-        };
         let (within, on): (Vec<&(usize, RayHit)>, Vec<_>) = (blast[burst.blast.clone()].iter())
             // A cone whose intercepted share is zero delivers nothing.
             .filter(|(_, hit)| hit.impulse != Vec3::ZERO)
             // A ray that starts in matter stops where it starts.
             .partition(|(_, hit)| hit.at == burst.at);
         let mut faces = self.cavity(burst.at, &within);
-        for (c, hit) in on.into_iter().filter(|(c, hit)| own(*c, hit.normal)) {
-            let (normal, material) = (hit.normal, chunks[*c].material);
+        for (c, hit) in on {
+            let Some((normal, offset)) = self.over(*c, hit.at, hit.normal) else {
+                continue; // On a hole's side.
+            };
+            let material = chunks[*c].material;
             let on = |face: &Face| {
                 face.normal.dot(normal) > SAME_WAY_COS
-                    && (normal.dot(hit.at) - face.offset).abs() < SAME_PLACE_M
+                    && (offset - face.offset).abs() < SAME_PLACE_M
                     && face.material == material
             };
             let push = Push {
@@ -358,7 +394,7 @@ impl Owner<'_> {
                 Some(face) => face.hits.push(push),
                 None => faces.push(Face {
                     normal,
-                    offset: normal.dot(hit.at),
+                    offset,
                     material,
                     bored: 0.0,
                     hits: vec![push],
@@ -367,9 +403,10 @@ impl Owner<'_> {
         }
         for &(c, at, energy, blow) in &field[burst.field.clone()] {
             let Some(face) = faces.iter_mut().find(|face| {
-                (face.normal.dot(at) - face.offset).abs() < SAME_PLACE_M
-                    && face.normal.dot(blow) < 0.0
+                face.normal.dot(blow) < 0.0
                     && face.material == chunks[c].material
+                    && (self.over(c, at, face.normal))
+                        .is_some_and(|(_, offset)| (offset - face.offset).abs() < SAME_PLACE_M)
             }) else {
                 continue; // On an edge, or where no blast reaches.
             };
@@ -377,6 +414,7 @@ impl Owner<'_> {
             let speed = 2.0 * energy / blow.length();
             let arrival = Arrival {
                 off: 0.0,
+                under: 0.0,
                 push: -face.normal.dot(blow),
                 at: at.distance(burst.at) / speed,
                 lasts: 0.0,
@@ -441,17 +479,19 @@ impl Owner<'_> {
         let Some(back) = back(self.kind, self.live, c, at, into) else {
             return pitted(face, foot);
         };
-        let deep = (back.at - at).dot(into);
+        let deep = (back.at - foot).dot(into);
         // The middle of what reaches the back: each push by its share of the stress under the foot.
         let (mut whole, mut middle) = (0.0, Vec3::ZERO);
         for hit in &face.hits {
-            let share = hit.arrival.push * hit.at.distance(foot).hypot(deep).powi(-3);
+            let (off, under) = hit.about(foot, into);
+            let through = deep - under;
+            let share = hit.arrival.push * through * off.hypot(through).powi(-3);
             whole += share;
-            middle += (hit.at - foot) * share;
+            middle += (hit.at - foot - into * under) * share;
         }
         let from = foot + middle / whole;
         for hit in &mut face.hits {
-            hit.arrival.off = hit.at.distance(from);
+            (hit.arrival.off, hit.arrival.under) = hit.about(from, into);
         }
         let wall = Wall {
             material: &face.material,
@@ -481,7 +521,7 @@ impl Owner<'_> {
 
 /// The chunks `face` was pushed on within `wide` of the axis of `cut`.
 fn pushed(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
-    let near = |hit: &&Push| hit.at.distance(cut.from) <= wide;
+    let near = |hit: &&Push| hit.about(cut.from, -face.normal).0 <= wide;
     let chunks: BTreeSet<usize> = (face.hits.iter().filter(near))
         .map(|hit| hit.chunk)
         .collect();
@@ -490,15 +530,17 @@ fn pushed(face: &Face, cut: &Cut, wide: f32) -> Vec<usize> {
 
 /// What a burst crushes of a `face` whose back holds, `foot` the burst's own place on it: a pit as wide
 /// as the even disc whose half falls in the same circle as half of what was crushed, and no deeper than
-/// wide (ASSUMED). What was crushed farther out wears the face where it lies.
+/// wide (ASSUMED), from as deep as what crushed it landed on the mean. What was crushed farther out wears
+/// the face where it lies.
 fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
+    let into = -face.normal;
     let crushed: f32 = face.hits.iter().map(|hit| hit.crushed).sum();
     if crushed <= 0.0 {
         return None;
     }
     let middle: Vec3 = (face.hits.iter().map(|hit| (hit.at - foot) * hit.crushed)).sum();
-    let from = foot + middle / crushed;
-    let off = |hit: &Push| hit.at.distance(from);
+    let from = foot + (middle / crushed).reject_from_normalized(into);
+    let off = |hit: &Push| hit.about(from, into).0;
     face.hits.sort_by(|a, b| off(a).total_cmp(&off(b)));
     let mut landed = 0.0;
     let half = (face.hits.iter())
@@ -508,15 +550,18 @@ fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
         })
         .expect("what was crushed holds its own half");
     let wide = (SQRT_2 * off(half)).max((crushed / PI).cbrt());
-    let within = |hit: &&Push| off(hit) <= wide;
-    let crushed: f32 = (face.hits.iter().filter(within).map(|hit| hit.crushed)).sum();
+    let (mut crushed, mut under) = (0.0, 0.0);
+    for hit in face.hits.iter().filter(|hit| off(hit) <= wide) {
+        crushed += hit.crushed;
+        under += hit.crushed * hit.about(from, into).1;
+    }
     let deep = crushed / (PI * wide * wide);
     if deep < LEAST_PIT_M {
         return None;
     }
     let cut = Cut {
         from,
-        to: from - face.normal * deep,
+        to: from + into * (under / crushed + deep),
         front: wide,
         back: 0.0,
         speed: 0.0,
@@ -529,14 +574,13 @@ fn pitted(mut face: Face, foot: Vec3) -> Option<Opened> {
     })
 }
 
-/// Take `solid`, what `opened` cuts, out of the chunks of its wall, of `material`, that it reaches from
+/// Take what `opened` cuts out of the chunks of its wall, of `material`, that it reaches from
 /// its seeds. Returns the volume it took, m³.
 fn take(
     kind: &ConstructionKind,
     live: &mut Live,
     material: &Material,
     opened: &Opened,
-    solid: &Solid,
     cuts: &mut Cuts,
 ) -> f32 {
     let Live {
@@ -555,6 +599,9 @@ fn take(
             continue; // Gone with an earlier opening, or held whole by the soil.
         }
         let centroid = kind.baked_centroid(c);
+        let hole = (opened.cut.hole(centroid)).expect("one that rounds to nothing was dropped");
+        // What every peer reads back of it, so the pool and the hole say the same.
+        let solid = hole.solid(centroid);
         let before: Vec<Solid> = holes[c].iter().map(|hole| hole.solid(centroid)).collect();
         let volume = solid.takes(structure.block(c, &kind.layout.blocks), &before);
         if volume <= 0.0 {
@@ -577,34 +624,76 @@ fn take(
                 .push((c, solid.axis.as_vec3() * opened.cut.speed));
             continue;
         }
-        match opened.cut.hole(centroid) {
-            Some(hole) if holes[c].len() < HOLES_PER_CHUNK => {
-                holes[c].push(hole);
-                cuts.holes.push((c, hole));
-            }
-            _ => cuts.worn.push(c),
+        if holes[c].len() < HOLES_PER_CHUNK {
+            holes[c].push(hole);
+            cuts.holes.push((c, hole));
+        } else {
+            cuts.worn.push(c);
         }
     }
     taken
 }
 
-/// Take what left through `solid` with `momentum`, N·s, off the blows of the loads that lie in it, each
-/// by its share; what those loads would crush there is gone with it.
-fn thrown(loads: &mut [Load], solid: &Solid, momentum: f32) {
-    let axis = solid.axis.as_vec3();
-    let mut inside: Vec<&mut Load> = (loads.iter_mut())
-        .filter(|load| solid.holds(load.at))
-        .collect();
-    let came: f32 = inside.iter().map(|load| load.blow.dot(axis)).sum();
-    let kept = if came > 0.0 {
-        (1.0 - momentum / came).max(0.0)
-    } else {
-        1.0
-    };
-    for load in &mut inside {
-        load.crushed = 0.0;
-        load.blow *= kept;
-        load.peak = load.peak.map(|peak| peak * kept);
+/// One deposit's push on the owner, and what it crushes there.
+struct Pushed<'a> {
+    at: Vec3,
+    crushed: &'a mut f32,
+    blow: &'a mut Vec3,
+    peak: Option<&'a mut Vec3>,
+}
+
+impl<'a> Pushed<'a> {
+    fn load(load: &'a mut Load) -> Self {
+        Self {
+            at: load.at,
+            crushed: &mut load.crushed,
+            blow: &mut load.blow,
+            peak: load.peak.as_mut(),
+        }
+    }
+
+    fn ray((_, hit): &'a mut (usize, RayHit)) -> Self {
+        Self {
+            at: hit.at,
+            crushed: &mut hit.crushed,
+            blow: &mut hit.impulse,
+            peak: Some(&mut hit.peak),
+        }
+    }
+}
+
+/// Take what left through `cut` with `momentum`, N·s, off the `pushes` that gave it: those in it first,
+/// whose crushing is gone with what they met, then those beside it on the wall a burst pushed, each by
+/// its share.
+fn thrown<'a>(pushes: impl Iterator<Item = Pushed<'a>>, cut: &Cut, mut momentum: f32) {
+    let solid = cut.solid();
+    let (from, axis) = (cut.from, solid.axis.as_vec3());
+    let wall = -SAME_PLACE_M..(cut.to - from).dot(axis);
+    let (mut inside, mut beside) = (Vec::new(), Vec::new());
+    for push in pushes {
+        if solid.holds(push.at) {
+            *push.crushed = 0.0;
+            inside.push(push);
+        } else if cut.burst
+            && wall.contains(&(push.at - from).dot(axis))
+            && push.blow.dot(axis) > 0.0
+        {
+            beside.push(push);
+        }
+    }
+    for pushes in [&mut inside, &mut beside] {
+        let came: f32 = pushes.iter().map(|push| push.blow.dot(axis)).sum();
+        if came <= 0.0 {
+            continue;
+        }
+        let kept = (1.0 - momentum / came).max(0.0);
+        momentum = (momentum - came).max(0.0);
+        for push in pushes {
+            *push.blow *= kept;
+            if let Some(peak) = &mut push.peak {
+                **peak *= kept;
+            }
+        }
     }
 }
 

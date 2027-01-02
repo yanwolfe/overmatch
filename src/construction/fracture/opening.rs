@@ -14,13 +14,14 @@
 //!   above presses: over a depth `D` it leaves at `v² ≥ 2(μ s D + 2 G_II) / (ρ h)`, `s` the pressure
 //!   on the beds, `h` a course, `G_II` the seam's shear fracture energy. DERIVED: the sliding work
 //!   `μ s D² w` of two beds whose contact shrinks as the unit leaves, and `2 G_II D w`, against
-//!   `½ ρ D h w v²`. Matter of no units has no beds.
+//!   `½ ρ D h w v²`. Matter of no units has no beds: what leaves it carries at least the energy that
+//!   parts its rim ([`Wall::parting`]).
 //! - **Shape** (ASSUMED): from the front radius it widens at 45° to the back, flatter where the wall
 //!   is too thin for that ([`flare`]).
 //!
 //! SIMPLIFIED: units that leave together do not rub on each other, so each pays for its own beds
-//! alone; the wall is as wide as its push, so an edge near by changes what an opening takes, not its
-//! radii.
+//! alone; wood parts at its seam's energy every way, the fibres its rim cuts included; the wall is as
+//! wide as its push, so an edge near by changes what an opening takes, not its radii.
 
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
@@ -62,6 +63,8 @@ pub(crate) struct Stroke {
 pub(crate) struct Arrival {
     /// Its distance from the opening's axis, m.
     pub off: f32,
+    /// How deep under the wall's face it lands, m: on the floor of an earlier pit.
+    pub under: f32,
     /// Its impulse into the wall, N·s.
     pub push: f32,
     /// When it lands, s, and how long it lasts from then, s.
@@ -144,10 +147,22 @@ impl Wall<'_> {
         })
     }
 
-    /// The widest opening whose outermost matter still beats its beds. `loose` is each ring that let
-    /// go with the push that reached it since, N·s, from the axis out without a gap; the front radius
-    /// is `front`, or the back's where that is less; `given` the push what leaves must take, by the
-    /// opening's radii; `nose` the fastest it may go.
+    /// The energy that parts matter of no units round an opening of these radii, J: its rim, through the
+    /// wall, at the seam's own fracture energy. Units pay theirs at their beds ([`Self::held`]).
+    fn parting(&self, front: f32, back: f32) -> f32 {
+        if self.material.units.is_some() {
+            return 0.0;
+        }
+        let widens = flare(front, back, self.thickness);
+        let rim = PI * (front + back) * widens.hypot(back - front)
+            + 2.0 * PI * front * (self.thickness - widens);
+        self.material.seam.fracture_energy * rim
+    }
+
+    /// The widest opening whose outermost matter still beats its beds, and whose whole matter its rim.
+    /// `loose` is each ring that let go with the push that reached it since, N·s, from the axis out
+    /// without a gap; the front radius is `front`, or the back's where that is less; `given` the push
+    /// what leaves must take, by the opening's radii; `nose` the fastest it may go.
     fn widest(
         &self,
         loose: &[(Ring, f32)],
@@ -161,16 +176,19 @@ impl Wall<'_> {
             let front = front.min(back);
             let reached: f32 = taken.iter().map(|(_, push)| push).sum();
             let more = (given(front, back) / reached).max(1.0);
-            let (mut mass, mut momentum, mut edge) = (0.0, 0.0, (0.0, 0.0));
+            let (mut mass, mut momentum, mut energy, mut edge) = (0.0, 0.0, 0.0, (0.0, 0.0));
             for &(ring, push) in taken {
                 let depth = self.depth(front, back, ring.middle);
                 let weight = self.material.density * ring.area * depth;
                 let speed = (push * more / weight).min(nose);
                 mass += weight;
                 momentum += weight * speed;
+                energy += weight * speed * speed / 2.0;
                 edge = (speed, depth);
             }
-            (edge.0 > 0.0 && edge.0 >= self.held(edge.1)).then(|| Opening {
+            let leaves =
+                edge.0 > 0.0 && edge.0 >= self.held(edge.1) && energy >= self.parting(front, back);
+            leaves.then(|| Opening {
                 front,
                 back,
                 speed: momentum / mass,
@@ -246,10 +264,12 @@ pub(crate) fn by_nose(wall: &Wall, way: &[Stroke], cos: f32, channel: f32) -> Op
     })
 }
 
-/// Arrivals at one distance from the axis, gathered: their push and its first two moments in time.
+/// Arrivals at one distance from the axis, gathered: their push, its mean place and its first two
+/// moments in time.
 #[derive(Clone, Copy, Debug, Default)]
 struct Bin {
     off: f32,
+    under: f32,
     push: f32,
     at: f64,
     spread: f64,
@@ -274,6 +294,7 @@ pub(crate) fn by_burst(wall: &Wall, arrivals: &[Arrival]) -> Option<Opening> {
         let (push, lasts) = (f64::from(arrival.push), f64::from(arrival.lasts));
         let middle = f64::from(arrival.at) + lasts / 2.0;
         bin.off += arrival.push * arrival.off;
+        bin.under += arrival.push * arrival.under;
         bin.push += arrival.push;
         bin.at += push * middle;
         // DERIVED: a triangular pulse's variance is its base squared over 24.
@@ -282,8 +303,10 @@ pub(crate) fn by_burst(wall: &Wall, arrivals: &[Arrival]) -> Option<Opening> {
     bins.retain(|bin| bin.push > 0.0);
     for bin in &mut bins {
         bin.off /= bin.push;
+        bin.under /= bin.push;
     }
     let whole: f32 = bins.iter().map(|bin| bin.push).sum();
+    let under = bins.iter().map(|bin| bin.push * bin.under).sum::<f32>() / whole;
     let mut within = 0.0;
     let half = bins.iter().find(|bin| {
         within += bin.push;
@@ -294,12 +317,12 @@ pub(crate) fn by_burst(wall: &Wall, arrivals: &[Arrival]) -> Option<Opening> {
     let reached = |r: f32| {
         let (mut push, mut at, mut spread) = (0.0_f64, 0.0, 0.0);
         for bin in &bins {
+            let through = thickness - bin.under;
             // The mean over the circle the bin's arrivals lie on, by its two-point Gauss rule.
             for cos in [FRAC_1_SQRT_2, -FRAC_1_SQRT_2] {
-                let far = (thickness * thickness + r * r + bin.off * bin.off
-                    - 2.0 * r * bin.off * cos)
+                let far = (through * through + r * r + bin.off * bin.off - 2.0 * r * bin.off * cos)
                     .sqrt();
-                let share = f64::from(thickness / (4.0 * PI * far.powi(3)));
+                let share = f64::from(through / (4.0 * PI * far.powi(3)));
                 let late = f64::from(far / wave);
                 push += share * f64::from(bin.push);
                 at += share * (bin.at + late * f64::from(bin.push));
@@ -319,7 +342,7 @@ pub(crate) fn by_burst(wall: &Wall, arrivals: &[Arrival]) -> Option<Opening> {
     let loose: Vec<(Ring, f32)> = (wall.rings(0.0, ran.min(freed)))
         .map_while(|ring| {
             let (push, lasts) = reached(ring.middle);
-            (2.0 * push >= strength * lasts && ring.middle.hypot(thickness) <= ran)
+            (2.0 * push >= strength * lasts && ring.middle.hypot(thickness - under) <= ran)
                 .then_some((ring, push * ring.area))
         })
         .collect();
@@ -378,6 +401,7 @@ mod tests {
                 let angle = (35.0 + 20.0 * (k as f32 + 0.5) / RAYS as f32).to_radians();
                 Arrival {
                     off: off * angle.tan(),
+                    under: 0.0,
                     push: push / RAYS as f32,
                     at: off / angle.cos() / 800.0,
                     lasts: 0.0,
@@ -424,7 +448,7 @@ mod tests {
         assert_eq!(pressed[6], [0.0; 2], "nothing slides out from under that");
     }
 
-    /// Only matter laid of units has beds: what presses wood changes nothing, and it opens.
+    /// Only matter laid of units has beds: what presses wood changes nothing, and a shot opens it.
     #[test]
     fn matter_of_no_units_has_no_beds() {
         let wood = wood();
@@ -434,6 +458,33 @@ mod tests {
         };
         assert!(under(0.0).is_some());
         assert_eq!(under(0.0), under(1e6));
+    }
+
+    /// WHAT LEAVES MATTER OF NO UNITS PAYS FOR PARTING IT: a far burst that could only creep a stack of
+    /// logs apart opens nothing in it, and a near one does. Mutant: matter without beds leaves for free.
+    /// Fixture: a stack a metre thick, pushed evenly on a disc of a metre's radius.
+    #[test]
+    fn a_push_too_weak_to_part_loose_matter_opens_nothing() {
+        const RAYS: usize = 200;
+        let logs = Material::shipped("Cordwood", SurfaceFrame::Upright);
+        let pushed = |push: f32, material: &Material| {
+            let arrivals: Vec<Arrival> = (0..RAYS)
+                .map(|k| Arrival {
+                    off: ((k as f32 + 0.5) / RAYS as f32).sqrt(),
+                    under: 0.0,
+                    push: push / RAYS as f32,
+                    at: 0.0,
+                    lasts: 1e-3,
+                })
+                .collect();
+            by_burst(&wall(material, 1.0, 0.0), &arrivals)
+        };
+        let mut unheld = logs;
+        unheld.seam.fracture_energy = 0.0;
+        let creeps = pushed(100.0, &unheld).expect("fixture: its strength alone does not hold it");
+        assert!(creeps.speed < 0.2, "fixture: {creeps:?}");
+        assert_eq!(pushed(100.0, &logs), None);
+        assert!(pushed(1000.0, &logs).is_some());
     }
 
     #[test]

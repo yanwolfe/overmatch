@@ -3369,7 +3369,8 @@ pub(crate) mod tests {
 
         let round = Hole {
             from: [-120, 40, 0],
-            to: [-120, 40, 250],
+            way: [0, 0, i16::MAX],
+            long: 250,
             front: 60,
             back: 160,
             speed: 12,
@@ -3377,7 +3378,8 @@ pub(crate) mod tests {
         };
         let burst = Hole {
             from: [300, -5, 125],
-            to: [300, -5, -125],
+            way: [0, 0, -i16::MAX],
+            long: 250,
             front: 210,
             back: 210,
             speed: 9,
@@ -3618,7 +3620,8 @@ pub(crate) mod tests {
         let mut holes = ShownHoles(vec![Vec::new(); kind.layout.chunks.len()]);
         holes.0[chunks.start].push(Hole {
             from: [0, -60, 0],
-            to: [0, 60, 0],
+            way: [0, i16::MAX, 0],
+            long: 120,
             front: 100,
             back: 100,
             speed: 0,
@@ -3720,7 +3723,8 @@ pub(crate) mod tests {
         shape.fate[plain] = Fate::Fallen;
         let hole = Hole {
             from: [0, -60, 0],
-            to: [0, 60, 0],
+            way: [0, i16::MAX, 0],
+            long: 120,
             front: 40,
             back: 40,
             speed: 0,
@@ -3876,7 +3880,8 @@ pub(crate) mod tests {
         let mut holes = ShownHoles(vec![Vec::new(); kind.layout.chunks.len()]);
         holes.0[holed].push(Hole {
             from: [0, -60, 0],
-            to: [0, 60, 0],
+            way: [0, i16::MAX, 0],
+            long: 120,
             front: 40,
             back: 40,
             speed: 0,
