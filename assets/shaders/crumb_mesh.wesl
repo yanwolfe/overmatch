@@ -1,24 +1,15 @@
-// The vertex stage of small rubble (`construction::view::crumbs::draw`): each box of the batch
-// placed by its record, then the shared stage (`placed_mesh.wesl`). A batch carries normals and a
-// white colour, no tangent.
+// The vertex stage of small rubble (`construction::view::crumbs::draw`): each slot of the batch drawn
+// as its record's form, placed by that record, then the shared stage (`placed_mesh.wesl`). What the
+// batch's mesh carries is which record and which of a form's corners a vertex is; its position, normal
+// and UVs only declare what this stage writes.
 
-import constants::MATERIAL_BIND_GROUP;
+import super::crumb_table::{FORM_CORNERS, crumb_forms, crumb_table};
 import super::placed_mesh::placed_vertex;
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::prepass::io::{Vertex, VertexOutput, decompress_vertex};
 @else
 import bevy_pbr::render::forward_io::{Vertex, VertexOutput, decompress_vertex};
-
-// One crumb, as `Drawn` writes it. All zero is no crumb: its box is one point.
-struct Crumb {
-    at: vec3<f32>,
-    turn: u32,
-    half_size: vec3<f32>,
-    colour: u32,
-}
-
-@group(MATERIAL_BIND_GROUP) @binding(100) var<storage, read> crumb_table: array<Crumb>;
 
 // `v` turned by the unit quaternion `q`.
 fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -34,22 +25,31 @@ fn turn_of(packed: u32) -> vec4<f32> {
     return vec4(0.0, 0.0, 0.0, 1.0);
 }
 
+// `slot`: the record in its low half, the form's corner in its high one.
 @vertex
-fn vertex(vertex_in: Vertex, @location(15) record: u32) -> VertexOutput {
+fn vertex(vertex_in: Vertex, @location(15) slot: u32) -> VertexOutput {
     var vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
+    let record = slot & 0xffffu;
     let crumb = crumb_table[record];
+    let corner = crumb_forms[crumb.form * FORM_CORNERS + (slot >> 16u)];
     let turn = turn_of(crumb.turn);
-    vertex.position = crumb.at + turned(turn, vertex.position * crumb.half_size);
+    let own = corner[0].xyz * crumb.half_size;
+    vertex.position = crumb.at + turned(turn, own);
 
 @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
 @if(VERTEX_NORMALS) {
-    // A normal scales by the inverse of its box's sides; an empty record has none to divide by.
-    vertex.normal = turned(turn, normalize(vertex.normal / max(crumb.half_size, vec3(1e-4))));
+    // A normal scales by the inverse of its box's sides; an empty record has none to divide by, and a
+    // triangle of no size no normal.
+    vertex.normal = turned(turn, normalize(corner[1].xyz / max(crumb.half_size, vec3(1e-4)) + vec3(0.0, 1e-9, 0.0)));
 }
 }
 
-@if(VERTEX_COLORS) {
-    vertex.color *= vec4(unpack4x8unorm(crumb.colour).rgb, 1.0);
+    // For the fragment: its place on the crumb, m, and the record with whether its face is broken.
+@if(VERTEX_UVS_A) {
+    vertex.uv = own.xy;
+}
+@if(VERTEX_UVS_B) {
+    vertex.uv_b = vec2(own.z, f32(2u * record) + corner[0].w);
 }
 
     return placed_vertex(vertex, vertex_in.instance_index);

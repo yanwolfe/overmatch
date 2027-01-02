@@ -40,7 +40,7 @@ pub(super) struct Clump {
 /// What comes out of a crushed chunk larger than a brick.
 #[derive(Default)]
 pub(super) struct Parts {
-    /// Each half-size piece, by its place among the chunk's.
+    /// Each half-size piece, by its place among the chunk's, the farthest from a press first.
     pub(super) halves: Vec<(usize, Solid)>,
     pub(super) clumps: Vec<Clump>,
 }
@@ -50,7 +50,7 @@ pub(super) struct Parts {
 struct Brick {
     low: Vec3,
     high: Vec3,
-    /// The half of the chunk it is nearest.
+    /// The half-size piece it lies in.
     part: Option<usize>,
 }
 
@@ -160,7 +160,7 @@ fn bricks(kind: &ConstructionKind, c: usize, matter: &Matter, rng: &mut ViewRng)
                     bricks.push(Brick {
                         low,
                         high,
-                        part: nearest(halves, middle),
+                        part: holds(halves, middle),
                     });
                 }
             }
@@ -195,13 +195,10 @@ fn cut(
     (far - near > WAFER_M).then_some((low, high, axis))
 }
 
-/// The one of `halves` that `at` lies in, or nearest to.
-fn nearest(halves: &[Block], at: Vec3) -> Option<usize> {
-    let gap = |block: &Block| {
-        let gaps = block.planes.iter().map(|(n, o)| n.dot(at) - o);
-        gaps.fold(f32::NEG_INFINITY, f32::max)
-    };
-    (0..halves.len()).min_by(|&a, &b| gap(&halves[a]).total_cmp(&gap(&halves[b])))
+/// The one of `halves` that `at` lies in: they are trimmed, and the brick about them is in none.
+fn holds(halves: &[Block], at: Vec3) -> Option<usize> {
+    let inside = |block: &Block| (block.planes.iter()).all(|(n, o)| n.dot(at) < *o);
+    halves.iter().position(inside)
 }
 
 /// The mortar between two bricks, `joint` m of it, where they share a bed or a head.
@@ -218,8 +215,13 @@ fn mortar(a: &Brick, b: &Brick, joint: f32) -> Option<(Vec3, Vec3)> {
     Some((low, high))
 }
 
-/// `bricks` in the clumps a share of their joints still holds, each of one half of the chunk.
-fn clumps(wall: &Wall, bricks: &[Brick], matter: &Matter, rng: &mut ViewRng) -> Vec<Clump> {
+/// `bricks`, which are the brick of `m3`, in the clumps a share of their joints still holds.
+fn clumps(
+    wall: &Wall,
+    bricks: &[Brick],
+    mut m3: f32,
+    (matter, rng): (&Matter, &mut ViewRng),
+) -> Vec<Clump> {
     let most = matter.shed.clump_bricks as usize;
     // Per brick, its clump; per clump, its bricks and the mortar in it.
     let mut of: Vec<usize> = (0..bricks.len()).collect();
@@ -227,9 +229,6 @@ fn clumps(wall: &Wall, bricks: &[Brick], matter: &Matter, rng: &mut ViewRng) -> 
         of.iter().map(|&k| (vec![k], Vec::new())).collect();
     for a in 0..bricks.len() {
         for b in a + 1..bricks.len() {
-            if bricks[a].part != bricks[b].part {
-                continue;
-            }
             let Some(joint) = mortar(&bricks[a], &bricks[b], matter.bond.joint_m.0) else {
                 continue;
             };
@@ -263,6 +262,14 @@ fn clumps(wall: &Wall, bricks: &[Brick], matter: &Matter, rng: &mut ViewRng) -> 
                 bits: brick.chain(mortar).collect(),
                 solid: solid(wall, &boxes),
             }
+        })
+        // A brick is cut along its middle line, so those of a sliver may hold more than it did.
+        .filter(|clump| {
+            let holds = clump.solid.volume <= m3;
+            if holds {
+                m3 -= clump.solid.volume;
+            }
+            holds
         })
         .collect()
 }
@@ -316,19 +323,21 @@ fn solid(wall: &Wall, boxes: &[(Vec3, Vec3)]) -> Solid {
     )
 }
 
-/// What comes out of chunk `c`, which lay with its construction's frame at `frame`. `comes_to` is the
-/// height its rubble comes to at a plan point, and `pressed` how far a point is from what presses on it.
+/// What comes out of chunk `c`, which lay with its construction's frame at `frame`: `most` halves at the
+/// most. `comes_to` is the height its rubble comes to at a plan point, and `spares` how far a point is from
+/// what presses on the chunk, `None` under it.
 ///
 /// Rubble takes its `bulking` over the chunk's room as its surface has it, and `loose_bulking` at most:
-/// so the halves, the least pressed first, may stand over that surface by the difference alone, but for
-/// one. The rest of the chunk goes to clumps. What the surface covers is not made.
+/// so the halves no press is on, the farthest from one first, may stand over that surface by the
+/// difference alone, but for one. The rest of the chunk goes to clumps. What the surface covers is not
+/// made.
 pub(super) fn parts(
     kind: &ConstructionKind,
-    c: usize,
+    (c, most): (usize, usize),
     (matter, rng): (&Matter, &mut ViewRng),
     frame: Isometry3d,
     comes_to: impl Fn(Vec2) -> f32,
-    pressed: impl Fn(Vec3) -> f32,
+    spares: impl Fn(Vec3) -> Option<f32>,
 ) -> Parts {
     // The share of a solid over the surface.
     let over = |solid: &Solid| {
@@ -338,50 +347,41 @@ pub(super) fn parts(
     };
     let volume = (kind.layout.blocks[c].matter(bevy::math::DVec3::ZERO)).volume as f32;
     let mut room = (matter.shed.loose_bulking - matter.units.rubble.bulking) * volume;
-    let mut halves: Vec<(usize, Solid)> = (kind.dressing().halves.of_chunk(c).iter())
+    let mut spared: Vec<(f32, usize, Solid)> = (kind.dressing().halves.of_chunk(c).iter())
         .map(Solid::of)
         .enumerate()
+        .filter_map(|(half, solid)| Some((spares(frame * solid.centre)?, half, solid)))
         .collect();
-    let far = |solid: &Solid| pressed(frame * solid.centre);
-    halves.sort_by(|(_, a), (_, b)| far(b).total_cmp(&far(a)));
-    let mut first = true;
-    halves.retain(|(_, half)| {
-        let stands = over(half) * half.volume;
-        let kept = stands > 0.0 && (first || stands <= room);
-        if kept {
-            (first, room) = (false, room - stands);
+    spared.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut halves: Vec<(usize, Solid)> = Vec::new();
+    for (_, half, solid) in spared {
+        let stands = over(&solid) * solid.volume;
+        if halves.len() < most && stands > 0.0 && (halves.is_empty() || stands <= room) {
+            room -= stands;
+            halves.push((half, solid));
         }
-        kept
-    });
+    }
     let stays = |part: Option<usize>| halves.iter().any(|&(half, _)| Some(half) == part);
     let bricks: Vec<Brick> = (bricks(kind, c, matter, rng).into_iter())
         .filter(|brick| !stays(brick.part))
         .collect();
-    let mut clumps = clumps(&Wall::of(kind, c), &bricks, matter, rng);
-    // A brick is cut along its middle line, so those of a sliver may hold more than it did.
-    let mut left = volume - halves.iter().map(|(_, half)| half.volume).sum::<f32>();
-    clumps.retain(|clump| {
-        let kept = clump.solid.volume <= left && over(&clump.solid) > 0.0;
-        if kept {
-            left -= clump.solid.volume;
-        }
-        kept
-    });
+    let left = volume - halves.iter().map(|(_, half)| half.volume).sum::<f32>();
+    let mut clumps = clumps(&Wall::of(kind, c), &bricks, left, (matter, rng));
+    clumps.retain(|clump| over(&clump.solid) > 0.0);
     Parts { halves, clumps }
 }
 
-/// The bricks half `part` of chunk `c` is laid of.
-pub(super) fn bricks_of(
+/// The clumps half `part` of chunk `c`, the brick of `m3`, comes apart into.
+pub(super) fn clumps_of(
     kind: &ConstructionKind,
-    c: usize,
-    part: usize,
+    (c, part): (usize, usize),
+    m3: f32,
     (matter, rng): (&Matter, &mut ViewRng),
-) -> Vec<Bit> {
-    let wall = Wall::of(kind, c);
-    (bricks(kind, c, matter, rng).iter())
+) -> Vec<Clump> {
+    let bricks: Vec<Brick> = (bricks(kind, c, matter, rng).into_iter())
         .filter(|brick| brick.part == Some(part))
-        .map(|brick| wall.bit((brick.low, brick.high), true))
-        .collect()
+        .collect();
+    clumps(&Wall::of(kind, c), &bricks, m3, (matter, rng))
 }
 
 #[cfg(test)]
@@ -390,13 +390,14 @@ mod tests {
     use crate::construction::tests::shipped_kinds;
     use bevy::math::DVec3;
 
-    /// WHAT COMES OFF A CHUNK IS OF THAT CHUNK: no more of it than it held, every brick where one lay in
-    /// it and none where a half does, and no clump larger than the data says or heavier than its own
-    /// bricks. Mutants: the whole chunk's bricks kept beside its halves; a sliver's bricks not summed;
-    /// clumps joined past their most; a clump weighed by its box.
+    /// WHAT COMES OFF A CHUNK IS OF THAT CHUNK, AND NEARLY ALL OF IT: no more of it than it held, every brick
+    /// where one lay in it and none where a half does, and no clump larger than the data says or heavier
+    /// than its own bricks. Mutants: the whole chunk's bricks kept beside its halves; the bricks about a
+    /// trimmed half left out with its own; a sliver's bricks not summed; clumps joined past their most; a
+    /// clump weighed by its box.
     #[test]
     fn what_comes_off_a_chunk_is_of_that_chunk() {
-        let mut met = 0;
+        let (mut met, mut all) = (0, (0.0_f32, 0.0_f32));
         for kind in shipped_kinds() {
             for c in (0..kind.layout.blocks.len()).filter(|&c| kind.layout.laid_of_units(c)) {
                 let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
@@ -407,11 +408,11 @@ mod tests {
                 // Nothing of it is covered, and nothing presses on it.
                 let parts = parts(
                     kind,
-                    c,
+                    (c, usize::MAX),
                     (matter, &mut rng),
                     Isometry3d::IDENTITY,
                     |_| f32::NEG_INFINITY,
-                    |_| f32::INFINITY,
+                    |_| Some(f32::INFINITY),
                 );
                 let whole = &kind.layout.blocks[c];
                 let inside = |block: &Block, at: Vec3, by: f32| {
@@ -423,6 +424,7 @@ mod tests {
                 let clumps = parts.clumps.iter().map(|clump| clump.solid.volume);
                 let comes: f32 = halves.chain(clumps).sum();
                 assert!(comes <= holds, "chunk {c}: {comes} m³ of {holds}");
+                (all.0, all.1) = (all.0 + comes, all.1 + holds);
                 for clump in &parts.clumps {
                     let bricks = clump.bits.iter().filter(|bit| bit.brick);
                     let most = matter.shed.clump_bricks as usize;
@@ -444,5 +446,8 @@ mod tests {
             }
         }
         assert!(met > 1000, "fixture: {met} bricks met");
+        // Believable: a tenth to a quarter of a wall is mortar, and what is no brick by itself.
+        let share = all.0 / all.1;
+        assert!((0.6..1.0).contains(&share), "{share} of the walls");
     }
 }

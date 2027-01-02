@@ -1894,8 +1894,8 @@ fn present_record(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
                     let c = usize::from(c);
-                    let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
-                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
+                    let rises = rubble.raise(&breakage.crush(c, lay), level, tick);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), rises));
                 }
                 Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
                 Event::Hole(c, hole) => {

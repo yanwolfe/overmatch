@@ -7,52 +7,57 @@
 //! collider, nothing replicated, no rollback state, never mounted on the server. Two machines need
 //! not agree on where a crumb is.
 //!
-//! - A crushed chunk ([`Broke::Chunk`]) has left the server and its mesh is gone. What of it is
-//!   larger than a brick, half-size pieces and clumps of bricks ([`apart`]), falls and is knocked about
-//!   as [`bodies`] ([`Rubble::take_apart`]); [`solids`] draws the pieces, and a clump is its bricks. The
-//!   rest is a rise of the shown ground that runs out ([`ShownFill`], drawn by [`heap`]), and up to one
-//!   layer of the units it was laid of runs out with it and lies on it ([`Rubble::strew`]). It is the one
-//!   source, for nothing else that breaks leaves matter no longer drawn.
+//! - A crushed chunk ([`Broke::Chunk`]) has left the server and its mesh is gone. Its matter comes loose
+//!   by [`loose`]'s law ([`Rubble::take_apart`]): half-size pieces and clumps of bricks ([`apart`]) as
+//!   [`bodies`], each in turn coming apart in a landing harder than it holds or under a track, and bricks,
+//!   bats, shards and chips ([`forms`]) that fly by themselves ([`flight`]). The rest is a rise of the
+//!   shown ground that runs out ([`ShownFill`], drawn by [`heap`]), and the bricks in the top of that
+//!   come up with it ([`Rubble::lay_bed`]).
+//! - Whatever else knocks matter out of a piece says so once, with [`CameLoose`].
 //! - A baked joint shown open ([`Broke::Joint`]) is a cut through chunks still drawn whole: it raises
 //!   its mortar as dust and sheds no crumb.
-//! - [`Crumbs::shed`] is the one way in: one crumb, its size, colour, share of dust and turn its
-//!   caller's. Then [`motion`]'s law has it.
+//! - [`Crumbs::shed`] is the one way in for a crumb. At rest on something, what is drawn there moves it
+//!   ([`motion`]).
 //! - [`matter`] holds what each substance sheds, as data; [`beds`] finds a crumb by what carries it;
-//!   [`draw`] puts every crumb on the GPU.
+//!   [`draw`] puts every crumb on the GPU and [`solids`] the half-size pieces.
 //!
-//! The [`CAPACITY`] crumbs nearest the view are kept, on every graphics preset alike; one dropped
-//! for room does not return when the view does.
+//! One budget holds for all of it, whatever was broken: what is farthest and oldest melts into what it
+//! lies on, or gives its place to what has just come loose, which is the last to go ([`beds`]). What can
+//! hide a tank is the same for every player: the mound ([`fine`]) and how many lumps lie on it
+//! ([`matter::Limits`]). The setting Rubble says how many bricks are drawn and how large
+//! ([`matter::Budget`]).
 //!
-//! A player who joins late reads the whole record: the same crumbs lie where each crushed chunk's
-//! rubble rose, without dust and without bodies ([`SEEN_S`]). What belts did to them since is not
-//! replayed.
-//!
-//! STAND-IN: the layer of crumbs strewn on a smooth surface. What replaces both is a block of settled
-//! broken brick, modelled once and shown over the surface wherever it stands.
+//! A player who joins late reads the whole record: the same bed lies where each crushed chunk's rubble
+//! rose, without dust and without what came loose ([`SEEN_S`]), the nearest first where not all find
+//! room. What belts did to it since is not replayed.
 
 use std::sync::Arc;
 
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::system::SystemParam;
-use bevy::math::{Affine3A, DVec3, Mat3, Vec3A};
+use bevy::math::{Affine3A, Mat3};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+use self::apart::Clump;
 use self::beds::{Bed, Crumbs};
-use self::bodies::{Around, Bodies, End, MOVING, New, Shape, Solid, Stander, What};
-use self::matter::Matter;
-use self::motion::{BEARING_COS, Bounds, Hit, Shoe, Site, Step, Touch, Tread};
+use self::bodies::{Around, Bodies, Body, End, New, Shape, Solid, Stander, What};
+use self::fine::Fine;
+use self::flight::{Flight, SPIN_RAD_S, Scene};
+use self::forms::Cut;
+use self::loose::{Bar, Bit, Breaks, Push, ball, share};
+use self::matter::{Budget, Coat, Matter};
+use self::motion::{BEARING_COS, Bounds, Shoe, Site, Step, Touch, Tread};
 use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::{Breakage, Hole, Piece, Record};
 use crate::construction::fracture::{Block, Fate, Side};
-use crate::debris::PresentationClock;
-use crate::fill::{Heaped, NODE, Runs, ShownFill, ShownGround, falls_s, runs_s, seconds_since};
-use crate::kind::Kind;
+use crate::fill::{NODE, Rise, Runs, ShownFill, ShownGround};
+use crate::kind::{Kind, KindId};
+use crate::settings::{RubbleDetail, Settings};
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
-use crate::track::derive::G;
 use crate::track::link_view::BeltFrames;
 use crate::vfx::{RubbleDust, ViewRng};
 use crate::view::ViewFacts;
@@ -62,32 +67,32 @@ mod beds;
 mod bodies;
 mod draw;
 pub(crate) use draw::CrumbMaterial;
+mod fine;
+mod flight;
+mod forms;
 mod heap;
 pub(crate) use heap::MoundMaterial;
+mod loose;
 mod matter;
 mod motion;
 mod solids;
 
-/// Resolution: how many crumbs are kept and drawn: those of some 90 chunks of a brick house, the bricks
-/// and the mortar of their clumps among them. MEASURED: 27,341 of the 303 of `town_house`, each crushed
-/// alone on level ground; heaps that overlap show fewer. It bounds the table and the vertices drawn. A
-/// frame's work is what moves instead: each crumb in the air, or on or near a chunk or a shoe that moved
-/// ([`beds`]): about 90 a chunk while they fall, and some 150 under a tank on bricks laid edge to edge
-/// (DERIVED: 5 m² of soles).
-const CAPACITY: usize = 8192;
-/// Resolution: how many landings one crumb's step resolves: one, and the slide that follows it.
-const LANDINGS: usize = 2;
-/// Resolution: a crumb that has met faces and gone nowhere for this long is at rest, s: one wedged
-/// between two faces, neither of which would hold it alone.
-const WEDGED_S: f32 = 0.5;
 /// Resolution: a break presented this long after its tick is read from the record, not seen to
 /// happen, s: it raises no dust and makes no sound.
 const SEEN_S: f64 = 1.0;
-/// Resolution: a chunk crushed where a clump of [`CLUMP_M`] spans fewer pixels than this leaves no
-/// bodies: its loose bricks and its dust are all one would tell. About 40 m to the bare eye.
+/// Resolution: a chunk crushed where a clump of [`CLUMP_M`] spans fewer pixels than this comes loose as
+/// [`FEW`] bits alone: with its dust they are all one would tell. About 40 m to the bare eye.
 const TOLD_PX: f32 = 8.0;
 /// The size of a clump, m, DERIVED: two bricks' length by three courses.
 const CLUMP_M: f32 = 0.2;
+/// Resolution: how many bits stand for a chunk crushed too far off to tell, and the least that come of one
+/// however many fly.
+const FEW: usize = 12;
+/// Resolution: one break may take one part in so many of the room left for what moves, so that the next has
+/// some.
+const TAKES: usize = 3;
+/// Resolution: a whole piece that closes slower than this on one that is crushed lies on it, m/s.
+const STRUCK_M_S: f32 = 1.0;
 /// Resolution: how near a broken construction a belt is read, m: past any tank's own reach and a
 /// struck crumb's throw. It only saves work.
 const NEAR_M: f32 = 12.0;
@@ -119,10 +124,25 @@ pub(crate) enum Broke {
     Joint(usize, Gave),
     /// A press crushed this chunk, its centroid lying at this pose in the world, and the shown surface
     /// rises so.
-    Chunk(usize, Isometry3d, Heaped),
+    Chunk(usize, Isometry3d, Vec<Rise>),
     /// What struck this chunk left nothing of it.
     Dust(usize),
     Hole(usize, Hole),
+}
+
+/// Matter knocked out of a chunk that is still drawn: the one call for whatever takes bricks out of
+/// masonry without crushing it.
+#[derive(Message, Clone, Copy, Debug)]
+pub(crate) struct CameLoose {
+    /// The chunk it is of, and that one's construction's root.
+    pub(crate) of: (Entity, usize),
+    /// The middle of what came loose, and how far from there it lay, m.
+    pub(crate) at: Vec3,
+    pub(crate) reach: f32,
+    pub(crate) m3: f32,
+    /// How a whole unit of it leaves in the mean, m/s, and how far aside one goes over how far on.
+    pub(crate) velocity: Vec3,
+    pub(crate) spreads: f32,
 }
 
 /// How a joint gave.
@@ -139,13 +159,8 @@ pub(crate) enum Gave {
 impl Broke {
     /// The matter it loosens in `kind`.
     fn matter(&self, kind: &ConstructionKind) -> Option<&'static Matter> {
-        // A substance without a row sheds no small rubble.
-        let of = |c: usize| {
-            let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
-            matter::matter(&kind.asset.materials[usize::from(element.material)])
-        };
         match *self {
-            Self::Chunk(c, ..) => of(c),
+            Self::Chunk(c, ..) => matter_of(kind, c),
             // A joint opens once, and a round's own dust is its impact's.
             Self::Joint(_, Gave::PartedLater) | Self::Dust(_) | Self::Hole(..) => None,
             Self::Joint(j, _) => {
@@ -154,10 +169,16 @@ impl Broke {
                     return None; // A foot's mortar stays under its wall.
                 };
                 joint.seam()?; // Chunks at rest on each other hold no mortar.
-                of(joint.a).or_else(|| of(b))
+                matter_of(kind, joint.a).or_else(|| matter_of(kind, b))
             }
         }
     }
+}
+
+/// The matter chunk `c` of `kind` sheds; a substance without a row sheds none.
+fn matter_of(kind: &ConstructionKind, c: usize) -> Option<&'static Matter> {
+    let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
+    matter::matter(&kind.asset.materials[usize::from(element.material)])
 }
 
 /// A crumb came down on something.
@@ -174,52 +195,117 @@ pub(crate) struct CrumbLanded {
     pub(crate) joules: f32,
 }
 
-/// One loose unit, whole or half.
+/// One bit of a brick, or the mortar between two.
 struct Crumb {
     /// The chunk it is of, and that one's construction's root.
     of: (Entity, usize),
     matter: &'static Matter,
-    /// The mass it stands for: loose, its share of what of its chunk is, the units under it that are
-    /// never drawn included.
+    cut: Cut,
+    /// How it is drawn ([`forms`]), and what the grain of its faces is read by.
+    form: u32,
+    seed: u32,
+    coat: Coat,
+    /// The mass it stands for: loose, its share of what of its chunk is, what is never drawn included.
     stands_for_kg: f32,
-    /// Half sides, m: the longest, the least (its height at rest), the middle.
+    /// Half sides, m: the longest, the least, the middle.
     half: Vec3,
-    /// Linear.
-    colour: [f32; 3],
     /// Its centre and turn in the world.
     at: Vec3,
     turn: Quat,
     place: Place,
+    /// On the running clock, s.
+    born_s: f32,
+    /// Its number: never another's.
+    id: u32,
+    /// What draws it; `None` once it is lost.
+    record: Option<usize>,
+}
+
+impl Crumb {
+    /// `bit`, of the chunk `of`.
+    fn new(
+        of: (Entity, usize),
+        (matter, coat): (&'static Matter, Coat),
+        bit: Bit,
+        place: Place,
+        rng: &mut ViewRng,
+    ) -> Self {
+        let Bit {
+            cut,
+            half,
+            at,
+            turn,
+        } = bit;
+        let mut lane = || rng.range(0.0, 65536.0) as u32;
+        let seed = lane() | lane() << 16;
+        Self {
+            of,
+            matter,
+            cut,
+            form: cut.form(rng),
+            seed,
+            coat,
+            stands_for_kg: 0.0,
+            half,
+            at,
+            turn,
+            place,
+            born_s: 0.0,
+            id: 0,
+            record: None,
+        }
+    }
+
+    fn rests(&self) -> bool {
+        matches!(self.place, Place::On(_) | Place::Ground(_) | Place::Laid(_))
+    }
+
+    /// How far it reaches up and down from its middle, m.
+    fn tall(&self) -> f32 {
+        (self.half * (self.turn.inverse() * Vec3::Y).abs()).element_sum()
+    }
+
+    /// A whole brick of `matter` at `at`.
+    #[cfg(test)]
+    fn fixture(matter: &'static Matter, at: Vec3, place: Place) -> Self {
+        let mut rng = ViewRng::seeded(0);
+        let bit = Bit {
+            cut: Cut::Whole,
+            half: matter.unit(false),
+            at,
+            turn: Quat::IDENTITY,
+        };
+        let of = (Entity::PLACEHOLDER, 0);
+        Self::new(of, (matter, matter.mortar_coat()), bit, place, &mut rng)
+    }
 }
 
 /// Where a crumb is.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Place {
     On(Rest),
-    /// At rest on the terrain, or on the rubble on it.
-    Ground,
+    /// At rest on the [`Floor`], which stood so high there.
+    Ground(f32),
+    /// Settled in the top of the rubble, which brought it up.
+    Laid(Laid),
     Air(Flight),
-    /// Running out with its chunk's rubble.
-    Out(Out),
     /// A brick of a body, or the mortar between two.
     Part(Part),
-    /// Under a chunk that came down on it or rubble that rose over it, or off the map: drawn nowhere,
-    /// and never visited again.
+    /// Sinking into what it lay on.
+    Melting(Melting),
+    /// Under what came down on it or rose over it, molten, or off the map: no crumb any more.
     Lost,
 }
 
 impl Place {
     /// In the air from now on.
     fn falling(velocity: Vec3) -> Self {
-        Self::Air(Flight {
-            velocity,
-            wedged: 0.0,
-        })
+        Self::Air(Flight::of(velocity, Vec3::ZERO))
     }
 }
 
 /// At rest on a chunk's face, everything in the construction's frame.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Rest {
     site: usize,
     chunk: usize,
@@ -228,48 +314,40 @@ struct Rest {
     turn: Quat,
 }
 
-/// In the air, having gone nowhere for `wedged` s.
-#[derive(Clone, Copy)]
-struct Flight {
-    velocity: Vec3,
-    wedged: f32,
+/// The node it came up by; where the rubble's surface over it stood as its chunk was crushed, and what it
+/// comes to, m; and how high it lies then.
+#[derive(Clone, Copy, Debug)]
+struct Laid {
+    node: IVec2,
+    from: f32,
+    to: f32,
+    lies: f32,
 }
 
-/// On its way out of a chunk crushed at `tick`. Every time is from then on, s.
-#[derive(Clone, Copy)]
-struct Out {
-    tick: u32,
-    from: Vec3,
-    to: Vec2,
-    /// Its turn as it comes loose, and as it lies on level ground.
-    turns: [Quat; 2],
-    /// Its fall ends, it has run as far as it goes, and so has all the chunk's rubble.
-    falls_s: f32,
-    lies_s: f32,
-    ends_s: f32,
-    /// Its landing has been told.
-    fell: bool,
+impl Laid {
+    /// How high it lies while the surface over it stands at `now`: it starts under the fine rubble.
+    fn at(&self, now: f32) -> f32 {
+        let short = (self.to - now).max(0.0);
+        let share = (short / (self.to - self.from)).min(1.0);
+        self.lies - short - share * matter::look().bed_m
+    }
+}
+
+/// How fast a crumb sinks, and for how much longer, s.
+#[derive(Clone, Copy, Debug)]
+struct Melting {
+    m_s: f32,
+    left_s: f32,
 }
 
 /// Where it is in the body of that number, in its frame.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Part {
     body: u32,
     at: Vec3,
     turn: Quat,
     /// A brick, which comes loose with the body; else mortar, which crumbles.
     brick: bool,
-}
-
-/// `turn`, tipped the shortest way until its height lies along unit `normal`, either end up.
-fn laid(turn: Quat, normal: Vec3) -> Quat {
-    let (up, normal) = ((turn * Vec3::Y).normalize(), normal.normalize());
-    let end = if up.dot(normal) < 0.0 {
-        -normal
-    } else {
-        normal
-    };
-    (Quat::from_rotation_arc(up, end) * turn).normalize()
 }
 
 /// A belt near broken masonry, as drawn this frame.
@@ -290,6 +368,13 @@ struct Belt {
 }
 
 impl Belt {
+    /// The shoes within `reach` of `at`.
+    fn over(&self, at: Vec3, reach: f32) -> Vec<&Shoe> {
+        (self.shoes.iter())
+            .filter(|shoe| Vec3::from(shoe.sole.translation).distance(at) < reach)
+            .collect()
+    }
+
     /// How a crumb meets it, with the shoe's velocity.
     fn touch(&self, at: Vec3, half: Vec3) -> Option<(Touch, Vec3)> {
         if self.bounds.distance(at) > 0.0 {
@@ -304,13 +389,13 @@ impl Belt {
 struct Hull {
     /// The running frame it was read in.
     read: u32,
-    shapes: Vec<Shape>,
+    shapes: Arc<[Shape]>,
     last: Isometry3d,
     now: Isometry3d,
 }
 
 /// What bodies meet of `kind`'s hull: its collision proxies at their authored pose, tank frame.
-fn hull_shapes(kind: &Kind) -> Vec<Shape> {
+fn hull_shapes(kind: &Kind) -> Arc<[Shape]> {
     let geometry = kind.body().geometry();
     (geometry.collision_proxies.iter())
         .map(|&index| &geometry.nodes[index])
@@ -330,22 +415,65 @@ fn hull_shapes(kind: &Kind) -> Vec<Shape> {
         .collect()
 }
 
-/// A chunk as a press crushed it.
-struct Crushed {
-    /// It, and its construction's root.
+/// Masonry that comes loose.
+#[derive(Clone, Copy)]
+struct Source {
+    /// The chunk it is of, and that one's construction's root.
     of: (Entity, usize),
     matter: &'static Matter,
-    site: usize,
-    /// Its construction's frame where it lay, and its centroid.
+    kg_per_m3: f32,
+    /// Its construction's frame where it lies, and the point its joints open from.
     frame: Isometry3d,
-    middle: Vec3,
-    /// Its highest and its lowest point, m.
-    top: f32,
-    foot: f32,
+    from: Vec3,
+}
+
+/// A chunk as a press crushed it.
+struct Crushed {
+    source: Source,
+    site: usize,
+    breaks: Breaks,
     kg: f32,
-    m3: f32,
     /// The same on every machine.
     seed: u64,
+}
+
+/// How a part of something goes on as it comes loose: as it moved there, and with the push it is given.
+#[derive(Clone, Copy)]
+struct Leaves {
+    velocity: Vec3,
+    spin: Vec3,
+    push: Vec3,
+}
+
+/// A bit that comes loose.
+struct Thrown {
+    bit: Bit,
+    leaves: Leaves,
+}
+
+impl Source {
+    /// A half-size piece of it, or a clump, as it `leaves`.
+    fn body(&self, half: Option<usize>, solid: Solid, leaves: Leaves, rng: &mut ViewRng) -> New {
+        let open = self.frame * solid.centre - self.from;
+        let open = open * (matter::look().gape_m / solid.volume.cbrt());
+        let shed = &self.matter.shed;
+        let (weakest, strongest) = if half.is_some() {
+            shed.halves_hold_m_s
+        } else {
+            shed.holds_m_s
+        };
+        New {
+            of: self.of,
+            half,
+            matter: self.matter,
+            kg: self.kg_per_m3 * solid.volume,
+            frame: Isometry3d::from_translation(open) * self.frame,
+            velocity: leaves.velocity + leaves.push,
+            spin: leaves.spin + solid.spun(self.frame.rotation, leaves.push, rng),
+            holds_m_s: rng.range(weakest, strongest),
+            solid,
+        }
+    }
 }
 
 /// Small rubble, and what is drawn that it lies on and is moved by.
@@ -362,6 +490,9 @@ struct Rubble {
     belts: HashMap<Entity, Belt>,
     /// By tank.
     hulls: HashMap<Entity, Hull>,
+    /// What bodies meet of each kind's hull, made when one first comes near.
+    shapes: HashMap<KindId, Arc<[Shape]>>,
+    fine: Fine,
     crumbs: Crumbs,
     bodies: Bodies,
     /// The crumbs a frame visits, kept for its room.
@@ -370,10 +501,15 @@ struct Rubble {
 
 impl Rubble {
     /// The site of the construction `root`, which stands at `frame` if it is new.
-    fn site(&mut self, root: Entity, kind: &Arc<ConstructionKind>, frame: Isometry3d) -> usize {
-        let (sites, now) = (&mut self.sites, self.frame);
+    fn site(
+        &mut self,
+        root: Entity,
+        kind: &Arc<ConstructionKind>,
+        (frame, step): (Isometry3d, Step),
+    ) -> usize {
+        let sites = &mut self.sites;
         *(self.roots.entry(root)).or_insert_with(|| {
-            sites.push(Site::new(kind.clone(), frame, now));
+            sites.push(Site::new(kind.clone(), frame, step));
             sites.len() - 1
         })
     }
@@ -389,205 +525,460 @@ impl Rubble {
         }
     }
 
+    /// How far chunk `crushed` reaches from its middle, m.
+    fn reach(&self, crushed: &Crushed) -> f32 {
+        self.sites[crushed.site].spheres[crushed.source.of.1].1
+    }
+
     /// Where the mortar's dust leaves a chunk that is crushed: beside each edge of the soles on it, or
     /// from its middle where none is drawn on it.
     fn dusts(&self, crushed: &Crushed) -> Vec<Vec3> {
-        let (_, reach) = self.sites[crushed.site].spheres[crushed.of.1];
+        let reach = self.reach(crushed);
         let mut at = Vec::new();
         for belt in self.belts.values() {
-            let on: Vec<&Shoe> = (belt.shoes.iter())
-                .filter(|shoe| Vec3::from(shoe.sole.translation).distance(crushed.middle) < reach)
-                .collect();
+            let on = belt.over(crushed.breaks.middle, reach);
             if let Some(shoe) = on.get(on.len() / 2) {
                 let edge = |side: f32| shoe.sole * (Vec3::X * side * belt.tread.half_width);
                 at.extend([edge(-1.0), edge(1.0)]);
             }
         }
         if at.is_empty() {
-            at.push(crushed.middle);
+            at.push(crushed.breaks.middle);
         }
         at
     }
 
-    /// Lets what of a chunk is larger than a brick come off it as bodies, each moving as the chunk did
-    /// there: how much of its mass they are, kg. `comes_to` is the ground once its rubble has run out.
+    /// What drives the matter of `crushed` out: the belt with the most shoes over it, or else the whole
+    /// piece that closes on it fastest, or else what it came down on. `comes_to` is the rubble's surface
+    /// once all of it has run out.
+    fn push(&self, crushed: &Crushed, comes_to: ShownGround, step: Step) -> Push {
+        let (breaks, reach) = (crushed.breaks, self.reach(crushed));
+        let middle = breaks.middle;
+        let gap = |at: Vec3| comes_to.height_at(at.xz()) - breaks.foot;
+        let belt = (self.belts.values())
+            .map(|belt| (belt.tread, belt.over(middle, reach)))
+            .max_by_key(|(_, on)| on.len())
+            .filter(|(_, on)| !on.is_empty());
+        if let Some((tread, on)) = belt {
+            let soles = on.iter().map(|shoe| Vec3::from(shoe.sole.translation));
+            let middle = soles.clone().sum::<Vec3>() / on.len() as f32;
+            let along = (on[on.len() / 2].sole.rotation * Vec3::Z).xz().normalize();
+            let off = soles.map(|sole| (sole - middle).xz().dot(along).abs());
+            let bar = Bar {
+                middle,
+                along,
+                half: Vec2::new(tread.half_width, off.fold(0.0, f32::max) + tread.half_pitch),
+            };
+            return Push::under(
+                breaks,
+                bar,
+                middle.y - breaks.foot - gap(middle),
+                gap(middle),
+            );
+        }
+        let (left, _) = self.sites[crushed.site].left(crushed.source.of.1, middle);
+        let mut about = Bounds::default();
+        about.grow(middle, reach);
+        let strikes = (self.sites.iter())
+            .flat_map(|site| site.near(&about).map(move |c| (site, c)))
+            .filter(|&(site, c)| !site.gone(c) && site.nearest(c, middle).0 < reach)
+            .map(|(site, c)| {
+                let to = (middle - site.spheres[c].0).normalize_or_zero();
+                let closes = (site.velocity(c, middle, step) - left).dot(to);
+                (closes, site, c)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|&(closes, ..)| closes > STRUCK_M_S);
+        match strikes {
+            // It stops in it, so half as fast in the mean.
+            Some((closes, site, c)) => {
+                Push::by(breaks, site.footprint(c), closes / 2.0, gap(middle))
+            }
+            None => Push::landing(breaks, left.length()),
+        }
+    }
+
+    /// Lets the matter of a crushed chunk that the surface does not come to cover come loose, each part of
+    /// it moving as the chunk did there and as what presses on it drives it.
     fn take_apart(
         &mut self,
         crushed: &Crushed,
-        (ground, comes_to): (ShownGround, ShownGround),
+        comes_to: ShownGround,
         step: Step,
-        eye: &GlobalTransform,
-    ) -> f32 {
-        let (site, c) = (&self.sites[crushed.site], crushed.of.1);
-        // Another draw than its loose bricks': they are the same with and without bodies.
+        budget: &Budget,
+    ) {
+        let terrain = comes_to.terrain;
+        let (source, breaks) = (crushed.source, crushed.breaks);
+        let (matter, c) = (source.matter, source.of.1);
+        let push = self.push(crushed, comes_to, step);
+        // Another draw than its bed's, which is the same with and without this.
         let mut rng = ViewRng::seeded(!crushed.seed);
-        let soles: Vec<Vec3A> = (self.belts.values())
-            .flat_map(|belt| belt.shoes.iter().map(|shoe| shoe.sole.translation))
-            .collect();
+        let site = &self.sites[crushed.site];
         let parts = apart::parts(
             &site.kind,
-            c,
-            (crushed.matter, &mut rng),
-            crushed.frame,
+            (c, self.berths()),
+            (matter, &mut rng),
+            source.frame,
             |at| comes_to.height_at(at),
-            |at| {
-                (soles.iter())
-                    .map(|sole| sole.distance(at.into()))
-                    .fold(f32::INFINITY, f32::min)
-            },
+            |at| push.spares(at),
         );
-        let whole = &site.kind.layout.blocks[c];
-        let density = crushed.kg / whole.matter(DVec3::ZERO).volume as f32;
-        // Its joints stand open, from its foot up and out.
-        let foot = crushed.middle.with_y(crushed.foot);
-        let gape = matter::look().gape_m;
-        let new = |half: Option<usize>, solid: Solid| {
-            let at = crushed.frame * solid.centre;
-            let open = (at - foot) * (gape / solid.volume.cbrt());
-            let (velocity, spin) = site.left(c, at, step);
-            New {
-                of: crushed.of,
-                half,
-                matter: crushed.matter,
-                kg: density * solid.volume,
-                frame: Isometry3d::from_translation(open) * crushed.frame,
-                solid,
+        // What it was spent in the middle of.
+        let floor = self.fine.floor(terrain);
+        let chunk = |at: Vec3| site.left(c, at);
+        let leaves = |at: Vec3, m3: f32, rng: &mut ViewRng| {
+            let (velocity, spin) = chunk(at);
+            Leaves {
                 velocity,
                 spin,
+                push: push.drives(at, m3, rng),
             }
         };
-        let mut took = 0.0;
-        let room = MOVING.saturating_sub(self.bodies.moving() + parts.halves.len());
-        for (half, solid) in parts.halves {
-            let new = new(Some(half), solid);
-            took += new.kg;
-            self.bodies.add(new, ground);
-        }
-        let clumps = if parts.clumps.len() > room {
-            Vec::new()
-        } else {
-            parts.clumps
+        let (mut clumps, mut loose, mut fines) = (Vec::new(), Vec::new(), Vec::new());
+        let shed = |cut: Cut, at: Vec3, rng: &mut ViewRng, loose: &mut Vec<Thrown>| {
+            let bit = Bit::of(matter, cut.max(budget.finest), at, rng);
+            if at.y > floor.height_at(at.xz()) {
+                let leaves = leaves(at, bit.m3(), rng);
+                loose.push(Thrown { bit, leaves });
+            }
         };
-        for clump in clumps {
-            let centre = clump.solid.centre;
-            let new = new(None, clump.solid);
-            took += new.kg;
+        let brick = matter.unit(false).x;
+        for clump in parts.clumps {
+            let at = source.frame * clump.solid.centre;
+            fines.push(at);
+            if push.breaks(at) {
+                // Broken where it lies.
+                for bit in clump.bits.iter().filter(|bit| bit.brick) {
+                    let at = source.frame * bit.at;
+                    for cut in matter.broken(&mut rng) {
+                        let aside = ball(&mut rng) * brick / 2.0;
+                        shed(cut, at + aside, &mut rng, &mut loose);
+                    }
+                }
+            } else {
+                // What its joints were made of.
+                let (least, most) = matter.shed.chips;
+                let chips = rng.range(least as f32, most as f32 + 1.0) as usize;
+                for _ in 0..chips {
+                    let aside = ball(&mut rng) * brick;
+                    shed(Cut::Chip, at + aside, &mut rng, &mut loose);
+                }
+                clumps.push(clump);
+            }
+        }
+        if !fines.is_empty() {
+            for _ in 0..(matter.shed.fines_per_m3 * breaks.m3) as usize {
+                let at = fines[(rng.next_f32() * fines.len() as f32) as usize];
+                let aside = ball(&mut rng) * brick;
+                shed(Cut::Chip, at + aside, &mut rng, &mut loose);
+            }
+        }
+        let mut kg = crushed.kg;
+        for (half, solid) in parts.halves {
+            let leaves = leaves(source.frame * solid.centre, solid.volume, &mut rng);
+            let new = source.body(Some(half), solid, leaves, &mut rng);
+            kg -= new.kg;
+            self.bodies.add(new, floor);
+        }
+        let clumps = (clumps.into_iter())
+            .map(|clump| {
+                let at = source.frame * clump.solid.centre;
+                let leaves = leaves(at, clump.solid.volume, &mut rng);
+                (clump, leaves)
+            })
+            .collect();
+        kg -= self.let_go(&source, clumps, &mut loose, terrain, budget, &mut rng);
+        self.throw(source.of, matter, (loose, kg), FEW, budget, &mut rng);
+    }
+
+    /// Lets a few bricks of a chunk crushed too far off to tell fall for all of it.
+    fn patter(&mut self, crushed: &Crushed, terrain: &HeightGrid, budget: &Budget) {
+        let (of, matter) = (crushed.source.of, crushed.source.matter);
+        let mut rng = ViewRng::seeded(!crushed.seed);
+        let site = &self.sites[crushed.site];
+        let corners = &site.kind.layout.blocks[of.1].points;
+        let floor = self.fine.floor(terrain);
+        let loose = (0..FEW)
+            .map(|_| {
+                let corner = corners[(rng.next_f32() * corners.len() as f32) as usize];
+                let corner = crushed.source.frame * corner;
+                let mut at = (crushed.breaks.middle).lerp(corner, rng.next_f32().cbrt());
+                at.y = at.y.max(floor.height_at(at.xz()));
+                let (velocity, spin) = site.left(of.1, at);
+                Thrown {
+                    bit: Bit::of(matter, Cut::Whole, at, &mut rng),
+                    leaves: Leaves {
+                        velocity,
+                        spin,
+                        push: Vec3::ZERO,
+                    },
+                }
+            })
+            .collect();
+        self.throw(of, matter, (loose, crushed.kg), FEW, budget, &mut rng);
+    }
+
+    /// How many lumps and half-size pieces one break may set going.
+    fn berths(&self) -> usize {
+        let moving = matter::limits().moving;
+        (moving.saturating_sub(self.bodies.moving())).div_ceil(TAKES)
+    }
+
+    /// How many more bits may move, those in the clumps that do counted as if they had come off.
+    fn free(&self) -> usize {
+        let moving = self.bodies.all.iter().filter(|body| body.moving());
+        let held: usize = moving.map(|body| self.crumbs.on(Bed::Body(body.id))).sum();
+        (matter::limits().flying).saturating_sub(self.crumbs.flying() + held)
+    }
+
+    /// Lets `clumps` go as each leaves: those of more than one brick as bodies, the largest first, while
+    /// there is room, and the rest brick by brick, into `loose`. How much the bodies weigh, kg.
+    fn let_go(
+        &mut self,
+        source: &Source,
+        mut clumps: Vec<(Clump, Leaves)>,
+        loose: &mut Vec<Thrown>,
+        terrain: &HeightGrid,
+        budget: &Budget,
+        rng: &mut ViewRng,
+    ) -> f32 {
+        let matter = source.matter;
+        let floor = self.fine.floor(terrain);
+        let room = self.berths();
+        let mut free = self.free().div_ceil(TAKES);
+        clumps.sort_by(|(a, _), (b, _)| b.solid.volume.total_cmp(&a.solid.volume));
+        let mut kg = 0.0;
+        for (nth, (clump, leaves)) in clumps.into_iter().enumerate() {
             let bricks = clump.bits.iter().filter(|bit| bit.brick).count();
+            if nth >= room
+                || bricks == 1
+                || clump.bits.len() > free
+                || !self.crumbs.make_room(clump.bits.len(), None, budget)
+            {
+                for bit in clump.bits.iter().filter(|bit| bit.brick) {
+                    let bit = Bit {
+                        cut: matter.cut_of(bit.half),
+                        half: bit.half,
+                        at: source.frame * bit.at,
+                        turn: source.frame.rotation * bit.turn,
+                    };
+                    if bit.at.y > floor.height_at(bit.at.xz()) {
+                        loose.push(Thrown { bit, leaves });
+                    }
+                }
+                continue;
+            }
+            free -= clump.bits.len();
+            let centre = clump.solid.centre;
+            let new = source.body(None, clump.solid, leaves, rng);
+            kg += new.kg;
             let stands_for_kg = new.kg / bricks as f32;
             let (frame, turn) = (new.frame, new.frame.rotation);
-            let body = self.bodies.add(new, ground);
+            let body = self.bodies.add(new, floor);
             for bit in clump.bits {
-                self.crumbs.shed(Crumb {
-                    of: crushed.of,
-                    matter: crushed.matter,
-                    stands_for_kg: if bit.brick { stands_for_kg } else { 0.0 },
+                let cut = matter.cut_of(bit.half);
+                let coat = if bit.brick {
+                    matter.coat(cut, rng)
+                } else {
+                    matter.mortar_coat()
+                };
+                let part = Part {
+                    body,
+                    at: bit.at - centre,
+                    turn: bit.turn,
+                    brick: bit.brick,
+                };
+                let drawn = Bit {
+                    cut,
                     half: bit.half,
-                    colour: if bit.brick {
-                        crushed.matter.skin(rng.next_f32())
-                    } else {
-                        crushed.matter.mortar()
-                    },
                     at: frame * bit.at,
                     turn: turn * bit.turn,
-                    place: Place::Part(Part {
-                        body,
-                        at: bit.at - centre,
-                        turn: bit.turn,
-                        brick: bit.brick,
-                    }),
-                });
+                };
+                let place = Place::Part(part);
+                let mut crumb = Crumb::new(source.of, (matter, coat), drawn, place, rng);
+                crumb.stands_for_kg = if bit.brick { stands_for_kg } else { 0.0 };
+                self.crumbs.shed(crumb, budget);
             }
         }
-        for hidden in self.bodies.make_room(eye) {
-            self.crumbs.hide(Bed::Body(hidden));
-        }
-        took
+        kg
     }
 
-    /// Let the loose bricks of a chunk, `kg` with all that lies under them, fall and run out onto the
-    /// nodes that rise: as many of its units as cover them, fewer where its rubble is thinner than they
-    /// are.
-    fn strew(&mut self, crushed: &Crushed, heaped: &Heaped, kg: f32, ground: ShownGround) {
-        let (matter, mut rng) = (crushed.matter, ViewRng::seeded(crushed.seed));
-        let rubble = matter.units.rubble;
-        let square = NODE * NODE;
-        let mut over = Vec::new();
-        for (rise, &from) in heaped.rises.iter().zip(&heaped.from) {
-            let solid = rise.by * square / rubble.bulking;
-            let node = rise.node.as_vec2() * NODE;
-            // The part of one left over comes by its own share, so the mean is exact.
-            for _ in 0..(matter.layer(square, solid) + rng.next_f32()) as usize {
-                // Over the cells about the node, so that the sides have theirs down to the ground.
-                let mut aside = || rng.range(-1.0, 1.0) * NODE;
-                let to = node + Vec2::new(aside(), aside());
-                // One that comes to lie under the chunk falls where it is.
-                over.push((if from == node { to } else { from }, to));
+    /// Sheds these bits of the chunk `of`, which stand for so much, kg: the largest first, while there is
+    /// room for what flies, and so many at the `least`. Those may be over the limit, for as long as the bits
+    /// that fly then take to fall: with none left each is laid down where it lands.
+    fn throw(
+        &mut self,
+        of: (Entity, usize),
+        matter: &'static Matter,
+        (mut loose, kg): (Vec<Thrown>, f32),
+        least: usize,
+        budget: &Budget,
+        rng: &mut ViewRng,
+    ) {
+        let room = self.free().div_ceil(TAKES).max(least);
+        loose.sort_by(|a, b| b.bit.m3().total_cmp(&a.bit.m3()));
+        loose.truncate(room);
+        let all: f32 = loose.iter().map(|thrown| thrown.bit.m3()).sum();
+        for Thrown { bit, leaves } in loose {
+            let spin = leaves.spin + bit.spun(leaves.push, rng);
+            let place = Place::Air(Flight::of(leaves.velocity + leaves.push, spin));
+            let coat = matter.coat(bit.cut, rng);
+            let mut crumb = Crumb::new(of, (matter, coat), bit, place, rng);
+            crumb.stands_for_kg = kg * bit.m3() / all;
+            if !self.crumbs.shed(crumb, budget) {
+                return;
             }
         }
-        let stands_for_kg = kg / over.len() as f32;
-        for (from, to) in over {
-            let half = matter.unit(rng.next_f32() < matter.shed.broken_share);
-            let lies = ground.height_at(from) + half.y + motion::CLEAR_M;
-            // Out of any height the chunk took up.
-            let drop = (rng.range(crushed.foot, crushed.top) - lies).max(0.0);
-            let falls_s = falls_s(drop);
-            let flat = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
-            let tips = Quat::from_rotation_x(rng.range(-1.0, 1.0) * std::f32::consts::FRAC_PI_2);
-            let turns = [crushed.frame.rotation * flat * tips, flat];
-            let from = (from.extend(lies + drop)).xzy();
-            self.crumbs.shed(Crumb {
-                of: crushed.of,
-                matter,
-                stands_for_kg,
-                half,
-                colour: matter.skin(rng.next_f32()),
-                at: from,
-                turn: turns[0],
-                place: Place::Out(Out {
-                    tick: heaped.tick,
-                    from,
+    }
+
+    /// Throws what came loose out of a chunk that stays.
+    fn knock_out(&mut self, loose: &CameLoose, matter: &'static Matter, budget: &Budget) {
+        let CameLoose {
+            of,
+            at,
+            reach,
+            m3,
+            velocity,
+            spreads,
+        } = *loose;
+        // Any draw will do, but another at another place.
+        let mut rng = ViewRng::seeded(u64::from(at.x.to_bits()) << 32 | u64::from(at.z.to_bits()));
+        let unit_m3 = matter.unit_m3();
+        let bricks = (m3 / unit_m3 + rng.next_f32()) as usize;
+        let cuts: Vec<Cut> = (0..bricks)
+            .flat_map(|_| matter.loosened(&mut rng))
+            .collect();
+        let thrown = (cuts.into_iter())
+            .map(|cut| {
+                let lay = at + ball(&mut rng) * reach;
+                let bit = Bit::of(matter, cut.max(budget.finest), lay, &mut rng);
+                let way = velocity + velocity.length() * spreads * ball(&mut rng);
+                Thrown {
+                    bit,
+                    leaves: Leaves {
+                        velocity: Vec3::ZERO,
+                        spin: Vec3::ZERO,
+                        push: way * share(1.0, bit.m3() / unit_m3, &mut rng),
+                    },
+                }
+            })
+            .collect();
+        // What it weighs is heard as the round's own work.
+        self.throw(of, matter, (thrown, 0.0), FEW, budget, &mut rng);
+    }
+
+    /// Lays the bricks in the top of a crushed chunk's rubble under the nodes that rise, to come up with
+    /// it. `shown` is the surface as it stands, and `comes_to` once all has run out. Where only nearer ones
+    /// could make room a node stays bare.
+    fn lay_bed(
+        &mut self,
+        crushed: &Crushed,
+        rises: &[Rise],
+        (shown, comes_to): (ShownGround, ShownGround),
+        budget: &Budget,
+    ) {
+        let (of, matter) = (crushed.source.of, crushed.source.matter);
+        let (look, laid_of) = (matter::look(), matter.bed(budget.laid));
+        for &Rise { node, by } in rises {
+            // Each node its own, so that its bricks are the same whatever found room elsewhere.
+            let mut rng = ViewRng::seeded(crushed.seed ^ heap::seed(node).rotate_left(17));
+            let middle = node.as_vec2() * NODE;
+            let faces = motion::slope(|at| comes_to.height_at(at), middle);
+            // Where less rises than the top of the rubble is deep, some of what lay there still shows.
+            let fresh = (by / look.bed_m).min(1.0) * NODE * NODE / faces.y;
+            let cuts: Vec<Cut> = (laid_of.iter())
+                .flat_map(|&(cut, per_m2)| {
+                    let count = (per_m2 * fresh + rng.next_f32()) as usize;
+                    std::iter::repeat_n(cut, count)
+                })
+                .collect();
+            let away = (middle.extend(comes_to.height_at(middle)).xzy()).distance(self.crumbs.eye);
+            let room = self.crumbs.make_room(cuts.len(), Some(away), budget);
+            self.lay_bare();
+            // Too little may rise for a brick of its own.
+            if !room || cuts.is_empty() && !self.crumbs.has_bed(node) {
+                self.fine.bare(node);
+                continue;
+            }
+            self.fine.bedded(node);
+            for cut in cuts {
+                let mut aside = || rng.range(-0.5, 0.5);
+                let at = (node.as_vec2() + Vec2::new(aside(), aside())) * NODE;
+                let (from, to) = (shown.height_at(at), comes_to.height_at(at));
+                let mut bit = Bit::of(matter, cut, at.extend(0.0).xzy(), &mut rng);
+                let flat = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
+                let tipped = Quat::from_scaled_axis(ball(&mut rng) * look.tipped_rad);
+                bit.turn = tipped * Quat::from_rotation_arc(Vec3::Y, faces) * flat;
+                let coat = matter.coat(cut, &mut rng);
+                let mut crumb = Crumb::new(of, (matter, coat), bit, Place::Lost, &mut rng);
+                // From half in the fine rubble to on it, and under what tracks run on.
+                let fine = (self.fine.floor(comes_to.terrain)).under_bed(comes_to, at);
+                let tall = crumb.tall();
+                let most = (to - tall).max(fine + tall / 2.0);
+                let laid = Laid {
+                    node,
+                    from: from.min(to - motion::CLEAR_M),
                     to,
-                    turns,
-                    falls_s,
-                    lies_s: falls_s + runs_s(from.xz().distance(to), rubble.slope),
-                    ends_s: heaped.ends_s,
-                    fell: false,
-                }),
-            });
+                    lies: (fine + tall * rng.next_f32()).min(most),
+                };
+                (crumb.at.y, crumb.place) = (laid.at(from), Place::Laid(laid));
+                self.crumbs.shed(crumb, budget);
+            }
         }
     }
 
-    /// Lifts the crumbs at rest on the ground with the rubble that rose under them, and hides one it
-    /// covered at once.
-    fn lift(&mut self, rose: &[IVec2], ground: ShownGround) {
-        let mut met = Vec::new();
-        for node in rose {
-            let at = (node.as_vec2() * NODE).extend(0.0).xzy();
-            Bed::ground(at, NODE).for_each(|bed| self.crumbs.wake(bed, &mut met));
+    /// Lets the fine rubble come up where a bed is gone.
+    fn lay_bare(&mut self) {
+        for node in self.crumbs.bared.drain(..) {
+            self.fine.bare(node);
         }
+    }
+
+    /// Lifts the crumbs on the ground with the rubble that rose under them, and hides one it covered.
+    fn lift(&mut self, ground: ShownGround) {
+        let mut met = Vec::new();
+        for node in self.fine.rose() {
+            let at = (node.as_vec2() * NODE).extend(0.0).xzy();
+            (Bed::squares(Bed::Ground, at, NODE).chain(Bed::squares(Bed::Laid, at, NODE)))
+                .for_each(|bed| self.crumbs.wake(bed, &mut met));
+        }
+        let mut covers = Vec::new();
         for i in met {
             let crumb = &mut self.crumbs.all[i];
-            let at = crumb.at.xz();
-            let lies = ground.height_at(at) + crumb.half.y + motion::CLEAR_M;
-            if lies > crumb.at.y {
-                if lies - crumb.at.y > 2.0 * crumb.half.y {
-                    crumb.place = Place::Lost;
-                } else {
-                    crumb.at.y = lies;
-                    crumb.turn = laid(crumb.turn, motion::slope(ground, at));
+            let (at, tall) = (crumb.at.xz(), crumb.tall());
+            let floor = self.fine.floor(ground.terrain).height_at(at);
+            let covered = match &mut crumb.place {
+                Place::Ground(stood) => {
+                    let rises = floor - std::mem::replace(stood, floor);
+                    crumb.at.y += rises;
+                    rises > 2.0 * tall
                 }
-                self.crumbs.redraw(i);
+                Place::Laid(laid) => {
+                    crumb.at.y = laid.at(ground.height_at(at));
+                    let covered = floor > laid.lies + tall;
+                    covers.extend(covered.then_some(laid.node));
+                    covered
+                }
+                place => unreachable!("{place:?} is filed under no square"),
+            };
+            if covered {
+                crumb.place = Place::Lost;
             }
+            self.crumbs.redraw(i);
             self.crumbs.file(i);
+        }
+        for node in covers {
+            if !self.crumbs.has_bed(node) {
+                self.fine.bare(node);
+            }
         }
     }
 
     /// Where every site's chunks are drawn now.
-    fn follow_chunks(&mut self, drawn: &Shown) {
-        let now = self.frame;
+    fn follow_chunks(&mut self, drawn: &Shown, step: Step) {
+        let now = step.now;
         for (&root, &site) in &self.roots {
             let site = &mut self.sites[site];
-            let Ok((_, pose, shown, on_pieces)) = drawn.constructions.get(root) else {
+            let Ok((pose, shown, on_pieces)) = drawn.broken.get(root) else {
                 continue; // Despawned with its world, whose next record clears this site.
             };
             if site.moved(now) || shown.is_changed() || on_pieces.is_changed() {
@@ -596,7 +987,7 @@ impl Rubble {
                     if *fate == Fate::Dust {
                         site.spend(c, now);
                     } else if !on_pieces.0.contains(&c) {
-                        site.lay(c, None, frame, now);
+                        site.lay(c, None, frame, step);
                     }
                 }
             }
@@ -617,7 +1008,7 @@ impl Rubble {
             let frame = pose.to_isometry() * Isometry3d::from_translation(-dressed.origin);
             for &c in &piece.chunks {
                 if !site.gone(usize::from(c)) {
-                    site.lay(usize::from(c), Some(entity), frame, now);
+                    site.lay(usize::from(c), Some(entity), frame, step);
                 }
             }
         }
@@ -647,7 +1038,9 @@ impl Rubble {
             let now = root.to_isometry();
             let hull = self.hulls.entry(parent.parent()).or_insert_with(|| Hull {
                 read: step.now,
-                shapes: hull_shapes(kind),
+                shapes: (self.shapes.entry(kind.id().clone()))
+                    .or_insert_with(|| hull_shapes(kind))
+                    .clone(),
                 last: now,
                 now,
             });
@@ -691,13 +1084,13 @@ impl Rubble {
         self.belts.retain(|_, belt| belt.read == step.now);
     }
 
-    /// Move every body through this frame, and with each its bricks; those of one that is crushed come
-    /// loose, and those of one that rubble covers are covered with it.
+    /// Move every body through this frame, and with each its bricks; one that landed harder than it holds
+    /// or that a track closed on comes apart, and one that rubble covers is no more.
     fn move_bodies(
         &mut self,
         step: Step,
-        ground: ShownGround,
-        rose: &[IVec2],
+        terrain: &HeightGrid,
+        budget: &Budget,
         mut land: impl FnMut(CrumbLanded),
     ) {
         if self.bodies.all.is_empty() {
@@ -720,10 +1113,12 @@ impl Rubble {
             })
         });
         let steel: Vec<Stander> = shoes.chain(hulls).collect();
-        let rose: Vec<Vec2> = rose.iter().map(|node| node.as_vec2() * NODE).collect();
+        let rose: Vec<Vec2> = (self.fine.ran().iter())
+            .map(|node| node.as_vec2() * NODE)
+            .collect();
         let around = Around {
             sites: &self.sites,
-            ground,
+            ground: self.fine.floor(terrain),
             steel: &steel,
             rose: &rose,
             step,
@@ -741,112 +1136,193 @@ impl Rubble {
         for (body, end) in ended {
             if end == End::Hidden {
                 self.crumbs.hide(Bed::Body(body.id));
-                continue;
-            }
-            self.crumbs.loosen(&body, ground);
-            if let Some(half) = body.half {
-                let kind = &self.sites[self.roots[&body.of.0]].kind;
-                // Any draw will do: nothing was seen of how it was laid.
-                let mut rng = ViewRng::seeded(u64::from(body.id));
-                let bricks = apart::bricks_of(kind, body.of.1, half, (body.matter, &mut rng));
-                let stands_for_kg = body.kg / bricks.len() as f32;
-                let frame = body.frame();
-                for brick in bricks {
-                    let at = frame * brick.at;
-                    if at.y < ground.height_at(at.xz()) {
-                        continue; // Under what lies round it.
-                    }
-                    self.crumbs.shed(Crumb {
-                        of: body.of,
-                        matter: body.matter,
-                        stands_for_kg,
-                        half: brick.half,
-                        colour: body.matter.skin(rng.next_f32()),
-                        at,
-                        turn: frame.rotation * brick.turn,
-                        place: Place::falling(body.velocity_at(at)),
-                    });
-                }
+            } else {
+                self.part(&body, terrain, budget);
             }
         }
     }
 
-    /// Move every crumb in the air, running out, or on or near a chunk or a shoe that moved. `eye` is
-    /// where the player looks from, and `since` how long ago a tick was, s: `None` while the clock waits,
-    /// and what runs out with it.
+    /// `body` comes apart, a clump into its bricks and a half-size piece into its clumps: each goes on as it
+    /// moved there, and away from the middle by its share of the landing that did it.
+    fn part(&mut self, body: &Body, terrain: &HeightGrid, budget: &Budget) {
+        let (of, matter) = (body.of, body.matter);
+        // Any draw will do: nothing was seen of how it was laid.
+        let mut rng = ViewRng::seeded(u64::from(body.id));
+        let middle = Vec3::from(body.drawn.translation);
+        let pushed_m_s = matter.shed.parts * body.landed_m_s();
+        let unit_m3 = matter.unit_m3();
+        let leaves = |at: Vec3, m3: f32, rng: &mut ViewRng| Leaves {
+            velocity: body.velocity_at(at),
+            spin: body.spin(),
+            push: (at - middle).normalize_or_zero() * pushed_m_s * share(1.0, m3 / unit_m3, rng),
+        };
+        let mut loose = Vec::new();
+        let (least, most) = matter.shed.chips;
+        let floor = self.fine.floor(terrain);
+        for _ in 0..rng.range(least as f32, most as f32 + 1.0) as usize {
+            let at = middle + ball(&mut rng) * matter.unit(false).x;
+            if at.y > floor.height_at(at.xz()) {
+                let bit = Bit::of(matter, Cut::Chip.max(budget.finest), at, &mut rng);
+                let leaves = leaves(at, bit.m3(), &mut rng);
+                loose.push(Thrown { bit, leaves });
+            }
+        }
+        let Some(half) = body.half else {
+            self.crumbs.loosen(body, floor, |crumb| {
+                let leaves = leaves(crumb.at, 8.0 * crumb.half.element_product(), &mut rng);
+                let spin = loose::spun((crumb.half, crumb.turn), leaves.push, &mut rng);
+                Flight::of(leaves.velocity + leaves.push, leaves.spin + spin)
+            });
+            // Its bricks stand for all of it.
+            self.throw(of, matter, (loose, 0.0), 0, budget, &mut rng);
+            return;
+        };
+        let source = Source {
+            of,
+            matter,
+            kg_per_m3: body.kg / body.solid.volume,
+            frame: body.frame(),
+            from: middle,
+        };
+        let kind = &self.sites[self.roots[&of.0]].kind;
+        let m3 = body.solid.volume;
+        let clumps = apart::clumps_of(kind, (of.1, half), m3, (matter, &mut rng));
+        let clumps = (clumps.into_iter())
+            .map(|clump| {
+                let at = source.frame * clump.solid.centre;
+                let leaves = leaves(at, clump.solid.volume, &mut rng);
+                (clump, leaves)
+            })
+            .collect();
+        let kg = body.kg - self.let_go(&source, clumps, &mut loose, terrain, budget, &mut rng);
+        self.throw(of, matter, (loose, kg), FEW, budget, &mut rng);
+    }
+
+    /// Move every crumb in the air, or on or near a chunk or a shoe that moved.
     fn stir(
         &mut self,
         step: Step,
-        ground: ShownGround,
-        eye: impl FnOnce() -> Vec3,
-        since: impl Fn(u32) -> Option<f32>,
+        terrain: &HeightGrid,
+        budget: &Budget,
         mut land: impl FnMut(CrumbLanded),
     ) {
+        let free = self.free() as f32 / matter::limits().flying as f32;
+        let floor = self.fine.floor(terrain);
         let (crumbs, awake) = (&mut self.crumbs, &mut self.awake);
         let scene = Scene {
             sites: &self.sites,
-            ground,
+            floor,
             step,
+            touched_s: flight::settles_s(free),
         };
-        crumbs.make_room(eye);
+        crumbs.wake(Bed::Melting, awake);
         crumbs.wake(Bed::Air, awake);
+        // The chunks that moved, by the squares of the terrain they are over.
+        let mut over: HashMap<Bed, Vec<(usize, usize)>> = HashMap::default();
         for (s, site) in scene.sites.iter().enumerate() {
             for c in site.stirred(step.now) {
                 let (centre, radius) = site.spheres[c];
+                if !site.gone(c) {
+                    for square in Bed::squares(Bed::Ground, centre, radius + crumbs.reach) {
+                        over.entry(square).or_default().push((s, c));
+                    }
+                }
                 let mut about = Bounds::default();
                 about.grow(centre, radius);
                 // Its own by name: a spent chunk is out of its site's bounds.
                 std::iter::once(Bed::Chunk(s, c))
                     .chain(scene.beds(&about))
-                    .chain(Bed::ground(centre, radius))
+                    .chain(Bed::squares(Bed::Ground, centre, radius))
                     .for_each(|bed| crumbs.wake(bed, awake));
             }
         }
         for belt in self.belts.values().filter(|belt| belt.moved) {
-            let under = (belt.shoes.iter())
-                .flat_map(|shoe| Bed::ground(shoe.sole.translation.into(), belt.tread.reach));
+            let under = (belt.shoes.iter()).flat_map(|shoe| {
+                Bed::squares(Bed::Ground, shoe.sole.translation.into(), belt.tread.reach)
+            });
             (scene.beds(&belt.bounds).chain(under)).for_each(|bed| crumbs.wake(bed, awake));
         }
+        let mut split = Vec::new();
         for i in awake.drain(..) {
             let crumb = &mut crumbs.all[i];
-            let joules = match crumb.place {
-                Place::Air(flight) => scene.fly(crumb, flight),
-                Place::Out(out) => since(out.tick).map_or(0.0, |age| scene.run(crumb, out, age)),
-                _ => 0.0,
-            };
-            if joules > 0.0 {
-                land(CrumbLanded {
-                    of: crumb.of,
-                    at: crumb.at,
-                    joules,
-                });
-            }
             let mut moved = match crumb.place {
+                Place::Melting(mut melting) => {
+                    crumb.at.y -= melting.m_s * step.dt;
+                    melting.left_s -= step.dt;
+                    crumb.place = if melting.left_s > 0.0 {
+                        Place::Melting(melting)
+                    } else {
+                        Place::Lost
+                    };
+                    true
+                }
                 Place::On(rest) => scene.ride(crumb, rest),
-                Place::Air(_) | Place::Out(_) => true,
-                Place::Ground | Place::Part(_) | Place::Lost => false,
+                Place::Air(flight) => {
+                    let struck = scene.fly(crumb, flight);
+                    if struck > 0.0 {
+                        land(CrumbLanded {
+                            of: crumb.of,
+                            at: crumb.at,
+                            joules: crumb.stands_for_kg * struck * struck / 2.0,
+                        });
+                    }
+                    if struck > crumb.matter.shed.splits_m_s && crumb.cut >= Cut::Bat {
+                        split.push((i, struck));
+                    }
+                    true
+                }
+                Place::Ground(_) | Place::Laid(_) | Place::Part(_) | Place::Lost => false,
             };
-            moved |= scene.shove(crumb);
+            if let Some(chunks) = over.get(&Bed::under(crumb.at)) {
+                moved |= scene.shove(crumb, chunks);
+            }
             moved |= (self.belts.values().filter(|belt| belt.moved))
                 .any(|belt| scene.tread(crumb, belt));
-            if !ground.contains(crumb.at.xz()) {
+            if !floor.contains(crumb.at.xz()) {
                 crumb.place = Place::Lost; // Off the map there is nothing to land on.
             }
-            crumbs.file(i);
             if moved {
                 crumbs.redraw(i);
             }
+            crumbs.file(i);
         }
+        for (i, struck) in split {
+            self.split(i, struck, budget);
+        }
+    }
+
+    /// Crumb `i` struck something at `struck` m/s, and splinters come off it there: none leaves faster.
+    fn split(&mut self, i: usize, struck: f32, budget: &Budget) {
+        let crumb = &self.crumbs.all[i];
+        let (of, matter, at, tall) = (crumb.of, crumb.matter, crumb.at, crumb.tall());
+        // Any draw will do, but another for each.
+        let mut rng = ViewRng::seeded(u64::from(self.frame) << 32 | i as u64);
+        let loose = (0..(struck / matter.shed.splits_m_s) as usize)
+            .map(|_| {
+                let out = ball(&mut rng);
+                let out = out.with_y(out.y.abs());
+                let bit = Bit::of(
+                    matter,
+                    Cut::Chip.max(budget.finest),
+                    at + tall * out,
+                    &mut rng,
+                );
+                let most = share(matter.shed.restitution, 1.0, &mut rng).min(1.0);
+                Thrown {
+                    bit,
+                    leaves: Leaves {
+                        velocity: Vec3::ZERO,
+                        spin: Vec3::ZERO,
+                        push: out * struck * most,
+                    },
+                }
+            })
+            .collect();
+        self.throw(of, matter, (loose, 0.0), 0, budget, &mut rng);
     }
 }
 
-/// What one frame's crumbs move over.
-struct Scene<'a> {
-    sites: &'a [Site],
-    ground: ShownGround<'a>,
-    step: Step,
-}
-
+/// What moves a crumb at rest.
 impl Scene<'_> {
     /// The chunks that may touch `bounds`.
     fn beds(&self, bounds: &Bounds) -> impl Iterator<Item = Bed> {
@@ -874,124 +1350,43 @@ impl Scene<'_> {
     }
 
     /// Drive a crumb at rest out of a chunk that moved onto it, as an edge does; one that came down
-    /// on it buries it. Whether one did.
-    fn shove(&self, crumb: &mut Crumb) -> bool {
-        if !matches!(crumb.place, Place::On(_) | Place::Ground) {
+    /// on it buries it. Whether one of `chunks` did.
+    fn shove(&self, crumb: &mut Crumb, chunks: &[(usize, usize)]) -> bool {
+        if !matches!(crumb.place, Place::On(_) | Place::Ground(_)) {
             return false;
         }
         let half = crumb.half.y;
-        for site in (self.sites.iter()).filter(|site| site.bounds.distance(crumb.at) <= half) {
-            for c in site.stirred(self.step.now).filter(|&c| !site.gone(c)) {
-                let (centre, radius) = site.spheres[c];
-                if centre.distance(crumb.at) > radius + half {
-                    continue;
-                }
-                let (gap, normal) = site.nearest(c, crumb.at);
-                let bears = normal.y < -BEARING_COS;
-                let reach = if bears { 0.0 } else { half };
-                if gap >= reach {
-                    continue;
-                }
-                if bears {
-                    crumb.place = Place::Lost;
-                } else {
-                    let edge = site.velocity(c, crumb.at, self.step);
-                    let after = motion::strike(edge, Vec3::ZERO, normal, crumb.matter);
-                    crumb.at += normal * (half - gap + motion::CLEAR_M);
-                    // A chunk that creeps only sets it aside.
-                    crumb.place = Place::falling(after.unwrap_or(Vec3::ZERO));
-                }
-                return true;
+        for &(s, c) in chunks {
+            let site = &self.sites[s];
+            let (centre, radius) = site.spheres[c];
+            if centre.distance(crumb.at) > radius + half {
+                continue;
             }
+            let (gap, normal) = site.nearest(c, crumb.at);
+            let bears = normal.y < -BEARING_COS;
+            let reach = if bears { 0.0 } else { flight::lies_off(half) };
+            if gap >= reach {
+                continue;
+            }
+            if bears {
+                crumb.place = Place::Lost;
+            } else {
+                let edge = site.velocity(c, crumb.at, self.step);
+                let after = motion::strike(edge, Vec3::ZERO, normal, crumb.matter);
+                crumb.at += normal * (half - gap + motion::CLEAR_M);
+                // A chunk that creeps only sets it aside.
+                crumb.place = Place::falling(after.unwrap_or(Vec3::ZERO));
+            }
+            return true;
         }
         false
     }
 
-    /// Fly a crumb through this frame, meeting the faces on its way: what it brings down on them, J.
-    fn fly(&self, crumb: &mut Crumb, flight: Flight) -> f32 {
-        let dt = self.step.dt;
-        let tipped = matter::look().tips_rad_s * dt;
-        crumb.turn = (crumb.turn).rotate_towards(laid(crumb.turn, Vec3::Y), tipped);
-        let from = crumb.at;
-        let (mut velocity, mut left) = (motion::pull(flight.velocity, dt), dt);
-        let mut to = from + velocity * dt;
-        let (mut met, mut joules) = (None, 0.0);
-        for _ in 0..LANDINGS {
-            let Some(hit) = motion::sweep(self.sites, self.ground, (crumb.at, to), crumb.half.y)
-            else {
-                crumb.at = to;
-                break;
-            };
-            crumb.at = hit.at;
-            left *= 1.0 - hit.share;
-            let under = hit.on.map_or(Vec3::ZERO, |(site, chunk)| {
-                self.sites[site].velocity(chunk, hit.at, self.step)
-            });
-            // A face that goes away from it faster than it falls is not struck.
-            let onto = (velocity - under).dot(hit.normal).min(0.0);
-            joules += crumb.stands_for_kg * onto * onto / 2.0;
-            match motion::land(velocity, under, hit.normal, crumb.matter) {
-                Some(after) => velocity = after,
-                None => {
-                    self.rest(crumb, hit);
-                    return joules;
-                }
-            }
-            to = crumb.at + velocity * left;
-            met = Some(hit);
-        }
-        let still = crumb.at.distance(from) < motion::STILL_M_S * dt;
-        let wedged = if met.is_some() && still {
-            flight.wedged + dt
-        } else {
-            0.0
-        };
-        match met {
-            Some(hit) if wedged > WEDGED_S => self.rest(crumb, hit),
-            _ => crumb.place = Place::Air(Flight { velocity, wedged }),
-        }
-        joules
-    }
-
-    /// Bring a crumb that runs out to where it is `age` s after the crush, and lay it down once all
-    /// that ran out with it lies: what it brings down where its fall ends, J.
-    fn run(&self, crumb: &mut Crumb, mut out: Out, age: f32) -> f32 {
-        let left = if age < out.lies_s {
-            1.0 - age.max(0.0) / out.lies_s
-        } else {
-            0.0
-        };
-        // It slows evenly.
-        let gone = 1.0 - left * left;
-        let at = out.from.xz().lerp(out.to, gone);
-        let lies = self.ground.height_at(at) + crumb.half.y + motion::CLEAR_M;
-        let falls = out.from.y - G * age * age / 2.0;
-        crumb.at = at.extend(lies.max(falls)).xzy();
-        let lying = laid(out.turns[1], motion::slope(self.ground, at));
-        crumb.turn = out.turns[0].slerp(lying, gone);
-        let mut joules = 0.0;
-        if age >= out.falls_s && !out.fell {
-            out.fell = true;
-            if f64::from(age - out.falls_s) < SEEN_S {
-                joules = crumb.stands_for_kg * (G * out.falls_s).powi(2) / 2.0;
-            }
-        }
-        crumb.place = Place::Out(out);
-        if age >= out.ends_s.max(out.lies_s) {
-            let lift = Vec3::Y * motion::LIFT_M;
-            let path = (crumb.at + lift, crumb.at - lift);
-            match motion::sweep(self.sites, self.ground, path, crumb.half.y) {
-                Some(hit) => self.rest(crumb, hit),
-                None => crumb.place = Place::falling(Vec3::ZERO),
-            }
-        }
-        joules
-    }
-
-    /// Whether `belt` moved a crumb: threw it off an edge, or rolled or squeezed it along between a
-    /// sole and what it lies on.
+    /// Whether `belt` moved a crumb: threw it off an edge, rolled or squeezed it along between a sole and
+    /// what it lies on, or pressed it into that.
     fn tread(&self, crumb: &mut Crumb, belt: &Belt) -> bool {
-        let Some((touch, sole)) = belt.touch(crumb.at, crumb.half) else {
+        let tall = crumb.tall();
+        let Some((touch, sole)) = belt.touch(crumb.at, crumb.half.with_y(tall)) else {
             return false;
         };
         // What it lies on: that thing's velocity, and the way its face looks. In the air, itself.
@@ -1003,75 +1398,54 @@ impl Scene<'_> {
                     Some(site.frame(rest.chunk).rotation * rest.normal),
                 )
             }
-            Place::Ground => (Vec3::ZERO, Some(Vec3::Y)),
+            Place::Ground(_) => (Vec3::ZERO, Some(Vec3::Y)),
             Place::Air(flight) => (flight.velocity, None),
-            // Its chunk's rubble, or its body, has it.
-            Place::Out(_) | Place::Part(_) | Place::Lost => return false,
+            // The rubble, or its body, has it.
+            Place::Laid(_) | Place::Part(_) | Place::Melting(_) | Place::Lost => return false,
         };
         match (touch, face) {
             (Touch::Edge(normal), _) => {
                 let Some(after) = motion::strike(sole, under, normal, crumb.matter) else {
                     return false;
                 };
-                crumb.place = Place::falling(after);
+                let spin = loose::spin_of((crumb.half, crumb.turn), -normal * tall, after - under);
+                crumb.place = Place::Air(Flight::of(after, spin));
                 true
             }
-            // Nothing lies under a crumb in the air to press it against.
-            (Touch::Under(_), None) => false,
-            (Touch::Under(aside), Some(face)) => {
+            (Touch::Under(_, deep), None) => {
+                // Nothing lies under one in the air to press it against.
+                let pressed = matches!(crumb.place, Place::Air(flight) if flight.touched_s > 0.0);
+                let gone = pressed && deep > crumb.matter.shed.sinks_m;
+                if gone {
+                    crumb.place = Place::Lost;
+                }
+                gone
+            }
+            (Touch::Under(aside, _), Some(face)) => {
                 let face = face.normalize();
                 let over = sole - under;
                 if over.length() <= motion::STILL_M_S {
                     return false;
                 }
-                let thick = 2.0 * crumb.half.y;
-                let (rolled, squeezed) = motion::press(over, face, aside, thick, self.step.dt);
-                let at = crumb.at + (rolled + squeezed) * self.step.dt;
-                let lift = Vec3::Y * motion::LIFT_M;
-                let path = (at + lift, at - lift);
-                match motion::sweep(self.sites, self.ground, path, crumb.half.y) {
-                    Some(hit) if motion::holds(hit.normal, crumb.matter.friction) => {
-                        self.rest(crumb, hit);
-                    }
-                    _ => {
-                        crumb.at = at;
-                        crumb.place = Place::falling(under + rolled);
-                    }
-                }
+                let (rolled, squeezed) = motion::press(over, face, aside, 2.0 * tall, self.step.dt);
+                crumb.at += (rolled + squeezed) * self.step.dt;
+                let spin = (face.cross(rolled) / tall).clamp_length_max(SPIN_RAD_S);
+                crumb.place = Place::Air(Flight::of(under + rolled, spin));
                 true
             }
         }
-    }
-
-    /// Lay a crumb on the face it met.
-    fn rest(&self, crumb: &mut Crumb, hit: Hit) {
-        crumb.at = hit.at;
-        crumb.turn = laid(crumb.turn, hit.normal);
-        crumb.place = match hit.on {
-            None => Place::Ground,
-            Some((site, chunk)) => {
-                let frame = self.sites[site].frame(chunk);
-                let back = frame.rotation.inverse();
-                Place::On(Rest {
-                    site,
-                    chunk,
-                    at: frame.inverse_transform_point(hit.at).into(),
-                    normal: back * hit.normal,
-                    turn: back * crumb.turn,
-                })
-            }
-        };
     }
 }
 
 /// What this view draws that small rubble lies on and is moved by, and the player's own view.
 #[derive(SystemParam)]
 struct Shown<'w, 's> {
-    constructions: Query<
+    built: Query<'w, 's, (&'static Breakage, &'static Transform), Without<Piece>>,
+    /// Those something has broken of.
+    broken: Query<
         'w,
         's,
         (
-            &'static Breakage,
             &'static Transform,
             Ref<'static, ShownShape>,
             Ref<'static, ShownOnPieces>,
@@ -1093,7 +1467,6 @@ struct Shown<'w, 's> {
     belts: Query<'w, 's, (Entity, &'static BeltFrames, &'static ChildOf)>,
     fill: Res<'w, ShownFill>,
     runs: Res<'w, Runs>,
-    clock: Res<'w, PresentationClock>,
     eye: Query<'w, 's, &'static GlobalTransform, With<crate::view::PlayerView>>,
     /// Absent until the view is first measured.
     lens: Option<Res<'w, ViewFacts>>,
@@ -1120,10 +1493,10 @@ impl Shown<'_, '_> {
 )]
 fn drive(
     mut rubble: ResMut<Rubble>,
-    record: Res<Record>,
+    (record, settings): (Res<Record>, Option<Res<Settings>>),
     time: Res<Time>,
     ground: Res<HeightGrid>,
-    mut breaks: MessageReader<BreakShown>,
+    (mut breaks, mut loosened): (MessageReader<BreakShown>, MessageReader<CameLoose>),
     drawn: Shown,
     mut dust: MessageWriter<RubbleDust>,
     mut landed: MessageWriter<CrumbLanded>,
@@ -1131,10 +1504,13 @@ fn drive(
     let rubble = &mut *rubble;
     if rubble.generation != record.generation {
         // A new world, or the next ledger, whose breaks are presented again from its start.
-        *rubble = Rubble::default();
-        rubble.generation = record.generation;
-        rubble.crumbs.stale.fill(true);
+        *rubble = Rubble {
+            generation: record.generation,
+            shapes: std::mem::take(&mut rubble.shapes),
+            ..default()
+        };
     }
+    rubble.fine.rests();
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return; // Paused: the presentation clock, and so every break, waits with it.
@@ -1144,6 +1520,11 @@ fn drive(
         now: rubble.frame,
         dt,
     };
+    rubble.crumbs.clock_s += dt;
+    rubble.crumbs.eye = drawn.eye().translation();
+    // A root that mounts no settings draws the best.
+    let detail = settings.map_or(RubbleDetail::High, |settings| settings.rubble);
+    let budget = matter::budget(detail);
     let terrain = &*ground;
     let ground = ShownGround {
         terrain,
@@ -1155,41 +1536,57 @@ fn drive(
     };
     let mut broke = Vec::new();
     for shown in breaks.read() {
-        let Ok((breakage, pose, ..)) = drawn.constructions.get(shown.construction) else {
+        let Ok((breakage, pose)) = drawn.built.get(shown.construction) else {
             continue; // Despawned with its world since the break was presented.
         };
         let Some(matter) = shown.broke.matter(&breakage.kind) else {
             continue; // It loosens nothing that is drawn.
         };
-        let site = rubble.site(shown.construction, &breakage.kind, pose.to_isometry());
+        let stands = (pose.to_isometry(), step);
+        let site = rubble.site(shown.construction, &breakage.kind, stands);
         broke.push((shown, breakage, matter, site));
     }
-    rubble.follow_chunks(&drawn);
+    // A player who joins late reads all of them at once: what is near is not laid to make room again.
+    let eye = rubble.crumbs.eye;
+    let away = |shown: &BreakShown| match &shown.broke {
+        Broke::Chunk(_, lay, _) => eye.distance(lay.translation.into()),
+        _ => 0.0,
+    };
+    broke.sort_by(|(a, ..), (b, ..)| away(a).total_cmp(&away(b)));
+    rubble.follow_chunks(&drawn, step);
     rubble.follow_tanks(&drawn, step);
-    rubble.lift(drawn.runs.rose(), ground);
+    rubble.fine.follow(&drawn.fill.0, drawn.runs.rose());
+    rubble.lift(ground);
     // Once a new site's chunks are where they are drawn.
     for (shown, breakage, matter, site) in broke {
         match shown.broke {
-            Broke::Chunk(c, lay, ref heaped) => {
+            Broke::Chunk(c, lay, ref rises) => {
                 let chunk = &breakage.live.structure.chunks[c];
                 let frame = lay * Isometry3d::from_translation(-chunk.centroid);
                 let (top, foot) = Shape::of(&breakage.kind.layout.blocks[c]).span(frame);
+                let middle = Vec3::from(lay.translation);
                 let crushed = Crushed {
-                    of: (shown.construction, c),
-                    matter,
+                    source: Source {
+                        of: (shown.construction, c),
+                        matter,
+                        kg_per_m3: chunk.mass / chunk.volume,
+                        frame,
+                        from: middle.with_y(foot),
+                    },
                     site,
-                    frame,
-                    middle: lay.translation.into(),
-                    top,
-                    foot,
+                    breaks: Breaks {
+                        middle,
+                        foot,
+                        top,
+                        m3: chunk.volume,
+                        unit_m3: matter.unit_m3(),
+                    },
                     kg: chunk.mass,
-                    m3: chunk.volume,
                     seed: (u64::from(breakage.construction) << 32) | c as u64,
                 };
-                let mut kg = crushed.kg;
                 if !shown.late() {
                     let dusts = rubble.dusts(&crushed);
-                    let mortar_m3 = crushed.m3 * matter.mortar_share() * matter.shed.dust_share;
+                    let mortar_m3 = chunk.volume * matter.mortar_share() * matter.shed.dust_share;
                     for &at in &dusts {
                         dust.write(RubbleDust {
                             at,
@@ -1197,12 +1594,13 @@ fn drive(
                             feedback: matter.feedback,
                         });
                     }
-                    if drawn.tells(crushed.middle) {
-                        let grounds = (ground, comes_to);
-                        kg -= rubble.take_apart(&crushed, grounds, step, drawn.eye());
+                    if drawn.tells(middle) {
+                        rubble.take_apart(&crushed, comes_to, step, budget);
+                    } else {
+                        rubble.patter(&crushed, terrain, budget);
                     }
                 }
-                rubble.strew(&crushed, heaped, kg, ground);
+                rubble.lay_bed(&crushed, rises, (ground, comes_to), budget);
             }
             Broke::Joint(joint, _) if !shown.late() => {
                 dust.write(rubble.crack(site, joint, matter));
@@ -1211,12 +1609,25 @@ fn drive(
             Broke::Joint(..) | Broke::Dust(_) | Broke::Hole(..) => {}
         }
     }
+    for loose in loosened.read() {
+        let Ok((breakage, _)) = drawn.built.get(loose.of.0) else {
+            continue; // Despawned with its world since it came loose.
+        };
+        // Of a substance with no small rubble nothing is drawn.
+        if let Some(matter) = matter_of(&breakage.kind, loose.of.1) {
+            rubble.knock_out(loose, matter, budget);
+        }
+    }
     let mut land = |crumb| {
         landed.write(crumb);
     };
-    rubble.move_bodies(step, ground, drawn.runs.rose(), &mut land);
-    let since = |tick| seconds_since(*drawn.clock, tick);
-    rubble.stir(step, ground, || drawn.eye().translation(), since, land);
+    rubble.move_bodies(step, terrain, budget, &mut land);
+    rubble.stir(step, terrain, budget, land);
+    rubble.bodies.make_room();
+    if rubble.crumbs.review(budget, rubble.fine.floor(terrain)) {
+        rubble.fine.fill();
+    }
+    rubble.lay_bare();
 }
 
 /// Small rubble, on every root that draws. Beside the constructions' own view, which a headless
@@ -1225,6 +1636,7 @@ pub(crate) fn plugin(app: &mut App) {
     matter::look(); // Its data is refused before play.
     app.init_resource::<Rubble>()
         .add_message::<CrumbLanded>()
+        .add_message::<CameLoose>()
         .add_plugins((draw::plugin, heap::plugin))
         .add_systems(
             PostUpdate,
@@ -1233,7 +1645,7 @@ pub(crate) fn plugin(app: &mut App) {
                 drive.run_if(resource_exists::<HeightGrid>),
                 (
                     draw::upload,
-                    solids::draw.before(TransformSystems::Propagate),
+                    (solids::draw, heap::draw).before(TransformSystems::Propagate),
                 ),
             )
                 .chain()
@@ -1248,13 +1660,18 @@ pub(crate) fn plugin(app: &mut App) {
 mod tests {
     use std::time::Duration;
 
+    use bevy::math::DVec3;
+
+    use super::fine::Floor;
     use super::*;
     use crate::battle_mode::Lineup;
     use crate::construction::breakage::{Entry, Event, Lay, RecordJoint};
     use crate::construction::tests::shipped_house;
     use crate::construction::view::present_record;
+    use crate::debris::PresentationClock;
     use crate::fill::{Level, run_out};
     use crate::scatter::MapInstance;
+    use crate::terrain_grid::FIXTURE_EXTENT;
     use crate::track::link_view::{LinkFrame, Stragglers};
 
     /// The shipped house in a view that presents each entry of its record `age_s` after its tick.
@@ -1270,11 +1687,7 @@ mod tests {
             let mut world = World::new();
             world.init_resource::<Record>();
             // Fixture: flat ground far under the house, and frames at 60 Hz.
-            world.insert_resource(HeightGrid::new(
-                vec![-50.0; 4].into(),
-                2,
-                crate::terrain_grid::FIXTURE_EXTENT,
-            ));
+            world.insert_resource(HeightGrid::new(vec![-50.0; 4].into(), 2, FIXTURE_EXTENT));
             let mut time = Time::<()>::default();
             time.advance_by(Duration::from_secs_f32(1.0 / 60.0));
             world.insert_resource(time);
@@ -1288,9 +1701,11 @@ mod tests {
                 ),
             });
             world.init_resource::<Messages<BreakShown>>();
+            world.init_resource::<Messages<CameLoose>>();
             world.init_resource::<Messages<RubbleDust>>();
             world.init_resource::<Messages<CrumbLanded>>();
             world.init_resource::<Rubble>();
+            world.spawn((crate::view::PlayerView, GlobalTransform::default()));
             world.spawn((
                 MapInstance {
                     id: "fixture".to_owned(),
@@ -1309,11 +1724,23 @@ mod tests {
             }
         }
 
+        /// As it is drawn where the setting Rubble stands at `rubble`.
+        fn drawn_at(mut self, rubble: RubbleDetail) -> Self {
+            self.world.insert_resource(Settings {
+                rubble,
+                ..default()
+            });
+            self
+        }
+
         /// As the player sees it from beside `at`, near enough to tell a clump.
         fn beside(mut self, at: Vec3) -> Self {
             self.world.insert_resource(ViewFacts::corpus());
-            let eye = GlobalTransform::from_translation(at + Vec3::X * 6.0);
-            self.world.spawn((crate::view::PlayerView, eye));
+            let mut eyes = self
+                .world
+                .query::<(&crate::view::PlayerView, &mut GlobalTransform)>();
+            let (_, mut eye) = eyes.single_mut(&mut self.world).expect("one view");
+            *eye = GlobalTransform::from_translation(at + Vec3::X * 6.0);
             self
         }
 
@@ -1339,18 +1766,46 @@ mod tests {
             let crumbs = &self.world.resource::<Rubble>().crumbs.all;
             (crumbs.as_slice(), raised)
         }
+
+        fn rubble(&self) -> &Rubble {
+            self.world.resource::<Rubble>()
+        }
+
+        /// What loose things come down on in it.
+        fn floor(&self) -> Floor<'_> {
+            self.rubble()
+                .fine
+                .floor(self.world.resource::<HeightGrid>())
+        }
+    }
+
+    /// Fixture: the crush of chunk `c` lying level with its foot `high` m over the view's ground, and its
+    /// rubble `up` m high on that.
+    fn crush(
+        kind: &ConstructionKind,
+        c: usize,
+        (x, z): (f32, f32),
+        (high, up): (f32, f32),
+    ) -> (Event, Vec3) {
+        let block = &kind.layout.blocks[c];
+        let middle = block.matter(DVec3::ZERO).centroid().as_vec3();
+        let at = Vec3::new(x, -50.0 + high + middle.y - block.min.y, z);
+        let lay = Lay::of(at, Quat::IDENTITY);
+        (Event::Crushed(c as u16, lay, Level::of(up - 50.0)), at)
+    }
+
+    /// The chunks of `kind` that shed rubble, the largest first.
+    fn masonry(kind: &ConstructionKind) -> Vec<usize> {
+        let blocks = &kind.layout.blocks;
+        let volume = |c: &usize| blocks[*c].matter(DVec3::ZERO).volume;
+        let mut all: Vec<usize> = (0..blocks.len()).filter(|&c| sheds(kind, c)).collect();
+        all.sort_by(|a, b| volume(b).total_cmp(&volume(a)));
+        all
     }
 
     /// Whether chunk `c`, crushed, leaves small rubble.
     fn sheds(kind: &ConstructionKind, c: usize) -> bool {
-        let none = Heaped {
-            rises: Vec::new(),
-            from: Vec::new(),
-            tick: 0,
-            ends_s: 0.0,
-        };
-        let crushed = Broke::Chunk(c, Isometry3d::IDENTITY, none);
-        crushed.matter(kind).is_some()
+        matter_of(kind, c).is_some()
     }
 
     /// Chunk `c`'s baked joints.
@@ -1360,21 +1815,15 @@ mod tests {
             .map(|(j, _)| j)
     }
 
-    /// A CRUSHED CHUNK LEAVES ITS UNITS ON THE RUBBLE IT ROSE TO, ONCE, THE SAME FOR A PLAYER WHO JOINS
-    /// LATER. A joint that only opens leaves none: its chunks are still drawn whole, so a crumb of
-    /// theirs would be drawn twice and start between two hulls. The rubble holds the bricks it shows,
-    /// and they lie on it, when more runs out there too: bricks that drown leave a bare mound. Mutants:
-    /// units laid over the chunk and not over what rose; the rubble's voids counted as brick; what lay
-    /// there before not lifted.
+    /// A CRUSHED CHUNK'S RUBBLE COMES UP WITH ITS BRICKS IN IT, THE SAME FOR A PLAYER WHO JOINS LATER. A
+    /// joint that only opens leaves none: its chunks are still drawn whole. The rubble holds the bricks it
+    /// shows, and they stand out of the fine part of it, when more comes up there too: bricks that drown
+    /// leave a bare mound, and ones that hang over it are seen to. Mutants: bricks laid over the chunk and
+    /// not over what rose; the rubble's voids counted as brick; what was covered still drawn.
     #[test]
-    fn a_crushed_chunk_leaves_its_units_on_the_rubble_it_rose_to() {
+    fn a_crushed_chunks_rubble_comes_up_with_its_bricks_in_it() {
         let kind = shipped_house();
-        let [c, next] = [0, 1].map(|k| {
-            (0..kind.layout.blocks.len())
-                .filter(|&c| sheds(&kind, c))
-                .nth(k)
-                .expect("the shipped house has brickwork that sheds rubble")
-        });
+        let [c, next] = [0, 1].map(|k| masonry(&kind)[k]);
         // Fixture: away from the house, near the ground and turned about no axis of its frame, the
         // rubble a hand high, and the next chunk's on it twice that.
         let lay = Lay::of(
@@ -1386,41 +1835,33 @@ mod tests {
             .flat_map(|j| [Event::Crack(j), Event::Separate(j)])
             .collect();
         let crushed = Event::Crushed(c as u16, lay, Level::of(-49.88));
-        // What is drawn a second after `events`, and the dust they raised.
+        // What lies in the rubble two seconds after `events`, and the dust they raised.
         let settled = |view: &mut View, events: &[Event]| {
             let raised = view.show(events).1;
-            let after: f32 = (0..60).map(|_| view.show(&[]).1).sum();
-            let drawn: Vec<_> = (view.show(&[]).0.iter())
-                .filter(|crumb| !matches!(crumb.place, Place::Lost))
-                .map(|crumb| (crumb.at, crumb.turn, crumb.half, crumb.colour))
+            let after: f32 = (0..120).map(|_| view.show(&[]).1).sum();
+            let laid: Vec<_> = (view.show(&[]).0.iter())
+                .filter(|crumb| matches!(crumb.place, Place::Laid(_)))
+                .map(|crumb| (crumb.at, crumb.turn, crumb.half, crumb.tall()))
                 .collect();
-            (drawn, raised + after)
+            (laid, raised + after)
         };
-        let lie_on_it = |view: &View, seen: &[(Vec3, Quat, Vec3, [f32; 3])]| {
-            let ground = ShownGround {
-                terrain: view.world.resource::<HeightGrid>(),
-                rubble: &view.world.resource::<ShownFill>().0,
-            };
-            for (at, _, half, _) in seen {
-                let off = at.y - ground.height_at(at.xz()) - half.y - motion::CLEAR_M;
-                assert!(off.abs() < 1e-3, "{off} m off the rubble");
+        let stand_out = |view: &View, seen: &[(Vec3, Quat, Vec3, f32)]| {
+            for (at, .., tall) in seen {
+                let over = at.y - view.floor().height_at(at.xz());
+                assert!(over.abs() <= tall + 1e-3, "{over} m over the fine rubble");
             }
         };
 
         let mut present = View::new(&kind, 0.0);
-        assert!(
-            settled(&mut present, &joints).0.is_empty(),
-            "its joints alone"
-        );
+        present.show(&joints);
+        assert_eq!(present.rubble().crumbs.count(), 0, "its joints alone");
         let (seen, raised) = settled(&mut present, &[crushed]);
         assert!(raised > 0.0 && !seen.is_empty());
-        lie_on_it(&present, &seen);
+        stand_out(&present, &seen);
         let told = present.world.resource::<Messages<BreakShown>>();
         let rose: f32 = (told.iter_current_update_messages())
             .filter_map(|shown| match &shown.broke {
-                Broke::Chunk(.., heaped) => {
-                    Some(heaped.rises.iter().map(|rise| rise.by).sum::<f32>())
-                }
+                Broke::Chunk(.., rises) => Some(rises.iter().map(|rise| rise.by).sum::<f32>()),
                 _ => None,
             })
             .sum();
@@ -1434,11 +1875,20 @@ mod tests {
 
         let mut joiner = View::new(&kind, 2.0 * SEEN_S);
         let (joined, raised) = settled(&mut joiner, &[joints, vec![crushed]].concat());
-        assert!(raised == 0.0 && joined == seen);
+        assert!(raised == 0.0 && joined.len() == seen.len());
+        for (one, other) in joined.iter().zip(&seen) {
+            // The fine rubble is at once as high as it comes to, and read from its own nodes then.
+            assert!(one.0.distance(other.0) < 1e-3, "{one:?}, not {other:?}");
+            assert_eq!((one.1, one.2), (other.1, other.2));
+        }
+        assert!(
+            (joiner.rubble().crumbs.all.iter()).all(|crumb| matches!(crumb.place, Place::Laid(_))),
+            "what came loose was not seen"
+        );
 
         let higher = Event::Crushed(next as u16, lay, Level::of(-49.76));
         let (after, _) = settled(&mut present, &[higher]);
-        lie_on_it(&present, &after);
+        stand_out(&present, &after);
         assert!(
             after.len() > seen.len() / 2,
             "fixture: the higher heap has its own"
@@ -1446,27 +1896,17 @@ mod tests {
     }
 
     /// A CRUSHED CHUNK'S MATTER IS ALL THERE, ONCE, AND COMES DOWN: its bodies hold no more than it did,
-    /// they and its loose bricks weigh what it weighed, and without bodies those land with what all of it
-    /// gains in falling as far. Counted by the bricks drawn alone, a crushed wall would patter down like a
-    /// hundredth of one, and one that started below it would hang in the air by itself. Mutants: the loose
-    /// bricks given the whole mass beside the bodies; a brick let go at any height down to the ground.
+    /// they and its loose bits weigh what it weighed, and too far off to tell those few land with what all of
+    /// it gains in falling as far. Counted by the bricks drawn alone, a crushed wall would patter down like a
+    /// hundredth of one. Mutants: the loose bits given the whole mass beside the bodies; each given its own.
     #[test]
     fn a_crushed_chunks_matter_is_all_there_and_comes_down() {
         let kind = shipped_house();
-        let blocks = &kind.layout.blocks;
-        let c = (0..blocks.len())
-            .filter(|&c| sheds(&kind, c))
-            .max_by(|&a, &b| {
-                let volume = |c: usize| blocks[c].matter(DVec3::ZERO).volume;
-                volume(a).total_cmp(&volume(b))
-            })
-            .expect("the shipped house has brickwork");
+        let c = masonry(&kind)[0];
         let chunk = Breakage::new(kind.clone(), 3).live.structure.chunks[c];
-        // Fixture: 10 m over the view's ground, which lies at -50 m, and its rubble a hand high on that.
-        let at = Vec3::new(40.0, -40.0, 0.0);
-        let crushed = Event::Crushed(c as u16, Lay::of(at, Quat::IDENTITY), Level::of(-49.88));
+        let (crushed, at) = crush(&kind, c, (40.0, 0.0), (10.0, 0.12));
         let loose = |view: &View| -> f32 {
-            (view.world.resource::<Rubble>().crumbs.all.iter())
+            (view.rubble().crumbs.all.iter())
                 .filter(|crumb| !matches!(crumb.place, Place::Part(_)))
                 .map(|crumb| crumb.stands_for_kg)
                 .sum()
@@ -1474,7 +1914,7 @@ mod tests {
 
         let mut near = View::new(&kind, 0.0).beside(at);
         near.show(&[crushed]);
-        let bodies = &near.world.resource::<Rubble>().bodies.all;
+        let bodies = &near.rubble().bodies.all;
         let volume: f32 = bodies.iter().map(|body| body.solid.volume).sum();
         let kg: f32 = bodies.iter().map(|body| body.kg).sum();
         assert!(volume > 0.0 && volume <= chunk.volume, "{volume} m³");
@@ -1484,45 +1924,37 @@ mod tests {
         let mut far = View::new(&kind, 0.0);
         far.show(&[crushed]);
         assert!((loose(&far) / chunk.mass - 1.0).abs() < 1e-3);
-        let reach = (blocks[c].max - blocks[c].min).length();
-        for crumb in &far.world.resource::<Rubble>().crumbs.all {
-            let off = (crumb.at.y - at.y).abs();
-            assert!(off < reach, "a brick {off} m off it");
+        for _ in 0..600 {
+            far.show(&[]);
         }
-        while (far.show(&[]).0.iter()).any(|crumb| matches!(crumb.place, Place::Out(_))) {}
         let mut landed = far.world.resource_mut::<Messages<CrumbLanded>>();
         let landed: f32 = landed.drain().map(|landed| landed.joules).sum();
-        // Its bricks leave any height it took up.
-        let fell = landed / (chunk.mass * G);
-        assert!((7.0..13.0).contains(&fell), "as from {fell} m");
+        let fell = landed / (chunk.mass * crate::track::derive::G);
+        // One that lands on a corner comes down on the next with some of its speed.
+        assert!((7.0..18.0).contains(&fell), "as from {fell} m");
     }
 
     /// WHAT COMES OFF A CRUSHED CHUNK LIES STILL WITHIN SECONDS, ON THE GROUND, AND ITS BRICKS WITH IT:
     /// pieces that hang, sink or go on trembling show that they are no masonry. Mutants: the bricks of a
-    /// clump left where it broke off; one at rest woken by how deep it lay from the start.
+    /// clump left where it broke off; one at rest woken by how deep it lay from the start; a bit that never
+    /// comes to rest.
     #[test]
     fn what_comes_off_a_crushed_chunk_lies_still_on_the_ground() {
         let kind = shipped_house();
-        // Fixture: its chunks of a wall's common size, each tipped over and its foot 5 cm off the ground.
-        let chunks = (0..kind.layout.blocks.len())
-            .filter(|&c| sheds(&kind, c) && kind.layout.blocks[c].matter(DVec3::ZERO).volume > 0.1);
-        let mut met = 0;
-        for c in chunks.take(8) {
-            let (block, turn) = (&kind.layout.blocks[c], Quat::from_rotation_x(1.4));
-            let middle = block.matter(DVec3::ZERO).centroid().as_vec3();
-            let foot = (block.points.iter())
-                .map(|&p| (turn * (p - middle)).y)
-                .fold(f32::INFINITY, f32::min);
-            let at = Vec3::new(40.0, -49.95 - foot, 0.0);
+        let (mut bodies, mut bits) = (0, 0);
+        // Fixture: the largest, each from a hand over the ground and from a storey up.
+        for (k, c) in masonry(&kind).into_iter().take(8).enumerate() {
+            let (crushed, at) = crush(&kind, c, (40.0, 0.0), ([0.1, 3.0][k % 2], 0.12));
             let mut view = View::new(&kind, 0.0).beside(at);
-            let lay = Lay::of(at, turn);
-            view.show(&[Event::Crushed(c as u16, lay, Level::of(-49.9))]);
-            met += view.world.resource::<Rubble>().bodies.all.len();
-            for _ in 0..300 {
+            view.show(&[crushed]);
+            bodies += view.rubble().bodies.all.len();
+            bits += view.rubble().crumbs.flying();
+            for _ in 0..480 {
                 view.show(&[]);
             }
-            let rubble = view.world.resource::<Rubble>();
+            let rubble = view.rubble();
             assert_eq!(rubble.bodies.moving(), 0, "chunk {c}");
+            assert_eq!(rubble.crumbs.flying(), 0, "chunk {c}");
             for body in &rubble.bodies.all {
                 let (top, low) = body.solid.span(body.frame());
                 assert!(
@@ -1540,7 +1972,145 @@ mod tests {
                 assert!(off < 1e-3, "chunk {c}: {off} m off");
             }
         }
-        assert!(met > 20, "fixture: {met} bodies");
+        assert!(
+            bodies > 20 && bits > 200,
+            "fixture: {bodies} bodies, {bits} bits"
+        );
+    }
+
+    /// HOWEVER MUCH IS CRUSHED, A CLIENT HAS NO MORE OF IT THAN ITS BUDGET, AND OF WHAT BREAKS NEXT STILL COMES
+    /// LOOSE WHAT ONE SEES FROM AFAR AT THE LEAST, AT EVERY LEVEL. Without the first a felled street stops the
+    /// game; without the second the last house to fall would break into nothing. AND THE MOUND IS AS HIGH
+    /// WHATEVER FOUND NO ROOM, for a tank hides behind it: where no brick lies the fine rubble stands up
+    /// to what tracks run on. Mutants: a budget a piece; a full one that refuses; the whole room left taken
+    /// by one break; a bed that is refused, melts or is covered not told to the fine rubble.
+    #[test]
+    fn a_felled_row_stays_in_the_budget_and_leaves_a_whole_mound_at_every_level() {
+        let kind = shipped_house();
+        let limits = matter::limits();
+        let look = matter::look();
+        for detail in RubbleDetail::ORDER {
+            let budget = matter::budget(detail);
+            let mut view =
+                (View::new(&kind, 0.0).drawn_at(detail)).beside(Vec3::new(40.0, -49.0, 0.0));
+            let (mut least, mut full) = (usize::MAX, 0);
+            // Fixture: a chunk every tenth of a second, each beside the last, twice round the row.
+            for (k, &c) in masonry(&kind).iter().take(120).enumerate() {
+                let (crushed, _) = crush(&kind, c, (40.0, (k % 60) as f32), (0.5, 0.4));
+                view.show(&[crushed]);
+                let crumbs = &view.rubble().crumbs;
+                let loose = (crumbs.all.iter())
+                    .filter(|crumb| crumb.born_s == crumbs.clock_s && crumb.of.1 == c)
+                    .filter(|crumb| matches!(crumb.place, Place::Air(_) | Place::Part(_)));
+                least = least.min(loose.count());
+                for _ in 0..5 {
+                    view.show(&[]);
+                }
+                let rubble = view.rubble();
+                full = full.max(rubble.crumbs.count());
+                assert!(rubble.crumbs.count() <= budget.bits(), "{detail:?}");
+                // Over it by what the breaks of the last second are owed, at the most.
+                let flying = limits.flying + 10 * FEW;
+                assert!(rubble.crumbs.flying() <= flying, "{detail:?} {k}");
+                assert!(rubble.bodies.moving() <= limits.moving, "{detail:?} {k}");
+                let halves = (rubble.bodies.all.iter()).filter(|body| body.half.is_some());
+                assert!(halves.count() <= limits.kept, "{detail:?} {k}");
+            }
+            assert!(
+                least >= FEW,
+                "{detail:?}: {least} bits came loose of one of them, and there were {full}"
+            );
+            // Until what melts has, and the fine rubble has come up.
+            for _ in 0..300 {
+                view.show(&[]);
+            }
+            let law = &view.world.resource::<ShownFill>().0;
+            let rubble = view.rubble();
+            let (mut stand, mut bare) = (0, 0);
+            for node in (140..180).flat_map(|x| (-12..252).map(move |z| IVec2::new(x, z))) {
+                let Some(over) = law.node(node).filter(|over| over.rubble > -50.0) else {
+                    continue; // None came up there.
+                };
+                let fine = rubble.fine.surface().node(node).expect("it follows").rubble;
+                let bedded = rubble.crumbs.has_bed(node);
+                let under = if bedded { look.bed_m } else { look.lumps_m };
+                let short = over.rubble - under - fine;
+                assert!(short < 1e-3, "{detail:?}: {short} m short at {node}");
+                stand += 1;
+                bare += usize::from(!bedded);
+            }
+            assert!(stand > 1000, "fixture: {stand} nodes rose, {bare} bare");
+        }
+    }
+
+    /// A WRECKED STREET SHOWS ITS NEAREST MOUNDS WITH THEIR BRICKS TO ONE WHO JOINS LATE, AT EVERY LEVEL, whose
+    /// record tells of all of it at once and in the order it broke. Mutants: laid in that order; what is
+    /// full refuses.
+    #[test]
+    fn a_late_joiner_finds_bricks_in_the_nearest_mounds() {
+        let kind = shipped_house();
+        // Fixture: a row that broke from its far end on, a metre apart, and the eye by its near one.
+        let chunks = masonry(&kind);
+        let end = chunks.len() as f32;
+        let crushed: Vec<Event> = (chunks.iter().zip(1..))
+            .map(|(&c, k)| crush(&kind, c, (40.0, end - k as f32), (0.5, 0.9)).0)
+            .collect();
+        for detail in RubbleDetail::ORDER {
+            let view = View::new(&kind, 2.0 * SEEN_S).drawn_at(detail);
+            let mut view = view.beside(Vec3::new(40.0, -49.0, 0.0));
+            view.show(&crushed);
+            let (crumbs, bits) = (&view.rubble().crumbs, matter::budget(detail).bits());
+            let count = crumbs.count();
+            assert!(
+                count <= bits && count > bits - 20,
+                "fixture: {count} of {bits}"
+            );
+            let laid = |(from, to): (f32, f32)| {
+                let within = |crumb: &&Crumb| (from..to).contains(&crumb.at.z);
+                crumbs.all.iter().filter(within).count()
+            };
+            let (near, far) = (laid((-2.0, 10.0)), laid((end - 12.0, end)));
+            assert!(near > 100 && far == 0, "{detail:?}: {near}, {far} far off");
+        }
+    }
+
+    /// WHAT IS KNOCKED OUT OF A WALL LEAVES THE WAY IT WAS DRIVEN, AS MUCH AS CAME LOOSE, NO TWO BITS ALIKE.
+    /// The one call other views throw masonry with. Mutants: every bit at the mean; the spread left out.
+    #[test]
+    fn what_is_knocked_out_leaves_the_way_it_was_driven() {
+        let kind = shipped_house();
+        let c = masonry(&kind)[0];
+        let mut view = View::new(&kind, 0.0);
+        view.show(&[]);
+        let root = view.world.query_filtered::<Entity, With<Breakage>>();
+        let root = { root }.single(&view.world).expect("the house");
+        let loose = CameLoose {
+            of: (root, c),
+            at: Vec3::new(40.0, -30.0, 0.0),
+            reach: 0.15,
+            m3: 0.03,
+            velocity: Vec3::X * 6.0,
+            spreads: 0.4,
+        };
+        view.world.write_message(loose);
+        view.show(&[]);
+        let crumbs = &view.rubble().crumbs.all;
+        let volume: f32 = (crumbs.iter())
+            .map(|crumb| 8.0 * crumb.half.element_product())
+            .sum();
+        assert!((0.3..1.2).contains(&(volume / loose.m3)), "{volume} m³");
+        let speeds: Vec<Vec3> = (crumbs.iter())
+            .filter_map(|crumb| match crumb.place {
+                Place::Air(flight) => Some(flight.velocity),
+                _ => None,
+            })
+            .collect();
+        let mean = speeds.iter().sum::<Vec3>() / speeds.len() as f32;
+        assert!((2.0..12.0).contains(&mean.x), "{mean} m/s");
+        let (slow, fast) = (speeds.iter().map(|v| v.x))
+            .fold((f32::INFINITY, 0.0_f32), |(a, b), x| (a.min(x), b.max(x)));
+        assert!(fast > 3.0 * slow.max(0.0), "from {slow} to {fast} m/s");
+        assert!(speeds.iter().any(|v| v.z.abs() > 0.5), "one beam");
     }
 
     /// A CHUNK THAT MOVES ONTO A CRUMB DRIVES IT OUT AHEAD OF ITS FACE, AND ONE THAT COMES DOWN ON IT
@@ -1550,16 +2120,9 @@ mod tests {
     fn a_chunk_drives_a_crumb_out_ahead_of_its_side_and_buries_it_under_its_foot() {
         let kind = shipped_house();
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
-        let ground = HeightGrid::new(
-            vec![-50.0; 4].into(),
-            2,
-            crate::terrain_grid::FIXTURE_EXTENT,
-        );
-        let bare = ShownFill::default();
-        let ground = ShownGround {
-            terrain: &ground,
-            rubble: &bare.0,
-        };
+        let ground = HeightGrid::new(vec![-50.0; 4].into(), 2, FIXTURE_EXTENT);
+        let fine = Fine::default();
+        let floor = fine.floor(&ground);
         // Fixture: a frame at 60 Hz in which the chunk alone moves 5 cm along the face that looks
         // most the way asked, toward a crumb that lies `gap` off that face's middle.
         let step = Step {
@@ -1574,29 +2137,22 @@ mod tests {
                 .max_by(|a, b| toward(a.1).total_cmp(&toward(b.1)))
                 .expect("the house has brickwork");
             let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
-            let mut site = Site::new(kind.clone(), Isometry3d::IDENTITY, 0);
+            let before = Step { now: 0, ..step };
+            let mut site = Site::new(kind.clone(), Isometry3d::IDENTITY, before);
             for other in (0..kind.layout.blocks.len()).filter(|&other| other != c) {
                 site.spend(other, 0);
             }
-            site.lay(c, None, Isometry3d::from_translation(normal * 0.05), 1);
+            site.lay(c, None, Isometry3d::from_translation(normal * 0.05), step);
             site.enclose();
-            let mut crumb = Crumb {
-                of: (Entity::PLACEHOLDER, 0),
-                matter,
-                stands_for_kg: 0.0,
-                half,
-                colour: [0.0; 3],
-                at: middle + normal * gap,
-                turn: Quat::IDENTITY,
-                place: Place::Ground,
-            };
+            let mut crumb = Crumb::fixture(matter, middle + normal * gap, Place::Ground(-50.0));
             let sites = [site];
             let scene = Scene {
                 sites: &sites,
-                ground,
+                floor,
                 step,
+                touched_s: 0.0,
             };
-            let moved = scene.shove(&mut crumb);
+            let moved = scene.shove(&mut crumb, &[(0, c)]);
             (moved, crumb.place, normal, sites[0].nearest(c, crumb.at).0)
         };
         let sideways = |normal: Vec3| -normal.y.abs();
@@ -1610,6 +2166,61 @@ mod tests {
         // Its foot meets the crumb's top first, which it may yet come to rest on.
         assert!(!shoved(down, half.y + 0.03).0);
         assert!(matches!(shoved(down, 0.03).1, Place::Lost));
+    }
+
+    /// A BIT THAT LIES ON A PIECE THAT TREMBLES LIES STILL. A heap's pieces creep for good, and a bit each such
+    /// move drove out of them would never be at rest, nor make room for what breaks next. Mutant: one
+    /// driven out of a face it only touches.
+    #[test]
+    fn a_bit_on_a_piece_that_trembles_lies_still() {
+        let kind = shipped_house();
+        let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
+        let ground = HeightGrid::new(vec![-50.0; 4].into(), 2, FIXTURE_EXTENT);
+        let fine = Fine::default();
+        let (c, normal, corners) = (kind.layout.blocks.iter().enumerate())
+            .filter(|&(c, _)| sheds(&kind, c))
+            .flat_map(|(c, block)| block.faces().into_iter().map(move |(n, on)| (c, n, on)))
+            .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
+            .expect("the house has brickwork");
+        let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+        let step = |now: u32| Step {
+            now,
+            dt: 1.0 / 60.0,
+        };
+        let mut sites = [Site::new(kind.clone(), Isometry3d::IDENTITY, step(0))];
+        for other in (0..kind.layout.blocks.len()).filter(|&other| other != c) {
+            sites[0].spend(other, 0);
+        }
+        // Fixture: a chip let go 5 cm over it, and 4 s of frames at 60 Hz, a fifth of a millimetre up in one
+        // and down in the next.
+        let start = Place::falling(Vec3::ZERO);
+        let mut crumb = Crumb::fixture(matter, middle + normal * 0.05, start);
+        crumb.half = Vec3::new(0.02, 0.01, 0.015);
+        let mut flew = 0;
+        for now in 1..=240 {
+            let up = Vec3::Y * 2e-4 * (now % 2) as f32;
+            sites[0].lay(c, None, Isometry3d::from_translation(up), step(now));
+            sites[0].enclose();
+            let scene = Scene {
+                sites: &sites,
+                floor: fine.floor(&ground),
+                step: step(now),
+                touched_s: flight::settles_s(1.0),
+            };
+            match crumb.place {
+                Place::Air(flight) => {
+                    scene.fly(&mut crumb, flight);
+                    flew = now;
+                }
+                Place::On(rest) => {
+                    scene.ride(&mut crumb, rest);
+                    scene.shove(&mut crumb, &[(0, c)]);
+                }
+                place => panic!("it lies on the piece, not {place:?}"),
+            }
+        }
+        // Believable: it has fallen and come to rest within a second.
+        assert!(flew < 60, "still in the air in frame {flew}");
     }
 
     /// EVERY BELT MEETS SMALL RUBBLE WITH ITS OWN TANK'S SHOE. Read off another kind's running gear, a
@@ -1653,9 +2264,10 @@ mod tests {
             Lay::of(Vec3::Y * -49.5, Quat::IDENTITY),
             Level::of(-49.8),
         );
-        let crumbs = view.show(&[crushed]).0;
-        let half = crumbs.first().expect("it leaves its units").half;
+        view.show(&[crushed]);
         view.show(&[]); // A frame reads its belts before its own crumbs fall.
+        let matter = matter_of(&house, largest).expect("it sheds rubble");
+        let half = matter.unit(false);
 
         let rubble = view.world.resource::<Rubble>();
         for (entity, kind) in belts {
