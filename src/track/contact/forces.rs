@@ -1255,7 +1255,7 @@ fn collect_bearings<O: TerrainOracle>(
                 // `pen` reads from the droop envelope, `travel` outside the rest face.
                 let field = (0..3).map(|k| pen[k] - travel[k]);
                 let solids = (overlaps.iter().flat_map(|hit| &hit.faces))
-                    .filter_map(|face| face.deepest(strip, slab.len));
+                    .filter_map(|face| face.deepest(strip, slab.len, &mut partition));
                 reading.rise[link].rise[edge] = field.chain(solids).fold(0.0, f32::max);
             }
             for patch in patches(

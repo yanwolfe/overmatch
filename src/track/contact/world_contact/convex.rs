@@ -71,7 +71,28 @@ mod envelope;
 pub(crate) struct PartitionScratch {
     envelope: envelope::Scratch,
     cells: Vec<Cell>,
-    clipped: Vec<Vec3>,
+    pub(super) cut: Cut,
+}
+
+/// A polygon cut by one half-plane after another, in two reused buffers.
+#[derive(Default)]
+pub(crate) struct Cut {
+    polygon: Vec<Vec3>,
+    next: Vec<Vec3>,
+}
+
+impl Cut {
+    fn start(&mut self, polygon: &[Vec3]) {
+        self.polygon.clear();
+        self.polygon.extend_from_slice(polygon);
+    }
+
+    /// Keep what lies on the nonnegative side of `plane`; whether anything does.
+    fn by(&mut self, plane: Vec3) -> bool {
+        clip_into(&self.polygon, plane, &mut self.next);
+        std::mem::swap(&mut self.polygon, &mut self.next);
+        !self.polygon.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -118,8 +139,17 @@ impl ClippedFace {
     /// How far the face stands inside the rest outer face over the lateral `strip` of a link
     /// `len` long (m), or `None` where it misses the strip. Depth is linear on the face, so a
     /// vertex holds the greatest.
-    pub(crate) fn deepest(&self, strip: (f32, f32), len: f32) -> Option<f32> {
-        (in_cell(&self.polygon, strip, (0.0, len)).iter())
+    pub(crate) fn deepest(
+        &self,
+        strip: (f32, f32),
+        len: f32,
+        PartitionScratch { cut, .. }: &mut PartitionScratch,
+    ) -> Option<f32> {
+        cut.start(&self.polygon);
+        if !cell(strip, (0.0, len)).into_iter().all(|side| cut.by(side)) {
+            return None;
+        }
+        (cut.polygon.iter())
             .map(|p| self.depth.dot(*p))
             .reduce(f32::max)
     }
@@ -134,8 +164,8 @@ const CLEAR: f32 = 1e-3;
 pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFace> {
     let mut faces = Vec::new();
     // Most triangles end outside the envelope: only one that is kept allocates.
-    let (mut polygon, mut clipped) = (Vec::new(), Vec::new());
-    'triangles: for &[a, b, c] in triangles {
+    let mut cut = Cut::default();
+    for &[a, b, c] in triangles {
         let flat = [a, b, c].map(|p| {
             let r = p - slab.origin;
             Vec2::new(r.dot(slab.axis), r.dot(slab.lat))
@@ -169,34 +199,32 @@ pub(crate) fn clip_faces(triangles: &[[Vec3; 3]], slab: &Slab) -> Vec<ClippedFac
             ends.reverse();
         }
         let envelope = [Vec3::Z * slab.reach - depth, depth + Vec3::Z * slab.travel];
-        polygon.clear();
-        polygon.extend(ends);
-        for plane in [
+        cut.start(&ends);
+        let inside = [
             Vec3::X,
             Vec3::new(-1.0, 0.0, slab.len),
             Vec3::new(0.0, 1.0, -slab.lateral.0),
             Vec3::new(0.0, -1.0, slab.lateral.1),
             envelope[0],
             envelope[1],
-        ] {
-            clip_into(&polygon, plane, &mut clipped);
-            std::mem::swap(&mut polygon, &mut clipped);
-            if polygon.is_empty() {
-                continue 'triangles;
-            }
+        ]
+        .into_iter()
+        .all(|plane| cut.by(plane));
+        if !inside {
+            continue;
         }
-        let area = signed_area(&polygon);
+        let area = signed_area(&cut.polygon);
         if area == 0.0 {
             continue; // A touching edge carries no projected support area.
         }
         if area < 0.0 {
-            polygon.reverse();
+            cut.polygon.reverse();
         }
         // Original triangle edges remain valid half-planes even when clipping creates nearly
         // coincident vertices. Reconstructing edges from that polygon can cut away real area.
         let edges = [0, 1, 2].map(|k| ends[k].cross(ends[(k + 1) % 3]));
         faces.push(ClippedFace {
-            polygon: polygon.clone(),
+            polygon: cut.polygon.clone(),
             depth,
             normal,
             planes: edges.into_iter().chain(envelope).collect(),
@@ -210,17 +238,14 @@ fn half_plane(len: f32, values: [f32; 3], half: usize) -> Vec3 {
     Vec3::new(slope, 0.0, values[half] - slope * half as f32 * len / 2.0)
 }
 
-fn in_cell(polygon: &[Vec3], strip: (f32, f32), u: (f32, f32)) -> Vec<Vec3> {
-    let mut polygon = polygon.to_vec();
-    for plane in [
+/// The half-planes of the rectangle `u` along the link by `strip` across it.
+fn cell(strip: (f32, f32), u: (f32, f32)) -> [Vec3; 4] {
+    [
         Vec3::new(1.0, 0.0, -u.0),
         Vec3::new(-1.0, 0.0, u.1),
         Vec3::new(0.0, 1.0, -strip.0),
         Vec3::new(0.0, -1.0, strip.1),
-    ] {
-        polygon = clip(&polygon, plane);
-    }
-    polygon
+    ]
 }
 
 /// Ignore solids wholly below the sampled field so they cannot repartition its quadrature.
@@ -230,21 +255,22 @@ pub(super) fn raised_faces<'a>(
     len: f32,
     pen: [f32; 3],
     travel: [f32; 3],
+    cut: &mut Cut,
 ) -> Vec<(usize, &'a ClippedFace)> {
+    let halves = [0, 1].map(|half| {
+        let u = (half as f32 * len / 2.0, (half + 1) as f32 * len / 2.0);
+        let [free, field] = [travel, pen].map(|values| half_plane(len, values, half));
+        (cell(strip, u), free, field)
+    });
     faces
         .filter(|(_, face)| {
-            (0..2).any(|half| {
-                let polygon = in_cell(
-                    &face.polygon,
-                    strip,
-                    (half as f32 * len / 2.0, (half + 1) as f32 * len / 2.0),
-                );
-                let depth = face.depth + half_plane(len, travel, half);
-                let raised = clip(&clip(&polygon, depth), depth - half_plane(len, pen, half));
-                signed_area(&raised).abs() > 0.0
-                    && raised.iter().any(|p| {
-                        depth.dot(*p) > 0.0 && (depth - half_plane(len, pen, half)).dot(*p) > 0.0
-                    })
+            halves.iter().any(|&(cell, free, field)| {
+                let depth = face.depth + free;
+                let raised = depth - field;
+                cut.start(&face.polygon);
+                (cell.into_iter().chain([depth, raised])).all(|plane| cut.by(plane))
+                    && signed_area(&cut.polygon).abs() > 0.0
+                    && (cut.polygon.iter()).any(|p| depth.dot(*p) > 0.0 && raised.dot(*p) > 0.0)
             })
         })
         .collect()
@@ -447,7 +473,7 @@ pub(super) fn patches(
             &scratch.cells,
             faces.len(),
             slab.lateral.1 - slab.lateral.0,
-            &mut scratch.clipped,
+            &mut scratch.cut.polygon,
             &mut scratch.envelope.counts.allocs,
         );
         pieces.count(Work::BeltPartitionPatches, regions.len());
@@ -844,6 +870,7 @@ mod tests {
             slab.len,
             pen,
             travel,
+            &mut Cut::default(),
         )
         .into_iter()
         .map(|(piece, face)| (piece, face.clone()))
@@ -1249,7 +1276,10 @@ mod tests {
         assert!((integral.length - 0.5).abs() < 1e-6);
         assert!((integral.area - 1.0 / 6.0).abs() < 1e-6);
         assert!((integral.centroid - Vec3::new(0.5, 0.25, 1.0)).length() < 1e-6);
-        assert!(in_cell(&polygon, (0.75, 1.0), (0.75, 1.0)).is_empty());
+        let mut cut = Cut::default();
+        cut.start(&polygon);
+        let beyond = cell((0.75, 1.0), (0.75, 1.0));
+        assert!(!beyond.into_iter().all(|side| cut.by(side)));
         let left = integral.slice(0.0, 0.5).unwrap();
         let right = integral.slice(0.5, 0.5).unwrap();
         assert!((left.area + right.area - integral.area).abs() < 1e-6);

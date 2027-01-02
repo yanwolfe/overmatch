@@ -605,7 +605,7 @@ impl Ground<'_, '_> {
             field,
             fill: &self.fill,
         };
-        // Bevy 0.20.1's slice map returns chunks in input order, whichever worker ran them.
+        // Bevy 0.20.1's slice map and scope return results in input order, whichever worker ran them.
         let pool = ComputeTaskPool::get();
         let near: Vec<Vec<Entity>> = (sources.par_splat_map(pool, None, |_, chunk| {
             (chunk.iter())
@@ -630,42 +630,63 @@ impl Ground<'_, '_> {
         every.dedup();
         let mut solids = RubbleBodies::gather(&self.rubble, &every, bodies);
         solids.stages = self.stages.as_deref().cloned();
-        let pairs: Vec<(&Source, &[Entity])> = (sources.iter())
-            .zip(near.iter().map(Vec::as_slice))
+        let pieces: Vec<RubbleBodies> = (sources.iter().zip(&near))
+            .map(|(source, near)| solids.for_source(source.tank, near))
             .collect();
-        let read = (pairs.par_splat_map(pool, None, |_, chunk| {
-            (chunk.iter())
-                .map(|&(source, near)| {
-                    let gear = self.gear(source);
-                    let pieces = solids.for_source(source.tank, near);
-                    let sides = Side::ALL.map(|side| {
-                        let si = side.index();
-                        let state = SideState {
-                            speed: source.drive.sides[si].speed,
-                            phase: source.drive.sides[si].phase,
-                            grip: Vec2::from(source.grip.sides[si]),
-                        };
-                        forces::read(
-                            &gear.side_input(side),
-                            state,
-                            source.affine,
-                            gear.params(),
-                            oracle,
-                            &pieces,
-                        )
-                    });
-                    let asleep = (sides.iter().flat_map(SideReading::colliders))
-                        .filter_map(|collider| solids.moving_body(collider))
-                        .filter(|&body| self.sleeping.contains(body))
-                        .collect();
-                    Reading { sides, asleep }
-                })
-                .collect::<Vec<_>>()
-        }))
-        .into_iter()
-        .flatten()
-        .collect();
+        // One task per side: a belt against another hull costs many times one on open ground, so
+        // sides shared out by count leave one core waiting for the other.
+        let sides = pool.scope(|scope| {
+            for (source, pieces) in sources.iter().zip(&pieces) {
+                for side in Side::ALL {
+                    scope.spawn(async move { self.read_side(source, side, oracle, pieces) });
+                }
+            }
+        });
+        let mut sides = sides.into_iter();
+        let read = (sources.iter())
+            .map(|_| {
+                let [(left, mut asleep), (right, more)] =
+                    Side::ALL.map(|_| sides.next().expect("every source spawned both its sides"));
+                asleep.extend(more);
+                Reading {
+                    sides: [left, right],
+                    asleep,
+                }
+            })
+            .collect();
+        drop(pieces);
         (read, Arc::new(solids))
+    }
+
+    /// One side of `source` over `pieces`, its own candidates, and the sleeping dynamic bodies it
+    /// bears on.
+    fn read_side(
+        &self,
+        source: &Source,
+        side: Side,
+        oracle: &Covered,
+        pieces: &RubbleBodies,
+    ) -> (SideReading, Vec<Entity>) {
+        let gear = self.gear(source);
+        let si = side.index();
+        let state = SideState {
+            speed: source.drive.sides[si].speed,
+            phase: source.drive.sides[si].phase,
+            grip: Vec2::from(source.grip.sides[si]),
+        };
+        let reading = forces::read(
+            &gear.side_input(side),
+            state,
+            source.affine,
+            gear.params(),
+            oracle,
+            pieces,
+        );
+        let asleep = (reading.colliders())
+            .filter_map(|collider| pieces.moving_body(collider))
+            .filter(|&body| self.sleeping.contains(body))
+            .collect();
+        (reading, asleep)
     }
 }
 

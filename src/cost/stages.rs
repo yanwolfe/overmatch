@@ -101,7 +101,6 @@ labelled!(
         BeltSlabAabbPasses = "belt_slab_aabb_passes",
         BeltOverlaps = "belt_overlaps",
         BeltDynamicContacts = "belt_dynamic_contacts",
-        BeltDispatches = "belt_dispatches",
         BeltBoundaryBuilds = "belt_boundary_builds",
         BeltPartitionFaces = "belt_partition_faces",
         BeltPartitionCells = "belt_partition_cells",
