@@ -8,20 +8,33 @@
 (
     // moving, kept: lumps and half-size pieces that move at once, and that there are. flying: bits that move
     // at once, in lumps or alone. near, far: bits drawn in 28 triangles and in 12, whole draws of 512.
-    // finest: the least bit made.
+    // finest: the least bit that comes loose. laid: the least of a mound's bed, in which what is finer lies as
+    // as much plan of it.
     budget: (
-        low: ((moving: 32, kept: 96, flying: 256, near: 1024, far: 5120, finest: Shard),
-            Resolution("client cost of small rubble: 90,112 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and the room goes to what is larger")),
-        medium: ((moving: 64, kept: 256, flying: 512, near: 2048, far: 8192, finest: Chip),
-            Resolution("client cost of small rubble: 155,648 triangles a pass at the most (DERIVED)")),
-        high: ((moving: 128, kept: 512, flying: 1024, near: 4096, far: 12288, finest: Chip),
+        limits: ((moving: 128, kept: 512, flying: 1024),
+            Resolution("client cost of small rubble that moves. One for every level, for a lump can hide a part of a tank")),
+        low: ((near: 1024, far: 5120, finest: Shard, laid: Bat),
+            Resolution("client cost of small rubble: 90,112 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and a bed of 39 bits a square metre (DERIVED)")),
+        medium: ((near: 2048, far: 8192, finest: Chip, laid: Shard),
+            Resolution("client cost of small rubble: 155,648 triangles a pass at the most (DERIVED), a bed of 69 bits a square metre (DERIVED)")),
+        high: ((near: 4096, far: 12288, finest: Chip, laid: Chip),
             Resolution("client cost of small rubble: 262,144 triangles a pass at the most (DERIVED): a house driven flat is some 80 m2 of bed at 94 bits a square metre, and as much again")),
     ),
     look: (
         chipped: (0.45, Taste("small rubble silhouette: a corner is knocked off by up to this share of half a brick's height along each edge: enough that no two bricks look alike, little enough that a brick reads as one")),
+        knocked: ((0.3, 1.0), Taste("small rubble silhouette: the least and the most of that a corner loses along one edge")),
+        torn: ((0.3, 0.9), Taste("small rubble silhouette: how far out a bat's torn end reaches at its corners, over its half length")),
+        juts: ((0.7, 1.0), Taste("small rubble silhouette: how far out it reaches where it juts between them, over the same")),
+        juts_aside: (0.6, Taste("small rubble silhouette: how far off its middle that is, over its half width")),
+        skins: ((0.75, 1.0), Taste("small rubble silhouette: how far out the corners of a shard's skin lie, over its half sides")),
+        uneven: (0.3, Taste("small rubble silhouette: how far round a shard's corners lie off an even ring, over the way from one to the next")),
+        backs: ((0.4, 0.95), Taste("small rubble silhouette: how far out the corners of a shard's broken back lie, over those of its skin")),
+        backs_deep: ((0.1, 1.0), Taste("small rubble silhouette: how far behind its middle they lie, over its half thickness")),
+        worn: ((0.35, 1.0), Taste("small rubble silhouette: how far out a chip's corners lie, over its half sides")),
         gape_m: (0.007, Taste("fresh break look: how far the joints of a crushed piece stand open as it breaks, so that one sees what it comes apart into before it falls")),
         flung_most: (1.9, Taste("small rubble motion: no bit is squeezed out faster than this many times the mean, so that one sees where it came from")),
         snaps_m: (0.13, StandIn("for the strength of brick in a landing: how high up from its foot a fallen piece breaks into bats and shards where it lies")),
+        snaps_m_s: (1.0, StandIn("for the same strength: what lands slower than this is set down, and nothing of it breaks")),
         strays: (0.35, StandIn("for how bits knock each other aside on their way out: how far one leaves from the way the press drives it, over that way's length")),
         lifts: (0.5, StandIn("for the matter under it that gives way: how far up the topmost bits are driven, over how far out")),
         roughness: (0.95, Taste("small rubble optics: broken masonry is matt")),
@@ -56,6 +69,9 @@
             fines_per_m3: (300.0, Taste("fresh break look: how many bits smaller than a brick's thickness are seen to leave a cubic metre of it")),
             shard_m: ((0.06, 0.11), Unknown("how long the shortest and the longest shard is: ASSUMED, by eye on photographs of demolition heaps. Settled by a sieve grading of one")),
             chip_m: ((0.02, 0.05), Unknown("how long the smallest and the largest chip is: ASSUMED, by the same photographs; the same grading would settle it")),
+            thick: ((0.3, 0.55), Unknown("how thick a shard or a chip is over its length: ASSUMED, flat as what splits off a face is, by the same photographs; the same grading would settle it")),
+            wide: ((0.55, 0.9), Unknown("how wide one is over its length: ASSUMED, by the same photographs; the same grading would settle it")),
+            bat_long: ((0.35, 0.7), Unknown("how long the shortest and the longest bat is, over a whole brick: ASSUMED, by the same photographs; a shorter part of one is a shard. Settled by measuring the bats of a demolition heap")),
             laid_per_m2: ((6.0, 18.0, 40.0, 30.0), Unknown("how many whole bricks, bats, shards and chips show on a square metre of broken brick: ASSUMED, by eye on photographs of demolition heaps. Settled by counting a square metre of one")),
             loose_bulking: (1.67, Derived("the room broken masonry takes lying loose over its wall's volume, from the same table as bulk.units.rubble.bulking in materials.ron; CLAIMED, not re-read")),
             sinks_m: (0.03, Unknown("how far loose brick gives under a piece that comes to lie on it: ASSUMED half a brick's height. Settled by setting a half-size piece down on a demolition heap")),

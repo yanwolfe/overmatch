@@ -77,6 +77,8 @@ impl Cut {
 
     /// One of its solids, in the box of half side 1.
     fn solid(self, rng: &mut ViewRng) -> Block {
+        let look = matter::look();
+        let any = |(low, high): (f32, f32), rng: &mut ViewRng| rng.range(low, high);
         let points = match self {
             Self::Whole => brick([0, 3, 5, 6, 1, 7], 4, rng),
             Self::Bat => {
@@ -85,25 +87,25 @@ impl Cut {
                     .filter(|corner| corner.x < 0.0)
                     .collect();
                 for (y, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                    points.push(Vec3::new(1.0 - rng.range(0.1, 0.7), y, z));
+                    points.push(Vec3::new(any(look.torn, rng), y, z));
                 }
-                let mut aside = || rng.range(-0.6, 0.6);
+                let mut aside = || rng.range(-look.juts_aside, look.juts_aside);
                 let out = [Vec2::new(aside(), aside()), Vec2::new(aside(), aside())];
                 points.push(out[0].extend(1.0).zxy());
-                points.push(out[1].extend(1.0 - rng.range(0.0, 0.3)).zxy());
+                points.push(out[1].extend(any(look.juts, rng)).zxy());
                 points
             }
             Self::Shard => {
                 // Five corners of skin, and a broken back.
                 let ring = |k: usize, of: usize, rng: &mut ViewRng| {
-                    let turn = (k as f32 + rng.range(-0.3, 0.3)) / of as f32;
-                    Vec2::from_angle(turn * std::f32::consts::TAU) * rng.range(0.75, 1.0)
+                    let turn = (k as f32 + rng.range(-look.uneven, look.uneven)) / of as f32;
+                    Vec2::from_angle(turn * std::f32::consts::TAU) * any(look.skins, rng)
                 };
                 let skin = (0..5).map(|k| ring(k, 5, rng).extend(-1.0).xzy());
                 let mut points: Vec<Vec3> = skin.collect();
                 for k in 0..4 {
-                    let out = ring(k, 4, rng) * rng.range(0.4, 0.95);
-                    points.push(out.extend(rng.range(0.1, 1.0)).xzy());
+                    let out = ring(k, 4, rng) * any(look.backs, rng);
+                    points.push(out.extend(any(look.backs_deep, rng)).xzy());
                 }
                 points
             }
@@ -111,7 +113,7 @@ impl Cut {
                 .map(|k| {
                     let side = |bit: usize| if k & bit == 0 { -1.0 } else { 1.0 };
                     Vec3::new(side(1), side(2), side(4))
-                        * Vec3::from_array(std::array::from_fn(|_| rng.range(0.35, 1.0)))
+                        * Vec3::from_array(std::array::from_fn(|_| any(look.worn, rng)))
                 })
                 .collect(),
         };
@@ -131,9 +133,10 @@ fn brick<const N: usize>(by: [usize; N], knocked: usize, rng: &mut ViewRng) -> V
                 return vec![at];
             }
             // As far along each edge as it is knocked in, on a brick.
-            let deep = matter::look().chipped * BRICK.min_element();
+            let look = matter::look();
+            let deep = look.chipped * BRICK.min_element();
             let mut along = |axis: Vec3| {
-                let in_by = deep * rng.range(0.3, 1.0) / axis.dot(BRICK);
+                let in_by = deep * rng.range(look.knocked.0, look.knocked.1) / axis.dot(BRICK);
                 at - axis * at * in_by
             };
             vec![along(Vec3::X), along(Vec3::Y), along(Vec3::Z)]

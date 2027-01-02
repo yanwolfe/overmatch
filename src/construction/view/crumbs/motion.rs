@@ -64,14 +64,15 @@ impl Bounds {
     }
 }
 
-/// One law chunk as drawn: its construction frame's pose now and at the last running frame.
+/// One law chunk as drawn: its construction frame's pose now, and before the step that `moved` it.
 #[derive(Clone, Copy)]
 struct Drawn {
     frame: Isometry3d,
     last: Isometry3d,
     /// The fallen piece that draws it; `None` while the construction does.
     by: Option<Entity>,
-    moved: u32,
+    /// Frames are not alike, so its speed is read over this one and not over whichever asks.
+    moved: Step,
     /// Spent: drawn nowhere. It keeps the pose it was last drawn at, and `last` the one before.
     gone: bool,
 }
@@ -90,12 +91,12 @@ pub(super) struct Site {
 
 impl Site {
     /// `kind` standing whole at `frame`.
-    pub(super) fn new(kind: Arc<ConstructionKind>, frame: Isometry3d, now: u32) -> Self {
+    pub(super) fn new(kind: Arc<ConstructionKind>, frame: Isometry3d, step: Step) -> Self {
         let still = Drawn {
             frame,
             last: frame,
             by: None,
-            moved: now,
+            moved: step,
             gone: false,
         };
         let spheres = (kind.layout.blocks.iter())
@@ -106,14 +107,14 @@ impl Site {
             shapes: kind.layout.blocks.iter().map(Shape::of).collect(),
             spheres,
             bounds: Bounds::default(),
-            moved: now,
+            moved: step.now,
             kind,
         }
     }
 
     /// Chunk `c` is drawn `by` that piece with its construction frame at `frame`. A change of
     /// drawer is no motion: a late joiner first sees a fallen chunk standing.
-    pub(super) fn lay(&mut self, c: usize, by: Option<Entity>, frame: Isometry3d, now: u32) {
+    pub(super) fn lay(&mut self, c: usize, by: Option<Entity>, frame: Isometry3d, step: Step) {
         let chunk = &mut self.chunks[c];
         if chunk.frame == frame && chunk.by == by && !chunk.gone {
             return;
@@ -122,36 +123,36 @@ impl Site {
             frame,
             last: if chunk.by == by { chunk.frame } else { frame },
             by,
-            moved: now,
+            moved: step,
             gone: false,
         };
         self.spheres[c] = sphere(&self.kind.layout.blocks[c], frame);
-        self.moved = now;
+        self.moved = step.now;
     }
 
     /// Chunk `c` is spent.
     pub(super) fn spend(&mut self, c: usize, now: u32) {
         let chunk = &mut self.chunks[c];
         if !chunk.gone {
-            if !(now.wrapping_sub(1)..=now).contains(&chunk.moved) {
+            if !(now.wrapping_sub(1)..=now).contains(&chunk.moved.now) {
                 chunk.last = chunk.frame; // It had come to rest.
             }
-            (chunk.gone, chunk.moved, self.moved) = (true, now, now);
+            (chunk.gone, chunk.moved.now, self.moved) = (true, now, now);
         }
     }
 
     /// How chunk `c`, spent in this frame, was moving when it was last drawn: its velocity at world
     /// point `at`, m/s, and its turning, rad/s.
-    pub(super) fn left(&self, c: usize, at: Vec3, step: Step) -> (Vec3, Vec3) {
+    pub(super) fn left(&self, c: usize, at: Vec3) -> (Vec3, Vec3) {
         let chunk = &self.chunks[c];
         let before = chunk.last * Vec3::from(chunk.frame.inverse_transform_point(at));
-        let velocity = step.velocity(before, at);
+        let velocity = chunk.moved.velocity(before, at);
         if velocity == Vec3::ZERO {
             return default();
         }
         let by = chunk.frame.rotation * chunk.last.rotation.inverse();
         let by = if by.w < 0.0 { -by } else { by };
-        (velocity, by.to_scaled_axis() / step.dt)
+        (velocity, by.to_scaled_axis() / chunk.moved.dt)
     }
 
     pub(super) fn gone(&self, c: usize) -> bool {
@@ -185,7 +186,7 @@ impl Site {
     }
 
     pub(super) fn chunk_moved(&self, c: usize, now: u32) -> bool {
-        self.chunks[c].moved == now
+        self.chunks[c].moved.now == now
     }
 
     pub(super) fn frame(&self, c: usize) -> Isometry3d {
@@ -195,7 +196,7 @@ impl Site {
     /// Where chunk `c` was drawn a frame before `now`, and where it is.
     pub(super) fn frames(&self, c: usize, now: u32) -> (Isometry3d, Isometry3d) {
         let chunk = &self.chunks[c];
-        let last = if chunk.moved == now {
+        let last = if chunk.moved.now == now {
             chunk.last
         } else {
             chunk.frame
@@ -213,6 +214,26 @@ impl Site {
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .expect("a hull has faces");
         (gap, frame.rotation * normal)
+    }
+
+    /// What share of the way from the first world point to the second it is before chunk `c` is entered by
+    /// `deep` m; `None` where it is not, or was from the start.
+    pub(super) fn enters(&self, c: usize, (from, to): (Vec3, Vec3), deep: f32) -> Option<f32> {
+        let frame = self.chunks[c].frame;
+        let [from, to] = [from, to].map(|at| Vec3::from(frame.inverse_transform_point(at)));
+        let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
+        for &(normal, offset) in &self.kind.layout.blocks[c].planes {
+            let [before, after] = [from, to].map(|at| normal.dot(at) - offset + deep);
+            if before > 0.0 && after > 0.0 {
+                return None;
+            }
+            if before > 0.0 {
+                enters = enters.max(before / (before - after));
+            } else if after > 0.0 {
+                leaves = leaves.min(before / (before - after));
+            }
+        }
+        (0.0 < enters && enters < leaves).then_some(enters)
     }
 
     /// Where chunk `c` lies over what is under it, along its longest way in plan.
@@ -244,7 +265,7 @@ impl Site {
     /// Chunk `c`'s drawn velocity at world point `at`, m/s.
     pub(super) fn velocity(&self, c: usize, at: Vec3, step: Step) -> Vec3 {
         let chunk = &self.chunks[c];
-        if chunk.moved == step.now && !chunk.gone {
+        if chunk.moved.now == step.now && !chunk.gone {
             let before = chunk.last * Vec3::from(chunk.frame.inverse_transform_point(at));
             step.velocity(before, at)
         } else {
@@ -372,7 +393,10 @@ impl Tread {
 
 #[cfg(test)]
 mod tests {
+    use bevy::math::DVec3;
+
     use super::*;
+    use crate::construction::tests::shipped_house;
 
     /// A SOLE THAT COMES DOWN ON A CRUMB SQUEEZES IT OUT, and one that lifts leaves it. A tank that
     /// rolls straight on has soles that stand still on what they bear on, so without this a crossing
@@ -399,5 +423,49 @@ mod tests {
         let squeezed = |sole: Vec3| press(sole, Vec3::Y, aside, 2.0 * half.y, 1.0 / 60.0).1;
         assert!(squeezed(Vec3::NEG_Y).x > 0.0);
         assert_eq!(squeezed(Vec3::Y).length(), 0.0);
+    }
+
+    /// WHAT A SPENT CHUNK LEAVES WITH IS HOW FAST IT WAS SEEN TO GO, HOWEVER UNEVEN THE FRAMES: its bricks would
+    /// else shoot out of it after a long one. Mutant: its last way over the length of the frame it is spent
+    /// in.
+    #[test]
+    fn a_spent_chunk_leaves_as_fast_as_it_went() {
+        let goes = Vec3::new(3.0, -1.0, 0.0);
+        // Fixture: a frame of 50 ms in which it goes, and one of 17 ms in which it is spent.
+        let [stood, went] = [(0, 0.017), (1, 0.05)].map(|(now, dt)| Step { now, dt });
+        let mut site = Site::new(shipped_house(), Isometry3d::IDENTITY, stood);
+        let frame = Isometry3d::from_translation(goes * went.dt);
+        site.lay(0, None, frame, went);
+        site.spend(0, went.now + 1);
+        let (velocity, spin) = site.left(0, Vec3::Y);
+        assert!(velocity.distance(goes) < 1e-3, "{velocity} m/s");
+        assert_eq!(spin, Vec3::ZERO);
+    }
+
+    /// A WAY INTO A CHUNK ENDS WHERE IT GOES IN, from every side, and one that passes it does not: a bit would
+    /// else fall through a floor, or hang beside a wall. Mutants: how deep it may stand left out; where the
+    /// way leaves it read for where it enters.
+    #[test]
+    fn a_way_into_a_chunk_ends_where_it_enters() {
+        let kind = shipped_house();
+        let step = Step { now: 0, dt: 0.017 };
+        let at = Isometry3d::new(Vec3::new(4.0, 1.0, -2.0), Quat::from_rotation_z(0.4));
+        let site = Site::new(kind.clone(), at, step);
+        let deep = 0.004;
+        for (c, block) in kind.layout.blocks.iter().enumerate() {
+            let middle = at * block.matter(DVec3::ZERO).centroid().as_vec3();
+            for (normal, on) in block.faces() {
+                let normal = at.rotation * normal;
+                let face = at * (on.iter().sum::<Vec3>() / on.len() as f32);
+                let from = face + normal;
+                let share = (site.enters(c, (from, middle), deep)).expect("it goes in");
+                let (gap, _) = site.nearest(c, from.lerp(middle, share));
+                assert!((gap + deep).abs() < 1e-3, "chunk {c}: {gap} m off");
+                assert_eq!(site.enters(c, (from, face + normal * 0.01), deep), None);
+                let out = normal.any_orthonormal_vector() * 50.0;
+                assert_eq!(site.enters(c, (from + out, middle + out), deep), None);
+                assert_eq!(site.enters(c, (middle, from), deep), None, "out of it");
+            }
+        }
     }
 }

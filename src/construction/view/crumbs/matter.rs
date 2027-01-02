@@ -21,6 +21,9 @@ use crate::vfx::look::{
     count_pair, fraction, fraction_vec3, look_table, positive, positive_vec3, sampled_pair,
 };
 
+/// Resolution: a part of a unit longer than this, over the whole of it, is drawn as a whole one.
+const WHOLE: f32 = 0.9;
+
 const FILE: &str = "assets/materials/crumbs.ron";
 const SHIPPED: &str = include_str!("../../../../assets/materials/crumbs.ron");
 
@@ -32,20 +35,28 @@ struct CrumbsFile {
     matter: KeyedMap<Shed>,
 }
 
-/// What all small rubble of a client may cost at once, whatever was broken.
+/// How much of all small rubble a client moves at once, whatever was broken: at every setting the same,
+/// for a lump can hide a part of a tank, and bits that find no room in the air make none.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Budget {
-    /// Clumps and half-size pieces that move, and that there are.
+pub(super) struct Limits {
+    /// Lumps and half-size pieces that move, and that there are.
     pub(super) moving: usize,
     pub(super) kept: usize,
     /// Bits in the air, or finding their rest.
     pub(super) flying: usize,
+}
+
+/// What of it is drawn at once.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Budget {
     /// Bits drawn in their near form, and in their far one.
     pub(super) near: usize,
     pub(super) far: usize,
-    /// The least a bit is.
+    /// The least a bit is that comes loose, and one of a mound's bed.
     pub(super) finest: Cut,
+    pub(super) laid: Cut,
 }
 
 impl Budget {
@@ -58,6 +69,7 @@ impl Budget {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Budgets {
+    limits: Sourced<Limits>,
     low: Sourced<Budget>,
     medium: Sourced<Budget>,
     high: Sourced<Budget>,
@@ -90,6 +102,7 @@ look_table! { pub(super) Look {
     gape_m: f32 => positive,
     flung_most: f32 => positive,
     snaps_m: f32 => positive,
+    snaps_m_s: f32 => positive,
     strays: f32 => fraction,
     lifts: f32 => fraction,
     roughness: f32 => fraction,
@@ -97,6 +110,15 @@ look_table! { pub(super) Look {
     bed_m: f32 => positive,
     lumps_m: f32 => positive,
     tipped_rad: f32 => positive,
+    knocked: (f32, f32) => sampled_pair,
+    torn: (f32, f32) => sampled_pair,
+    juts: (f32, f32) => sampled_pair,
+    juts_aside: f32 => fraction,
+    skins: (f32, f32) => sampled_pair,
+    uneven: f32 => fraction,
+    backs: (f32, f32) => sampled_pair,
+    backs_deep: (f32, f32) => sampled_pair,
+    worn: (f32, f32) => sampled_pair,
     grains_per_m: Vec3 => positive_vec3,
     grains: Vec3 => fraction_vec3,
     dust: f32 => fraction,
@@ -124,6 +146,9 @@ look_table! { pub(super) Shed {
     fines_per_m3: f32 => positive,
     shard_m: (f32, f32) => sampled_pair,
     chip_m: (f32, f32) => sampled_pair,
+    thick: (f32, f32) => sampled_pair,
+    wide: (f32, f32) => sampled_pair,
+    bat_long: (f32, f32) => sampled_pair,
     laid_per_m2: Vec4 => positive_vec4,
     loose_bulking: f32 => positive,
     sinks_m: f32 => positive,
@@ -183,9 +208,9 @@ impl Matter {
     /// What a part of a unit of these half sides is.
     pub(super) fn cut_of(&self, half: Vec3) -> Cut {
         let part = half.max_element() / self.unit(false).x;
-        if part > 0.9 {
+        if part > WHOLE {
             Cut::Whole
-        } else if part > 0.35 {
+        } else if part > self.shed.bat_long.0 {
             Cut::Bat
         } else {
             Cut::Shard
@@ -212,15 +237,38 @@ impl Matter {
         }
     }
 
-    /// How many of each cut show on a square metre of its rubble.
-    pub(super) fn bed(&self) -> [(Cut, f32); 4] {
+    /// How many of each cut show on a square metre of its rubble, none under `least`: what would be lies there
+    /// as one of that, in as much of the plan.
+    pub(super) fn bed(&self, least: Cut) -> Vec<(Cut, f32)> {
         let [whole, bat, shard, chip] = self.shed.laid_per_m2.to_array();
-        [
+        let all = [
             (Cut::Whole, whole),
             (Cut::Bat, bat),
             (Cut::Shard, shard),
             (Cut::Chip, chip),
-        ]
+        ];
+        let finer: f32 = (all.iter().filter(|(cut, _)| *cut < least))
+            .map(|&(cut, per_m2)| per_m2 * self.plan_m2(cut))
+            .sum();
+        (all.into_iter().filter(|(cut, _)| *cut >= least))
+            .map(|(cut, per_m2)| {
+                let more = finer / self.plan_m2(least);
+                (cut, if cut == least { per_m2 + more } else { per_m2 })
+            })
+            .collect()
+    }
+
+    /// What one `cut` covers as it lies, in the mean, m².
+    fn plan_m2(&self, cut: Cut) -> f32 {
+        let mean = |(low, high): (f32, f32)| low.midpoint(high);
+        let splinter = |long: (f32, f32)| mean(long) * mean(long) * mean(self.shed.wide);
+        let whole = 4.0 * self.unit(false).x * self.unit(false).z;
+        match cut {
+            Cut::Whole => whole,
+            Cut::Bat => whole * mean(self.shed.bat_long),
+            Cut::Shard => splinter(self.shed.shard_m),
+            Cut::Chip => splinter(self.shed.chip_m),
+        }
     }
 
     /// The sides of a lying unit and its joint, m.
@@ -230,14 +278,19 @@ impl Matter {
 
     /// Half sides of one `cut` of a unit, as it lies.
     pub(super) fn bit(&self, cut: Cut, rng: &mut ViewRng) -> Vec3 {
-        let splinter = |(short, long): (f32, f32), rng: &mut ViewRng| {
-            let half = rng.range(short, long) / 2.0;
-            // Flat, as what splits off a face is.
-            half * Vec3::new(1.0, rng.range(0.3, 0.55), rng.range(0.55, 0.9))
+        let Shed {
+            thick,
+            wide,
+            bat_long,
+            ..
+        } = self.shed;
+        let splinter = |long: (f32, f32), rng: &mut ViewRng| {
+            let half = rng.range(long.0, long.1) / 2.0;
+            half * Vec3::new(1.0, rng.range(thick.0, thick.1), rng.range(wide.0, wide.1))
         };
         match cut {
             Cut::Whole => self.unit(false),
-            Cut::Bat => self.unit(false) * Vec3::new(rng.range(0.35, 0.7), 1.0, 1.0),
+            Cut::Bat => self.unit(false) * Vec3::new(rng.range(bat_long.0, bat_long.1), 1.0, 1.0),
             Cut::Shard => splinter(self.shed.shard_m, rng),
             Cut::Chip => splinter(self.shed.chip_m, rng),
         }
@@ -300,7 +353,11 @@ pub(super) fn look() -> &'static Look {
     &DATA.look
 }
 
-/// What small rubble may cost where the setting Rubble stands at `detail`.
+pub(super) fn limits() -> &'static Limits {
+    &DATA.budgets.limits.0
+}
+
+/// What small rubble may cost to draw where the setting Rubble stands at `detail`.
 pub(super) fn budget(detail: RubbleDetail) -> &'static Budget {
     DATA.budgets.of(detail)
 }
@@ -368,6 +425,27 @@ fn parse(text: &str) -> Result<Data, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A COARSER BED COVERS AS MUCH OF THE GROUND, in fewer bits and none finer than asked for. Mutants: what
+    /// is finer left out; as many of the coarser for it.
+    #[test]
+    fn a_coarser_bed_covers_as_much() {
+        let matter = matter("Brick").expect("the shipped brick");
+        let covers = |least: Cut| -> (f32, f32) {
+            let bed = matter.bed(least);
+            assert!(bed.iter().all(|&(cut, _)| cut >= least), "{bed:?}");
+            (bed.into_iter()).fold((0.0, 0.0), |(plan, bits), (cut, per_m2)| {
+                (plan + per_m2 * matter.plan_m2(cut), bits + per_m2)
+            })
+        };
+        let (plan, mut bits) = covers(Cut::Chip);
+        for least in [Cut::Shard, Cut::Bat, Cut::Whole] {
+            let (covered, fewer) = covers(least);
+            assert!((covered / plan - 1.0).abs() < 1e-4, "{covered} of {plan}");
+            assert!(fewer < bits, "{fewer} bits");
+            bits = fewer;
+        }
+    }
 
     /// WHATEVER A PRESS CAN CRUSH HAS SOMETHING TO DRAW. The server crushes a chunk of any substance
     /// that states its units; without a row here it would vanish from every screen, nothing in its

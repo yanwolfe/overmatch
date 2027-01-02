@@ -311,7 +311,7 @@ impl Row {
             }
             Row::Rubble => {
                 "The loose bricks of broken walls. \
-                 LOW draws fewer and coarser ones, and moves fewer of them at once."
+                 LOW draws fewer and coarser ones; they hide as much either way."
             }
             Row::VSync => {
                 "ON locks frames to the display. FAST is uncapped without tearing. \

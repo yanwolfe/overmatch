@@ -1,6 +1,8 @@
 //! How a loose bit moves by itself, in the game's environment destruction (game state only, view only):
 //! a box under gravity whose corners meet the fine rubble, the ground and the whole pieces. It lands with
 //! its substance's restitution and friction, turns as its inertia has it, and rests as it comes to lie.
+//! Where it comes down does not depend on how long the frames are: it falls as a thrown thing does, and
+//! each step ends where a corner first meets something ([`Scene::goes`]).
 //! The law and the page it was judged on: `.agents/scratch/crushed-rubble-into-the-game-2027-01-01.md`.
 //!
 //! Bits do not meet each other, nor the lumps among them ([`super::bodies`]): where many come to lie
@@ -8,14 +10,17 @@
 
 use bevy::prelude::*;
 
+use super::fine::Floor;
 use super::motion::{BEARING_COS, Bounds, Site, Step, slope};
-use super::{Crumb, Place, Rest, matter};
-use crate::fill::ShownGround;
+use super::{Crumb, Place, Rest};
 use crate::track::derive::G;
 
 /// Resolution: one step of a bit, s, and the most a frame takes: a longer frame has longer steps.
 const STEP_S: f32 = 1.0 / 120.0;
-const STEPS: f32 = 4.0;
+const STEPS: f32 = 8.0;
+/// Resolution: how many times a frame a step may end early, where the bit meets something. What is left of
+/// the frame after as many is lost: it lies in a corner by then.
+const MEETS: usize = 4;
 /// Resolution: how often a step goes over its contacts. Each settles what the others changed.
 const TURNS: usize = 4;
 /// Resolution: how far out along a bit's half sides the corners are that meet things: a broken one's are
@@ -42,32 +47,6 @@ const CALM_S: f32 = 0.12;
 const TOUCHED_S: f32 = 3.0;
 /// Resolution: the fastest a bit turns, rad/s: 13° a step.
 pub(super) const SPIN_RAD_S: f32 = 28.0;
-
-/// What loose things come down on: the fine rubble, a bed of loose bricks under the surface that tracks
-/// run on, or the terrain where that is higher.
-#[derive(Clone, Copy)]
-pub(super) struct Floor<'a>(pub(super) ShownGround<'a>);
-
-impl Floor<'_> {
-    pub(super) fn height_at(&self, at: Vec2) -> f32 {
-        (self.rubble(at)).map_or_else(|| self.terrain(at), |(height, _)| height)
-    }
-
-    pub(super) fn terrain(&self, at: Vec2) -> f32 {
-        self.0.terrain.height_at(at.x, at.y)
-    }
-
-    /// The height of the fine rubble at `at` and its normal, where it stands over the terrain.
-    pub(super) fn rubble(&self, at: Vec2) -> Option<(f32, Vec3)> {
-        let (surface, rise) = self.0.rubble.facet(at)?;
-        let height = surface - matter::look().bed_m;
-        (height > self.terrain(at)).then(|| (height, Vec3::new(-rise.x, 1.0, -rise.y).normalize()))
-    }
-
-    pub(super) fn contains(&self, at: Vec2) -> bool {
-        self.0.contains(at)
-    }
-}
 
 /// How a bit moves by itself.
 #[derive(Clone, Copy, Debug, Default)]
@@ -135,13 +114,20 @@ pub(super) fn unspin(half: Vec3) -> Vec3 {
     3.0 / (Vec3::splat(square.element_sum()) - square)
 }
 
+/// The corners that meet things of a bit of half sides `half`, turned by `turn`, from its middle.
+fn corners(half: Vec3, turn: Quat) -> [Vec3; 8] {
+    std::array::from_fn(|corner| {
+        let side = |bit: usize| if corner & bit == 0 { -CORNER } else { CORNER };
+        turn * (half * Vec3::new(side(1), side(2), side(4)))
+    })
+}
+
 impl Scene<'_> {
     /// Moves `crumb`, in `flight`, through this frame: the fastest it came down on something, m/s, and none
     /// where nothing was struck.
     pub(super) fn fly(&self, crumb: &mut Crumb, mut flight: Flight) -> f32 {
         let dt = self.step.dt;
         let steps = (dt / STEP_S).round().clamp(1.0, STEPS);
-        let h = dt / steps;
         let reach = crumb.half.length();
         let way = (flight.velocity.length() + G * dt) * dt;
         let mut about = Bounds::default();
@@ -151,22 +137,28 @@ impl Scene<'_> {
             .filter(|&(s, c)| !self.sites[s].gone(c))
             .filter(|&(s, c)| self.sites[s].nearest(c, crumb.at).0 < reach + way)
             .collect();
-        // The plane of the ground under it, for all of a frame: a bit is smaller than what the ground turns
-        // in, and goes no farther.
-        let height = |at: Vec2| self.floor.height_at(at);
-        let lies = (crumb.at.y - height(crumb.at.xz()) < 2.0 * reach + way)
-            .then(|| slope(height, crumb.at.xz()));
         let mut struck: f32 = 0.0;
-        for _ in 0..steps as usize {
+        let mut left = dt;
+        let (mut met, mut calm) = (false, false);
+        for _ in 0..steps as usize + MEETS {
+            let h = left.min(dt / steps);
+            if h <= 0.0 {
+                break;
+            }
+            let came = flight.velocity;
             flight.velocity.y -= G * h;
-            let moves = |crumb: &mut Crumb, flight: &Flight| {
-                crumb.at += flight.velocity * h;
-                crumb.turn = (Quat::from_scaled_axis(flight.spin * h) * crumb.turn).normalize();
-            };
+            let lies = self.lies(crumb, flight.velocity.length() * h);
             let mut contacts = self.contacts(crumb, flight, (&near, lies));
-            if contacts.is_empty() {
+            met = !contacts.is_empty();
+            if !met {
                 (flight.calm_s, flight.touched_s) = (0.0, 0.0);
-                moves(crumb, &flight);
+                let mean = Flight {
+                    velocity: came.midpoint(flight.velocity),
+                    ..flight
+                };
+                let went = h * self.goes(crumb, &mean, h, (&near, lies));
+                flight.velocity = came - Vec3::Y * G * went;
+                left -= went;
                 continue;
             }
             let grounded = contacts.iter().any(|contact| contact.on.is_none());
@@ -181,23 +173,76 @@ impl Scene<'_> {
                 struck = struck.max(onto.dot(contact.normal));
             }
             settle(crumb, &mut flight, &mut contacts, h);
-            flight.touched_s += h;
             let speed = flight.velocity.length() + flight.spin.length() * reach;
-            let out = contacts.iter().all(|contact| contact.deep < RESTS_M);
-            flight.calm_s = if speed < CALM_M_S && out {
-                flight.calm_s + h
-            } else {
-                0.0
-            };
+            calm = speed < CALM_M_S && contacts.iter().all(|contact| contact.deep < RESTS_M);
+            if !calm {
+                flight.calm_s = 0.0;
+            }
             if flight.calm_s > CALM_S || flight.touched_s > self.touched_s {
                 self.rest(crumb, &contacts);
                 return struck;
             }
             // Once what it stands in holds it up: it would sink by a step's fall first.
-            moves(crumb, &flight);
+            let went = h * self.goes(crumb, &flight, h, (&near, lies));
+            left -= went;
+            flight.touched_s += went;
+            flight.calm_s += if calm { went } else { 0.0 };
+        }
+        // It lies where it met things for what is left.
+        if met {
+            flight.touched_s += left;
+            flight.calm_s += if calm { left } else { 0.0 };
         }
         crumb.place = Place::Air(flight);
         struck
+    }
+
+    /// The normal of the ground under `crumb`, where it may meet that within `way` m.
+    fn lies(&self, crumb: &Crumb, way: f32) -> Option<Vec3> {
+        let height = |at: Vec2| self.floor.height_at(at);
+        let over = crumb.at.y - height(crumb.at.xz());
+        // The ground may come up to meet it as fast as it goes.
+        (over < crumb.half.length() + 2.0 * way).then(|| slope(height, crumb.at.xz()))
+    }
+
+    /// Moves `crumb` as `flight` does for `h` s, but no farther than to where a corner first stands
+    /// [`SLOP_M`] deep in one of the chunks `near` or in the ground, whose normal is `lies`: the share of
+    /// `h` it went.
+    fn goes(
+        &self,
+        crumb: &mut Crumb,
+        flight: &Flight,
+        h: f32,
+        (near, lies): (&[(usize, usize)], Option<Vec3>),
+    ) -> f32 {
+        let after = |share: f32| {
+            let turned = Quat::from_scaled_axis(flight.spin * h * share) * crumb.turn;
+            (crumb.at + flight.velocity * h * share, turned.normalize())
+        };
+        let (at, turn) = after(1.0);
+        let mut share: f32 = 1.0;
+        if near.is_empty() && lies.is_none() {
+            (crumb.at, crumb.turn) = (at, turn);
+            return share;
+        }
+        let over = |at: Vec3| at.y - self.floor.height_at(at.xz());
+        let stands = lies.map(|normal| (normal, over(crumb.at), over(at)));
+        let corners = corners(crumb.half, crumb.turn).into_iter();
+        for (from, to) in corners.zip(self::corners(crumb.half, turn)) {
+            if let Some((normal, before, after)) = stands {
+                let gap = |from: Vec3, over: f32| (from + Vec3::Y * over).dot(normal) + SLOP_M;
+                let (before, after) = (gap(from, before), gap(to, after));
+                if before > 0.0 && after < 0.0 {
+                    share = share.min(before / (before - after));
+                }
+            }
+            for &(s, c) in near {
+                let meets = self.sites[s].enters(c, (crumb.at + from, at + to), SLOP_M);
+                share = share.min(meets.unwrap_or(1.0));
+            }
+        }
+        (crumb.at, crumb.turn) = after(share);
+        share
     }
 
     /// Where `crumb` stands in one of the chunks `near`, or in the ground, whose normal is `lies` where it
@@ -209,10 +254,7 @@ impl Scene<'_> {
         (near, lies): (&[(usize, usize)], Option<Vec3>),
     ) -> Vec<Contact> {
         let reach = crumb.half.length();
-        let corners: [Vec3; 8] = std::array::from_fn(|corner| {
-            let side = |bit: usize| if corner & bit == 0 { -CORNER } else { CORNER };
-            crumb.turn * (crumb.half * Vec3::new(side(1), side(2), side(4)))
-        });
+        let corners = corners(crumb.half, crumb.turn);
         let mut contacts = Vec::new();
         let mut meet = |from: Vec3, normal: Vec3, deep: f32, on: Option<(usize, usize)>| {
             let under = on.map_or(Vec3::ZERO, |(s, c)| {
@@ -316,10 +358,12 @@ fn settle(crumb: &Crumb, flight: &mut Flight, contacts: &mut [Contact], h: f32) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::fine::Fine;
+    use super::super::forms::Cut;
     use super::super::matter;
     use super::*;
-    use crate::fill::ShownFill;
     use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid};
+    use crate::vfx::ViewRng;
 
     /// A BIT THAT FALLS COMES TO LIE ON THE GROUND, NOT IN IT, AT REST WITHIN SECONDS, as it happened to
     /// land: one that hangs, sinks, or trembles for ever shows that it is no brick, and one that is laid
@@ -329,13 +373,10 @@ mod tests {
     fn a_thrown_bit_comes_to_rest_on_the_ground() {
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
         let ground = HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT);
-        let bare = ShownFill::default();
+        let fine = Fine::default();
         let scene = Scene {
             sites: &[],
-            floor: Floor(ShownGround {
-                terrain: &ground,
-                rubble: &bare.0,
-            }),
+            floor: fine.floor(&ground),
             // Fixture: a frame at 60 Hz.
             step: Step {
                 now: 1,
@@ -371,6 +412,55 @@ mod tests {
                 lowest.abs() < 0.01,
                 "throw {k} lies {lowest} m off the ground"
             );
+        }
+    }
+
+    /// WHERE A BIT COMES TO LIE DOES NOT HANG ON HOW LONG THE FRAMES ARE, AND NONE IS LOST ON THE WAY: a chip
+    /// falls through many times its own thickness in a frame, and one found under the floor counts as run
+    /// over by rubble. Mutants: a step that goes on into the ground; what it falls in a step taken at the
+    /// speed it ends with.
+    #[test]
+    fn a_bit_comes_to_lie_where_it_does_at_any_frame_rate() {
+        let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
+        let ground = HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT);
+        let fine = Fine::default();
+        for cut in [Cut::Chip, Cut::Shard, Cut::Bat, Cut::Whole] {
+            // Fixture: 64 let go a storey up, all thrown one way, each turned and spun its own.
+            let lies = [200.0, 60.0, 20.0, 4.0].map(|fps: f32| {
+                let scene = Scene {
+                    sites: &[],
+                    floor: fine.floor(&ground),
+                    step: Step {
+                        now: 1,
+                        dt: fps.recip(),
+                    },
+                    touched_s: settles_s(1.0),
+                };
+                let mut rng = ViewRng::seeded(7);
+                let mut mean = Vec3::ZERO;
+                for k in 0..64 {
+                    let mut crumb = Crumb::fixture(matter, Vec3::Y * 3.0, Place::Lost);
+                    (crumb.cut, crumb.half) = (cut, matter.bit(cut, &mut rng));
+                    let mut any = || rng.range(-3.0, 3.0);
+                    crumb.turn = Quat::from_euler(EulerRot::XYZ, any(), any(), any());
+                    let spin = Vec3::new(any(), any(), any());
+                    crumb.place = Place::Air(Flight::of(Vec3::X * 2.0, spin));
+                    while let Place::Air(flight) = crumb.place {
+                        scene.fly(&mut crumb, flight);
+                    }
+                    assert!(
+                        matches!(crumb.place, Place::Ground(_)),
+                        "{cut:?} {k} at {fps} frames a second: {:?}",
+                        crumb.place
+                    );
+                    mean += crumb.at / 64.0;
+                }
+                mean
+            });
+            // Believable: how it tumbles is another each time, so the mean of them within a hand or two.
+            for at in &lies[1..] {
+                assert!(at.distance(lies[0]) < 0.3, "{cut:?}: {lies:?}");
+            }
         }
     }
 }

@@ -99,8 +99,7 @@ impl Push {
             across,
             mean_m_s: landed / 2.0 * across / height,
             unit_m3: breaks.unit_m3,
-            // What falls slower than this is set down.
-            snaps_m: if landed > 1.0 {
+            snaps_m: if landed > matter::look().snaps_m_s {
                 matter::look().snaps_m
             } else {
                 0.0

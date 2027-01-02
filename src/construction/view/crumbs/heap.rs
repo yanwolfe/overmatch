@@ -1,8 +1,7 @@
 //! The fine rubble, in the game's environment destruction (game state only): what shows between the loose
-//! bricks that lie in the top of a heap ([`super::Rubble`]), so it is drawn a bed's depth under the
-//! surface that tracks run on ([`ShownFill`]). One mesh a tile of its nodes, built anew while rubble runs
-//! out over it, in the colours of the bricks and the mortar it is made of, lumpy by its own vertices and
-//! stony by its shader (`shaders/fine_rubble.wesl`).
+//! bricks that lie in the top of a heap ([`super::Rubble`]), as high as [`super::fine`] has it. One mesh a
+//! tile of its nodes, built anew while it rises there, in the colours of the bricks and the mortar it is
+//! made of, lumpy by its own vertices and stony by its shader (`shaders/fine_rubble.wesl`).
 //!
 //! Its sides are drawn on into the ground, so it ends where they meet and not at a node; where rubble
 //! lies thinner than that bed, its bricks lie on the ground.
@@ -22,10 +21,10 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use super::matter;
-use super::{BreakShown, Broke};
+use super::{BreakShown, Broke, Rubble};
 use crate::construction::breakage::{Breakage, Piece, Record};
 use crate::contact_shade;
-use crate::fill::{NODE, Runs, ShownFill, Surface, TILE, run_out};
+use crate::fill::{NODE, Surface, TILE};
 use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{SHADOWED_STANDARD_SHADER, TerrainShadow, TerrainShadowUniform};
 use crate::vfx::ViewRng;
@@ -84,7 +83,7 @@ pub(crate) type MoundMaterial = ExtendedMaterial<StandardMaterial, MoundShade>;
 
 /// The tiles drawn, of the record of `generation`.
 #[derive(Resource)]
-struct Heaps {
+pub(super) struct Heaps {
     material: Handle<MoundMaterial>,
     generation: u32,
     /// The linear colour of each node that rose: of what was crushed there last.
@@ -125,10 +124,10 @@ fn setup(
 }
 
 /// Draws anew each tile that rose in this frame.
-fn draw(
+pub(super) fn draw(
     mut heaps: ResMut<Heaps>,
     record: Res<Record>,
-    (shown, runs): (Res<ShownFill>, Res<Runs>),
+    rubble: Res<Rubble>,
     mut breaks: MessageReader<BreakShown>,
     constructions: Query<&Breakage, Without<Piece>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -158,7 +157,7 @@ fn draw(
         }
     }
     let mut stale = HashSet::new();
-    for &at in runs.rose() {
+    for &at in rubble.fine.rose() {
         // A node is drawn in the four cells about it, and leans the ones beside them.
         let tile = |by: i32| (at + by).div_euclid(IVec2::splat(TILE));
         let (low, high) = (tile(-2), tile(1));
@@ -167,7 +166,7 @@ fn draw(
         }
     }
     for tile in stale {
-        let Some((mesh, bounds)) = tile_mesh(&shown.0, tile, &heaps.colours) else {
+        let Some((mesh, bounds)) = tile_mesh(rubble.fine.surface(), tile, &heaps.colours) else {
             continue; // Nothing rose in it.
         };
         let mesh = Mesh3d(meshes.add(mesh));
@@ -188,7 +187,7 @@ fn draw(
 }
 
 /// What the draw at a point of the grid starts from.
-fn seed(at: IVec2) -> u64 {
+pub(super) fn seed(at: IVec2) -> u64 {
     u64::from(at.x as u32) << 32 | u64::from(at.y as u32)
 }
 
@@ -206,7 +205,7 @@ fn height(surface: &Surface, point: IVec2) -> Option<f32> {
     let level = stands(from)?.midpoint(stands(to)?);
     let look = matter::look();
     let lump = ViewRng::seeded(seed(point)).range(-look.lumps_m, look.lumps_m);
-    Some(level - look.bed_m + lump)
+    Some(level + lump)
 }
 
 /// The cells of `tile` that rubble stands in, in the world's frame, and their bounds.
@@ -265,7 +264,6 @@ fn tile_mesh(
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<MoundMaterial>::default())
         .add_systems(Startup, setup.after(crate::world::spawn_environment))
-        .add_systems(Update, draw.after(run_out))
         .add_observer(show_specimen);
 }
 

@@ -219,8 +219,4 @@ impl ShownGround<'_> {
         let rubble = (self.rubble.facet(at)).map_or(f32::NEG_INFINITY, |(height, _)| height);
         self.terrain.height_at(at.x, at.y).max(rubble)
     }
-
-    pub(crate) fn contains(&self, at: Vec2) -> bool {
-        self.terrain.contains_xz(at.x, at.y)
-    }
 }

@@ -15,7 +15,7 @@
 //!   `crushed_s` it is brick ([`End::Crushed`]).
 //! - **A hard landing parts one**: each holds up to a landing speed of its own ([`New::holds_m_s`],
 //!   [`End::Parted`]).
-//! - **Too many at rest** and the farthest and oldest melt into what they lie on ([`Bodies::make_room`]).
+//! - **Too many at rest** and the oldest melt into what they lie on ([`Bodies::make_room`]).
 //! - **At rest it is still**, and costs nothing, until what bears it moves, a body it touches wakes or
 //!   ends, something is pushed into it or rubble rises under it. On one whole piece alone, or on a tank
 //!   alone, it rides with that.
@@ -24,8 +24,9 @@ use bevy::math::{DVec3, Mat3, Vec3A};
 use bevy::prelude::*;
 
 use super::beds::FRESH_S;
-use super::flight::{Floor, SPIN_RAD_S};
-use super::matter::{Budget, Matter};
+use super::fine::Floor;
+use super::flight::SPIN_RAD_S;
+use super::matter::{self, Matter};
 use super::motion::{self, BEARING_COS, Bounds, Site, Step};
 use crate::construction::fracture::Block;
 use crate::track::derive::G;
@@ -94,10 +95,8 @@ const NEAR_M: f32 = 0.15;
 /// Resolution: two points of a body nearer than this are met as one, m.
 const SAME_POINT_M: f32 = 0.035;
 
-/// Resolution: how long one takes to melt into what it lies on, s, and the age, s, at which one goes as
-/// soon as a new one twice as far away.
+/// Resolution: how long one takes to melt into what it lies on, s.
 const MELTS_S: f32 = 2.0;
-const OLD_S: f32 = 30.0;
 
 /// A body's pose: where its middle lies, and its turn from the frame it was cut in.
 type Pose = Isometry3d;
@@ -1116,24 +1115,21 @@ impl Bodies {
         id
     }
 
-    /// Once there are more than `budget` keeps, lets the farthest from `eye` and oldest at rest melt.
-    pub(super) fn make_room(&mut self, budget: &Budget, eye: Vec3) {
+    /// Once there are more than are kept, lets the oldest at rest melt. Not the farthest: a tank hides behind
+    /// what lies by it, and whoever looks at it from afar would see past that.
+    pub(super) fn make_room(&mut self) {
+        self.keep(matter::limits().kept);
+    }
+
+    fn keep(&mut self, most: usize) {
         let melting = |body: &&Body| matches!(body.state, State::Melting { .. });
-        let over =
-            (self.all.len() - self.all.iter().filter(melting).count()).saturating_sub(budget.kept);
-        if over == 0 {
-            return;
-        }
-        let clock_s = self.clock_s;
-        let mut spared: Vec<(f32, usize)> = (self.all.iter().enumerate())
-            .filter(|(_, body)| matches!(body.state, State::Still { .. }))
-            .map(|(i, body)| (body.at().distance(eye), clock_s - body.born_s, i))
-            .filter(|&(_, age_s, _)| age_s > FRESH_S)
-            .map(|(away, age_s, i)| (away * (1.0 + age_s / OLD_S), i))
-            .collect();
-        spared.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, i) in spared.into_iter().take(over) {
-            self.all[i].melt();
+        let stay = self.all.len() - self.all.iter().filter(melting).count();
+        // In the order they were made.
+        let rested = (self.all.iter_mut())
+            .filter(|body| matches!(body.state, State::Still { .. }))
+            .filter(|body| self.clock_s - body.born_s > FRESH_S);
+        for body in rested.take(stay.saturating_sub(most)) {
+            body.melt();
         }
     }
 
@@ -1435,9 +1431,8 @@ impl<'a> Round<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::matter;
+    use super::super::fine::Fine;
     use super::*;
-    use crate::fill::{ShownFill, ShownGround};
     use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid};
 
     /// Fixture: a frame at 60 Hz, a masonry block 0.5 by 0.25 by 0.4 m, level ground at 0.
@@ -1454,7 +1449,7 @@ mod tests {
 
     struct Bench {
         terrain: HeightGrid,
-        rubble: ShownFill,
+        fine: Fine,
         bodies: Bodies,
         now: u32,
     }
@@ -1464,7 +1459,7 @@ mod tests {
         fn with(frame: Isometry3d) -> Self {
             let mut bench = Self {
                 terrain: HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT),
-                rubble: ShownFill::default(),
+                fine: Fine::default(),
                 bodies: Bodies::default(),
                 now: 0,
             };
@@ -1487,11 +1482,7 @@ mod tests {
                 spin: Vec3::ZERO,
                 holds_m_s: f32::INFINITY,
             };
-            let ground = Floor(ShownGround {
-                terrain: &self.terrain,
-                rubble: &self.rubble.0,
-            });
-            self.bodies.add(new, ground);
+            self.bodies.add(new, self.fine.floor(&self.terrain));
         }
 
         /// One frame in which a shoe of `shape` goes from `last` to `now`; how the body ended, if it
@@ -1515,10 +1506,7 @@ mod tests {
             }];
             let around = Around {
                 sites: &[],
-                ground: Floor(ShownGround {
-                    terrain: &self.terrain,
-                    rubble: &self.rubble.0,
-                }),
+                ground: self.fine.floor(&self.terrain),
                 steel: &steel,
                 rose: &[],
                 step: Step {
@@ -1582,29 +1570,25 @@ mod tests {
         }
     }
 
-    /// WHAT IS TOO MANY AT REST SINKS OUT OF SIGHT, THE FARTHEST FIRST, and never at once: one that
-    /// vanished would be seen to. Mutants: the nearest taken; one gone in the frame it was chosen in.
+    /// WHAT IS TOO MANY AT REST SINKS OUT OF SIGHT, THE OLDEST FIRST, and never at once: one that vanished
+    /// would be seen to. Mutants: the newest taken; one gone in the frame it was chosen in.
     #[test]
-    fn the_farthest_at_rest_melts() {
+    fn the_oldest_at_rest_melts() {
         let far = Isometry3d::from_translation(Vec3::Z * 20.0);
         let sole = Shape::shoe(0.3, 0.07, 0.1);
         let lies = |x: f32| Isometry3d::from_translation(Vec3::new(x, SIDES.y / 2.0, 0.0));
-        let mut bench = Bench::with(lies(5.0));
-        bench.let_go(lies(0.0));
+        let mut bench = Bench::with(lies(0.0));
+        bench.let_go(lies(5.0));
         // Past the time in which one is fresh.
         for _ in 0..(2.0 * FRESH_S / DT) as usize {
             bench.frame(&sole, (far, far));
         }
         assert_eq!(bench.bodies.moving(), 0);
-        let budget = Budget {
-            kept: 1,
-            ..*matter::budget(crate::settings::RubbleDetail::Low)
-        };
-        bench.bodies.make_room(&budget, Vec3::ZERO);
+        bench.bodies.keep(1);
         assert_eq!(bench.frame(&sole, (far, far)), None, "gone at once");
         let ended = (0..(2.0 * MELTS_S / DT) as usize).find_map(|_| bench.frame(&sole, (far, far)));
         assert_eq!(ended, Some(End::Hidden));
-        assert!(bench.bodies.all.len() == 1 && bench.body().at().x < 1.0);
+        assert!(bench.bodies.all.len() == 1 && bench.body().at().x > 4.0);
     }
 
     /// ONE ON A TANK THAT STANDS COMES TO REST AS ON ANYTHING, AND FALLS ONCE THE TANK IS GONE FROM UNDER
