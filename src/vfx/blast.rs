@@ -381,6 +381,13 @@ pub(crate) struct ThrownOut {
     pub(crate) feedback: SurfaceFeedback,
 }
 
+impl ThrownOut {
+    /// How much of it flies in pieces, m³: the rest is the powder of its cloud.
+    pub(crate) fn pieces_m3(&self) -> f32 {
+        self.m3 * (1.0 - look().breach.powder)
+    }
+}
+
 /// What it takes to throw one.
 #[derive(SystemParam)]
 pub(super) struct Blaster<'w> {
@@ -491,7 +498,7 @@ impl Blaster<'_> {
                 at: out.at,
                 normal: way,
                 way,
-                size: (out.m3 / look.chips.holds_m3).cbrt(),
+                size: (out.pieces_m3() / look.chips.holds_m3).cbrt(),
                 faster: out.velocity.length()
                     / (middle(look.chips.speed_mps) * middle(look.chips.slower)),
                 share: 1.0,
@@ -503,7 +510,8 @@ impl Blaster<'_> {
             commands.trigger(Scattered::of(Some(out.feedback), &bits));
         }
         let (pour, axes, rises) = poured(way, dice);
-        let cloud_m3 = out.m3 * look.breach.powder * super::look::rubble_dust().cloud_per_matter;
+        let powder_m3 = out.m3 - out.pieces_m3();
+        let cloud_m3 = powder_m3 * super::look::rubble_dust().cloud_per_matter;
         let size = (cloud_m3 / pour.film().cloud_m3()).cbrt();
         let powder = shaded(out.feedback.powder_linear());
         let cloud = Filmed {

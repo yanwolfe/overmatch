@@ -77,9 +77,7 @@ impl Lost {
 
     /// Its units, as close together as they were laid and clear of the wall, `of` the chunk they are of.
     fn units(&self, of: (Entity, usize)) -> CameLoose {
-        let ThrownOut {
-            at, velocity, m3, ..
-        } = self.out;
+        let (at, velocity, m3) = (self.out.at, self.out.velocity, self.out.pieces_m3());
         let reach = (3.0 * m3 / (4.0 * std::f32::consts::PI)).cbrt();
         CameLoose {
             of,
@@ -167,9 +165,9 @@ mod tests {
 
     /// WHAT LEAVES A WALL IS WHAT IT LOST, ONCE: what an opening through a wall of many chunks throws is the
     /// matter it took but for what a round crushed, one cloud at the opening's back, at its speed; and a wall
-    /// laid of bricks gives all of it as bricks, from behind the wall, and no splinters. Of what broke long
-    /// ago nothing flies. Mutants: a cloud a chunk; a round's own dust thrown with the bricks; bricks that
-    /// start in the wall or leave by the front. Fixture: a burst's breach and a round's hole through the
+    /// laid of bricks gives all but the cloud's powder as bricks, from behind the wall, and no splinters. Of what
+    /// broke long ago nothing flies. Mutants: a cloud a chunk; a round's own dust thrown with the bricks; the powder
+    /// thrown as bricks once more; bricks that start in the wall or leave by the front. Fixture: a burst's breach and a round's hole through the
     /// shipped brick wall.
     #[test]
     fn an_opening_throws_what_it_took_as_one() {
@@ -229,7 +227,9 @@ mod tests {
             assert!(cloud.at.distance(cut.to) < back, "{cloud:?} in it");
             assert!(!cloud.chips, "bricks are no splinters");
             let loose: f32 = units.iter().map(|units| units.m3).sum();
-            assert!((loose / took - 1.0).abs() < 1e-3, "{loose} of {took}");
+            let pieces = cloud.pieces_m3();
+            assert!(pieces < cloud.m3, "a cloud of something");
+            assert!((loose / pieces - 1.0).abs() < 1e-3, "{loose} of {pieces}");
             for units in &units {
                 let clear = units.at.z - units.reach - cut.to.z;
                 assert!(clear > -0.01, "{units:?} starts in the wall");
