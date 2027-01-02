@@ -1,0 +1,148 @@
+name: Look (never merged)
+on:
+  push:
+    branches: [try/look-corner-l2]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [tests]
+    name: check (${{ matrix.task }})
+    steps:
+      # LFS on R2 via committed `.lfsconfig` (RO). checkout `lfs: true` ignores
+      # `.lfsconfig` and still hits GitHub — so pull after checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2
+
+      # One entry, read by every job that compiles on this OS: `shared-key` replaces the job id
+      # rust-cache otherwise puts in the key. The clippy lane alone saves it, because it alone holds
+      # both halves: what clippy checks (.rmeta) and what the asset tools' tests link (codegen). An
+      # entry with one half leaves the other to be compiled in every run. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ matrix.task == 'clippy' && github.ref == 'refs/heads/main' }}
+
+      # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
+      # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
+      # against the committed Cargo.lock, so CI is reproducible and fails loudly if
+      # the lockfile drifts from Cargo.toml.
+      # One feature variant: lightyear compiles unconditionally (the PVP client is the product), and
+      # `--all-targets` covers every bin whose required features are on. `dev_ui` (both sandbox
+      # bins, bevy_egui) is named here because cargo SKIPS a bin whose `required-features` are off —
+      # without it those bins were never linted. An additive feature: the game library plus the
+      # developer tools and their optional dependencies.
+      # The retired `--no-default-features` pair proved the sim didn't depend on netcode; that guard
+      # now lives in `src/net/tests/net_boundary.rs` (a source scan) + `src/headless_test.rs`
+      # (boots the sim with no netcode mounted) — no second full build required.
+      # `--workspace`: the game and the asset tools (`tools/`), one feature set, so the game library
+      # compiles once for both.
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
+
+      # The bakes' determinism and invariants. They link the game library, which the game's own tests
+      # do not: in this lane its compile (8 min, MEASURED, run 52796386944) runs beside theirs.
+      - name: The asset tools' tests
+        if: matrix.task == 'clippy'
+        run: cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+
+      # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
+      # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
+      # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
+      - name: Far-shape measure
+        if: matrix.task == 'tests'
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check numpy
+          python3 scripts/lod/test_refusals.py
+
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone: every script
+      # that ends in `drawn.main`.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: for script in $(grep -l 'drawn\.main(' scripts/prop/*.py); do python3 "$script" --check || exit 1; done
+
+      # Clippy's feature set, so the dependencies are compiled once for both lanes.
+      - name: Tests
+        if: matrix.task == 'tests'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export OUT="$RUNNER_TEMP/look"; mkdir -p "$OUT"
+          game() {
+            local i="$RUNNER_TEMP/game.index" k a; cp "$(git rev-parse --git-path index)" "$i"
+            for a in src assets vendor .cargo Cargo.toml Cargo.lock build.rs rust-toolchain.toml; do GIT_INDEX_FILE=$i git add -A -- "$a" 2>/dev/null || true; done
+            k=$({ GIT_INDEX_FILE=$i git ls-files -s -- src assets vendor .cargo Cargo.toml Cargo.lock build.rs rust-toolchain.toml; echo "$*"; } | sha256sum | cut -c1-24)
+            a=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=game-$k&per_page=5" --jq '[.artifacts[]|select((.expired|not) and .workflow_run.head_repository_id==.workflow_run.repository_id)][0].id // empty' || true)
+            if [ -n "$a" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$a/zip" > "$RUNNER_TEMP/game.zip" && mkdir -p target/debug && unzip -o -q "$RUNNER_TEMP/game.zip" -d target/debug; then chmod +x target/debug/overmatch; echo "LOOK the game is the one built before for these sources"; return 0; fi
+            command cargo "$@" || return 1
+            mkdir -p "$RUNNER_TEMP/game"; cp target/debug/overmatch "$RUNNER_TEMP/game/"; echo "GAME_KEY=$k" >> "$GITHUB_ENV"
+          }
+          cargo() { case " $* " in *" --release "*|*" --profile"*|*" --bin overmatch-server "*|*sandbox*) command cargo "$@";; " build "*" --bin overmatch "*) game "$@";; *) command cargo "$@";; esac; }
+          cargo build --locked --workspace --features dev_ui --bin overmatch > "$OUT/build.log" 2>&1 || { grep -aE -A6 '^error' "$OUT/build.log" | head -60 | sed 's/^/LOOK /'; exit 1; }
+          export BEVY_ASSET_ROOT="$PWD" OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 OVERMATCH_CONFIG_DIR="$RUNNER_TEMP/config" RUST_LOG=info,overmatch::damage_cam=debug; mkdir -p "$OVERMATCH_CONFIG_DIR"
+          f=0
+          for s in t1_glacis s1_through_crew t5_glance; do
+            p=$(ls assets/dev/pen_cam/$s.ron corner-records/*/$s.ron 2>/dev/null | head -1)
+            echo "(corner: (report: \"$p\", at: 10.0), frames: (out: \"$OUT/$s.png\", at: [10.5, 10.8, 11.1, 11.4, 11.7, 12.0, 12.3, 12.6, 12.9], size: (1920, 1080), scale_factor: 1.0, ui: true, gizmos: false, step_s: 0.1))" > "$OUT/$s.ron"
+            b=$(date +%s); c=0
+            OVERMATCH_CAPTURE="$OUT/$s.ron" timeout 1500 xvfb-run -a -s "-screen 0 1920x1080x24" target/debug/overmatch --offline > "$OUT/$s.log" 2>&1 || { c=$?; f=1; }
+            echo "LOOK $s exit $c after $(($(date +%s)-b)) s, $(ls "$OUT" | grep -c "^$s.*png") pictures"
+            grep -aiE 'panicked|shader.*error|first built in|ERROR|pen cam' -A1 "$OUT/$s.log" | head -14 | cut -c1-300 | sed 's/^/LOOK   /' || true
+          done
+          python3 -m venv "$RUNNER_TEMP/pil" && "$RUNNER_TEMP/pil/bin/pip" install -q pillow && "$RUNNER_TEMP/pil/bin/python" - "$OUT" <<'PY'
+          import sys,glob,os
+          from PIL import Image
+          for f in sorted(glob.glob(sys.argv[1]+"/*.png")):
+              Image.open(f).convert("RGB").crop((1310,0,1920,400)).save(f[:-4]+"-corner.png"); os.remove(f)
+          PY
+          [ $f = 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: ${{ runner.temp }}/look
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GAME_KEY != ''
+        with:
+          name: game-${{ env.GAME_KEY }}
+          path: ${{ runner.temp }}/game
+          retention-days: 2
+          overwrite: true
