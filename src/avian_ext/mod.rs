@@ -37,6 +37,7 @@ pub fn plugin(app: &mut App) {
     >(solid_ground::contacts));
     app.add_plugins(child_poses::PhysicsPlacementPlugin);
     contact_reduction::plugin(app);
+    narrow_phase::plugin(app);
     island_wake::plugin(app);
     reaction_bound::plugin(app);
     solver_cost::plugin(app);

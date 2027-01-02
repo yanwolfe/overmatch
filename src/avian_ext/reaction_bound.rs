@@ -385,6 +385,12 @@ impl Bounds {
         });
     }
 
+    /// Counts the work `points`, all of dynamic body `body`, do between them over the step
+    /// ([`Self::work`]), and limits none of it: a budget no step spends.
+    pub fn count(&mut self, body: Entity, points: impl IntoIterator<Item = At>) {
+        self.budget(body, points, f32::MAX);
+    }
+
     fn record_of(&self, located: Located) -> &Record {
         &self.points[self.manifolds[located.manifold].record(located.point)]
     }

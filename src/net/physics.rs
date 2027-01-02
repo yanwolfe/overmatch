@@ -290,24 +290,6 @@ mod tests {
         );
     }
 
-    /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must
-    /// regenerate candidates so the band the belts' pass read in this step reaches the solver.
-    #[test]
-    fn shared_physics_keeps_contact_recycling_off() {
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            AssetPlugin::default(),
-            super::physics_plugins(),
-        ));
-        assert_eq!(
-            app.world()
-                .resource::<avian3d::prelude::NarrowPhaseConfig>()
-                .recycle_distance,
-            0.0
-        );
-    }
-
     /// Collider propagation precedes `TransformToPosition`, as required by [`super::plugin`].
     #[test]
     fn collider_propagation_precedes_transform_to_position() {

@@ -14,6 +14,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use super::{Crush, Fill, Level, NODE, Room, Solid, TILE};
 use crate::Layer;
+use crate::avian_ext::contact_reduction::ReducibleContacts;
 use crate::cost::stages::{Stage, Stages};
 use crate::debris::DebrisPiece;
 use crate::track::contact::rubble::RubbleQuery;
@@ -106,7 +107,9 @@ impl Pours<'_, '_> {
                     Rotation::default(),
                 );
                 let layers = CollisionLayers::new([Layer::Fill], [Layer::Debris]);
-                (commands.spawn((RigidBody::Static, pose, layers, self.fill.friction))).id()
+                // A piece meets a triangle a cell, and rests on the outline of them all.
+                let bed = (RigidBody::Static, ReducibleContacts, pose, layers);
+                commands.spawn((bed, self.fill.friction)).id()
             });
             commands.entity(bed).insert(self.fill.bed(tile));
         }

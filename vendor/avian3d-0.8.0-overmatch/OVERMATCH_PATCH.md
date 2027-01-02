@@ -276,40 +276,41 @@ Guard: `src/tests/avian_moved_aabb_prune.rs` (standing static colliders are not 
 the prune bypassed, MEASURED: 4 examined; a static collider moved, rescaled, added or removed
 reaches the collider trees). Record: `upstream/avian-moved-aabb-prune.md`.
 
-## Contact recycling: off in the game
+## Contact recycling: game-side
 
-Not a patch: a configuration several patches and game seams rely on. A pair Avian recycles
-(`NarrowPhaseConfig::recycle_distance` above zero, its bodies' relative motion small) returns from
-the narrow phase's per-pair update before the geometry query, warm-start matching and the pair's
-collision hooks, keeping last step's manifolds. The game runs with recycling off, set where the
-game composes physics (`src/net/physics.rs`, guard `shared_physics_keeps_contact_recycling_off`);
-the guard fixtures here do the same. Turning it on stops warm-start matching for recycled pairs and
-skips the belt's `WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must
-run every step for every candidate belt-face pair: those pairs at least would have to stay exempt.
+Subject: the game's server physics, contacts between bodies, game state only.
 
-Exempting them is not enough. The recycle test reads the two bodies' relative pose and nothing
-else of what the query reads, and a recycled contact keeps the last query's anchors, world point
-and normal speed. With pairs under `modify_contacts` exempt and a recycled point's world point
-and normal speed recomputed (MEASURED 2026-11-28, a trial that did not land):
+Not a patch: Avian's own mechanism, which the game runs at Avian's settings and narrows to the pairs
+it can hold for. A pair Avian recycles (its bodies' motion on each other inside
+`NarrowPhaseConfig::recycle_distance`, 5 cm) returns from the narrow phase's per-pair update
+(`system_param.rs`, `'recycle`) before the geometry query, warm-start matching and the pair's
+collision hooks, keeping its manifolds with their depth taken anew. Upstream: "This has a huge
+impact on the performance and stability of stacks and resting bodies." It is what lets a heap come
+to rest.
 
-- A collider moved on its body is not seen: a tank's turret proxy turns on a hull at rest and its
-  pairs stay recycled (DERIVED from the test, which reads `body.position` and `body.rotation`
-  only). Neither is a collider reshaped in place: one grown until it touched a sleeping piece
-  made no contact (MEASURED).
-- The solver takes a recycled point's anchors as the last query left them, so the game's contact
-  reading does not reproduce the solver's effective mass from the point
-  (`the_reading_is_the_momentum_the_solver_moved` and its finite-surface twin in
-  `src/contact_transfer.rs` fail), and the work-budget seam charges a held body work
-  (`a_body_pushed_out_held_or_resting_does_no_work`, 0.0057 J where none is done).
-- A reduced pair is never recycled (see Body-pair contact reduction), so among loose pieces
-  recycling holds 0.6 to 0.9 of 2.6 to 3.2 touching pairs per awake piece per tick; what it
-  spares is misses.
+MEASURED 2027-01-02, hosted, three fallen houses, a house at rest when no sixty of its pieces are
+awake together: after 70 s 1 of 9 without it and 9 of 9 with it, the same starts; 6 of 9 at a fifth
+of the distance; 29 of 30 by the rule below, ten starts.
 
-Per awake piece per tick on local passes through the map's house and hall, bounds test live in
-both arms (two or three gate-valid passes an arm and workload): 4.7 to 6.9 geometry queries with
-recycling against 9.4 to 12.2 without. The effect on tick time on the hosted allocation is
-unmeasured. A recycler the game could run keys on every input of the query (poses, shapes,
-velocities, margins, tolerance) within a motion budget: a design, not a setting.
+The recycle test reads the two bodies' relative pose and nothing else of what the query reads, and a
+recycled point keeps the place and normal speed it was found with. So the seam,
+`avian_ext::narrow_phase`, in `NarrowPhaseSystems::First` and `Last`:
+
+- keeps the cache only of a hook-free pair whose bodies are each static or marked
+  `ReducibleContacts`. A tank's turret turns on a hull at rest (its pairs would stay recycled), and
+  the belts' `WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`) must run every
+  step;
+- clears the cache of every pair of a collider whose `Collider` changed: the rubble's bed is raised
+  in place;
+- recomputes each kept point's place, midway between its marks on the two bodies as they have turned
+  since, and its normal speed, which the landing and press laws read (`src/debris/crumble.rs`,
+  `src/debris/press.rs`).
+
+The solver takes a recycled point's anchors as they were found, by upstream's design, so the contact
+reading's effective mass at such a point is off by its slip since (`src/contact_transfer.rs`).
+
+0 fork lines. Guards: `src/tests/avian_narrow_phase.rs`, the three tests on a still pair. What a
+recycled pair keeps of its reduction: Body-pair contact reduction.
 
 ## Minimum speculative margin: dropped
 
@@ -443,7 +444,7 @@ The `ContactMatcher` resource defaults to upstream's per-manifold calls. The gam
 `avian_ext::contact_match::match_pair` to rank admissible points across the entire pair, including
 known identities. The known-ID witness and the precise failure of upstream ordering are recorded
 once in `upstream/avian-nearest-warm-start-contact.md`; that policy is no upstream proposal.
-The matching gate and distance stay upstream's; the game keeps recycling off. No iterator API
+The matching gate and distance stay upstream's; a recycled pair is not matched. No iterator API
 remains. 62 fork lines (MEASURED: 26 for correctness in contact types, 25 for the hook in narrow
 phase's module, 11 for its field and call site).
 
@@ -691,21 +692,26 @@ Two bodies touching through many collider pairs (a broken piece's chunk hulls al
 one manifold per hull pair. The game reduces them in a pass on stock Avian
 (`avian_ext::contact_reduction`, `reduce_contacts` in `NarrowPhaseSystems::Last`): after the narrow
 phase has regenerated, matched and queued every pair, before the solver drains the queue. It groups
-the touching, constraint-generating, hook-free pairs of each two non-static `ReducibleContacts`
-bodies, clusters their contacts by support normal and keeps, per normal, the vertices of the lower
-convex hull of the points' gaps over their positions across the normal. The law, its tolerances and
-what it does not bound are the module's doc. Its gap tolerance reads three engine values:
-`Gravity`, `Time<Substeps>` and `ContactSoftnessCoefficients`.
+the touching, constraint-generating, hook-free pairs of each two `ReducibleContacts` bodies,
+clusters their contacts by support normal and keeps, per normal, the vertices of the lower convex
+hull of the points' gaps over their positions across the normal. The law, its tolerances, what it
+does not bound and which static bodies take the mark are the module's doc. Its gap tolerance reads
+three engine values: `Gravity`, `Time<Substeps>` and `ContactSoftnessCoefficients`.
 
 The pass puts the kept manifolds back and corrects the solver's queue: a pair whose count it changed
 has its change folded into Avian's queued `ManifoldCountChanged` (dropped at zero), or a new entry
 where Avian queued none, never a second one; a pair starting to generate constraints needs none, the
 flush reading its reduced count. Groups own disjoint pairs and reduce in parallel from eight groups
-up (the 0.7 fork's floor, not re-measured); their effects commit in pair order. A taken pair loses
-its recycling cache: with recycling on, a pair reduced to no manifold and then recycled keeps none
-while its body moves less than the recycle distance (MEASURED: a 5 cm drop sank 7.2 cm through it
-without the clear). `ReducibleContacts` requires a `SleepThreshold`, Avian's default when the body
-sets none, so every marked body has the landing speed Avian's rest test reads.
+up (the 0.7 fork's floor, not re-measured); their effects commit in pair order. `ReducibleContacts`
+requires a `SleepThreshold`, Avian's default when the body sets none, so every marked body has the
+landing speed Avian's rest test reads.
+
+A recycled pair (Contact recycling, above) is reduced again with its group each step, from what it
+kept: each choice allows a tolerance, so its set may end more than one inside the outline found.
+Left out of the choice, recycled pairs bring no more heaps to rest (MEASURED: 28 of 30 houses,
+against 29). A pair reduced to no manifold loses its recycling cache: it would keep none while its
+body moves less than the recycle distance (MEASURED: a 5 cm drop sank 7.2 cm through it without the
+clear).
 
 Dropped from the 0.7 fork with nothing in their place: the `REDUCIBLE_CONTACTS` pair flag (the pass
 queries the marker), the two status-site tolerances for a touching pair with no manifold, and the
@@ -718,7 +724,7 @@ totals.
 manifold through settling, a lift and a drop, with enough groups for the parallel path (a mutant
 queueing beside Avian's entry, or none, trips Avian's `push_manifold` assertion, MEASURED); a
 landing judged at the slower body's rest speed (judged at the faster one it fails, MEASURED); and a
-recycled pair regenerated after reduction (the sink above).
+pair left empty or whole and found anew (the sink above).
 
 ## Solver contact visits: game-side
 
@@ -741,14 +747,13 @@ Subject: the game's server physics step on the two-core host, game state only.
 
 `utils::par_for_each` cut a parallel slice into one chunk per compute thread, equal by count. Its
 callers' items differ in cost: in the narrow phase a touching pair runs the full query and a pair
-whose bounds are apart returns early (the game sets `recycle_distance` to zero, so no touching pair
-skips the query). The costly pairs can sit in one half of `ContactGraph::active_pairs`, and the
-thread holding that half runs on alone. On the hosted two-core allocation, in a fifth of a 300 s
-drive with two tanks working through rubble (1,920 of about 9,840 ticks), the upper half took
-11.5 ms against the lower's 4.6 and the narrow phase 12.1 ms of wall (MEASURED while resting pieces'
-non-touching pairs stayed in the list, `.agents/scratch/hosted-profile-five-questions-2026-12-02.md`,
-section 1; unmeasured now that they sleep). The pair order cannot be changed from outside: each
-graph edge holds its pair's index.
+whose bounds are apart, or that keeps its contacts (Contact recycling), returns early. The costly
+pairs can sit in one half of `ContactGraph::active_pairs`, and the thread holding that half runs on
+alone. On the hosted two-core allocation, in a fifth of a 300 s drive with two tanks working through
+rubble (1,920 of about 9,840 ticks), the upper half took 11.5 ms against the lower's 4.6 and the
+narrow phase 12.1 ms of wall (MEASURED while resting pieces' non-touching pairs stayed in the list,
+`.agents/scratch/hosted-profile-five-questions-2026-12-02.md`, section 1; unmeasured now that they
+sleep). The pair order cannot be changed from outside: each graph edge holds its pair's index.
 
 The patch cuts several equal chunks per thread, floored at `min_len`; the rule and its reasons are
 beside the code, the stealing they rest on in `async-executor` 1.14.0, `Runner::runnable`. The

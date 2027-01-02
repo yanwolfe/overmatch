@@ -5,32 +5,40 @@
 //!
 //! THE LAW. What a lone chunk's contacts carry through a whole step ([`ContactGroup::held`]) asks
 //! its sections for stress (`fracture::sections`). Asked past what they hold it is [`Yielding`]
-//! from then on: each step it returns the bodies pressing it down at most what it carries, and gives
-//! while they push harder, until what they did on it is the work that opens every unit face in it.
-//! It is then crushed: in that tick, or the next where rounding left a remainder of its budget. Its
-//! rubble stands on the ground (`crate::fill`), so it leaves (`debris::retire`), recorded where it
-//! lay, once it lies on ground, on rubble or on a part of a building that still stands
-//! ([`lies_on_ground`]). Until then, on a tank's deck or on another piece, it stays a body and goes on
-//! giving: no work makes it carry more. It is asked:
+//! from then on: each step it returns the bodies pressing it down at most what it carries, and
+//! gives while they push harder, until what they did on it is the work that opens every unit face
+//! in it and makes the room its rubble takes ([`price`]). It carries what its sections hold, and
+//! never less than its own rubble would bear over its outline ([`Crush::bears`]): breaking matter
+//! makes it no weaker than what it breaks into. So what weighs less than that, whatever it is,
+//! comes to rest on it.
+//!
+//! Crushed, its rubble stands on the ground (`crate::fill`), so it leaves (`debris::retire`),
+//! recorded where it lay, once it lies on ground, on rubble or on a part of a building that still
+//! stands ([`lies_on_ground`]). Until then, on a tank's deck or on another piece, it stays a body and
+//! goes on giving: no work makes it carry more. It is asked:
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
 //! - in a step some body that moves presses it down: nothing else is ever let into it.
 //!
-//! * [`name`], inside the physics step: a yielding chunk's one group and one budget, over the
-//!   points that push it down from bodies that move. What it rests on stays rigid, so it is never
-//!   let into it; and a point pushes one of its two sides down at most, so no point has two budgets.
+//! * [`name`], inside the physics step: a yielding chunk's one group and the count of its work, over
+//!   the points that push it down from bodies that move. What it rests on stays rigid, so it is never
+//!   let into it; and a point pushes one of its two sides down at most, so none is counted twice.
 //! * [`read`], after it: counts the work that step did, then reads the step's contacts for what
 //!   the chunk returns in the next.
 //!
 //! The bound follows the load by a step: a chunk returns next step what the last step it was asked
-//! in would leave its presses at its strength (`fracture::sections::Sections::share`).
+//! in would leave its presses at its strength (`fracture::sections::Sections::share`), or what its
+//! rubble bears.
 //!
-//! **StandIns**: a crushed chunk that lies on no ground yet keeps its shape and its strength; no
-//! floor holds rubble, so that of a chunk crushed upstairs stands on the ground below at once; a
-//! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
-//! rest on it, is a press for that step, and a shorter one asks nothing; and those of
-//! [`Met::contacts`] and `fracture::sections`.
+//! **StandIns**: a yielding or crushed chunk keeps its shape while it is a body, over a gap too,
+//! and bears over its whole outline however small the bed that presses it; no floor holds rubble,
+//! so that of a chunk crushed upstairs stands on the ground below at once; a lone chunk has no law
+//! for a blow, its own landing included, so one that lasts a whole step, as through several pieces
+//! that rest on it, is a press for that step, and a shorter one cracks nothing, though a chunk
+//! already cracked returns it no more than it does a press; and those of [`Met::contacts`] and
+//! `fracture::sections`. That big pieces outlast a fall is thus the owner's wish, and no fact about
+//! the mortar they are laid in.
 
 use std::collections::BTreeMap;
 
@@ -47,10 +55,12 @@ use super::crumble::{crumble_landings, moved};
 use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::construction::breakage::bounded::bound_contacts;
-use crate::construction::breakage::{Breakage, LandingSet, PendingSplit, Piece};
-use crate::construction::fracture::sections::{Contact, Point};
+use crate::construction::breakage::{Breakage, LandingSet, Lay, PendingSplit, Piece};
+use crate::construction::fracture::Material;
+use crate::construction::fracture::sections::{Contact, Point, Sections};
 use crate::contact_transfer::{ContactGroup, ContactTransfers};
 use crate::cost::stages::{Stage, Stages, Work};
+use crate::fill::Crush;
 
 /// How far a press has broken a piece's one chunk.
 #[derive(Component, Debug, Default)]
@@ -68,10 +78,10 @@ pub(crate) struct Yielding {
     /// The work that crushes it, and what its presses have done of it, J.
     price: f64,
     taken: f64,
-    /// The most it returns its presses between them over the next step, N·s; `None` where they are
-    /// not what asks it for more than it holds (`Sections::share`).
+    /// The most it returns its presses between them over the next step, N·s; `None` where they ask
+    /// none of its sections for more (`Sections::share`).
     most: Option<f32>,
-    /// The bound the last step held it to: its group in `Bounds` and its points, all in one budget.
+    /// The bound the last step held it to: its group in `Bounds` and its points.
     named: Option<(usize, Vec<At>)>,
 }
 
@@ -83,16 +93,19 @@ impl Strength {
 }
 
 impl Yielding {
-    /// Counts the last step's work on the chunk where it went short of its presses. Where it held
-    /// them the contact stopped them, and its matter took nothing.
-    fn count(&mut self, bounds: &Bounds) {
-        if let Some((group, points)) = self.named.take()
-            && bounds.short(group)
-        {
+    /// Whether the last step went short of its presses on the chunk, and then counts their work.
+    /// Where it held them the contact stopped them, and its matter took nothing.
+    fn short(&mut self, bounds: &Bounds) -> bool {
+        let Some((group, points)) = self.named.take() else {
+            return false;
+        };
+        let short = bounds.short(group);
+        if short {
             self.taken += (points.iter())
                 .map(|&at| f64::from(bounds.work(at)))
                 .sum::<f64>();
         }
+        short
     }
 }
 
@@ -148,6 +161,12 @@ fn pressed<'a>(groups: impl Iterator<Item = ContactGroup<'a>>, others: &Others) 
         }
     }
     (pressed > 0.0).then_some(pressed)
+}
+
+/// The work that crushes a chunk, J: it opens every unit face, and makes the room its `rubble` takes.
+fn price(sections: &Sections, material: &Material, rubble: &Crush) -> f64 {
+    let units = (material.units).expect("a chunk with sections states its units");
+    sections.work(material, units) + f64::from(rubble.loosens())
 }
 
 /// What a contact point is to the presses on a chunk.
@@ -285,12 +304,13 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
     // One walk of each lone chunk's own contacts, so the readings below are spread evenly.
     let mut loaded: Vec<_> = (pieces.iter_mut())
         .filter_map(|(entity, piece, breakage, spin, mut strength)| {
-            if let Strength::Yielding(yielding) = &mut *strength {
-                yielding.count(bounds);
-            }
+            let short = match &mut *strength {
+                Strength::Yielding(yielding) => yielding.short(bounds),
+                Strength::Whole => false,
+            };
             let chunk = lone(piece, breakage)?;
             let pressed = pressed(transfers.touching(entity), others)?;
-            Some((entity, chunk, breakage, spin, pressed, strength))
+            Some((entity, chunk, breakage, spin, pressed, short, strength))
         })
         .collect();
     if let Some(stages) = stages {
@@ -298,12 +318,22 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
     }
     // One chunk a task: each reads its own contacts and writes its own strength.
     loaded.par_chunk_map_mut(ComputeTaskPool::get(), 1, |_, loaded| {
-        let (entity, chunk, breakage, spin, pressed, strength) = &mut loaded[0];
-        let (block, sections) = (breakage.sections(*chunk)).expect("a lone chunk has sections");
-        let material = &breakage.live.structure.chunks[*chunk].material;
+        let (entity, chunk, breakage, spin, pressed, short, strength) = &mut loaded[0];
         let [body, _] = (transfers.touching(*entity).next())
             .expect("a pressed chunk is touched")
             .bodies();
+        let rubble = breakage.crush(*chunk, Lay::of(body.position, body.rotation));
+        let bears = rubble.bears() * transfers.dt();
+        if let Strength::Yielding(yielding) = &mut **strength
+            && !*short
+            && *pressed <= bears
+        {
+            // Its rubble holds them, so its sections are not asked.
+            yielding.most = Some(bears);
+            return;
+        }
+        let (block, sections) = (breakage.sections(*chunk)).expect("a lone chunk has sections");
+        let material = &breakage.live.structure.chunks[*chunk].material;
         let spin = (body.rotation.inverse() * spin.0).as_dvec3();
         let groups = transfers.touching(*entity);
         let met = Met::of(groups, breakage.origin, transfers.dt(), others);
@@ -315,9 +345,8 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
             if let Some(stages) = stages {
                 stages.add(Work::PressYielded, 1);
             }
-            let units = (material.units).expect("a chunk with sections states its units");
             **strength = Strength::Yielding(Yielding {
-                price: sections.work(material, units),
+                price: price(sections, material, &rubble),
                 taken: 0.0,
                 most: None,
                 named: None,
@@ -326,10 +355,13 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
         let Strength::Yielding(yielding) = &mut **strength else {
             unreachable!("a whole chunk asked for more than it holds yields");
         };
-        yielding.most = (sections.share(block, material, spin, &with, &met.contacts(false)))
-            .map(|share| (f64::from(*pressed) * share) as f32)
+        // `None`: its own weight already asks a section for all it holds.
+        let share = (sections.share(block, material, spin, &with, &met.contacts(false)))
+            .unwrap_or_default();
+        yielding.most = Some((f64::from(*pressed) * share) as f32)
             // A press that asks no section for more, or all but.
-            .filter(|most| most.is_finite());
+            .filter(|most| most.is_finite())
+            .map(|most| most.max(bears));
     });
 }
 
@@ -356,7 +388,7 @@ fn name(
         };
         yielding.named = None;
         let Some(most) = yielding.most else {
-            continue; // Its presses are not what asks too much.
+            continue; // Its presses ask no section for more.
         };
         let mut points = Vec::new();
         for collider in &**colliders {
@@ -384,10 +416,7 @@ fn name(
             continue;
         }
         let members = points.iter().map(|&at| Member { at, lean: 1.0 }).collect();
-        let left = yielding.price - yielding.taken;
-        if left > 0.0 {
-            bounds.budget(*entity, points.iter().copied(), left as f32);
-        }
+        bounds.count(*entity, points.iter().copied());
         yielding.named = Some((bounds.group(members, most), points));
     }
 }

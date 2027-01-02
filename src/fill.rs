@@ -200,6 +200,23 @@ impl Crush {
         }
     }
 
+    /// The work of making the room its rubble takes beyond the chunk's own, against the pressure that
+    /// rubble bears, J: units that come apart ride up on each other under what presses them.
+    pub(crate) fn loosens(&self) -> f32 {
+        let grows = self.takes * NODE * NODE * (1.0 - self.rubble.bulking.recip());
+        self.rubble.bears * grows.max(0.0)
+    }
+
+    /// The most its rubble carries over the chunk's own outline, N.
+    pub(crate) fn bears(&self) -> f32 {
+        // About one of its corners: the world's origin is far, and rounding would take the area.
+        let from = self.outline[0];
+        let twice: f32 = (self.outline.windows(2))
+            .map(|edge| (edge[0] - from).perp_dot(edge[1] - from))
+            .sum();
+        self.rubble.bears * twice / 2.0
+    }
+
     /// The point of the outline nearest to plan point `at`; `at` itself inside.
     fn nearest(&self, at: Vec2) -> Vec2 {
         let (mut inside, mut nearest) = (true, Vec2::INFINITY);

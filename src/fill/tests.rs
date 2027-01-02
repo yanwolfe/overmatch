@@ -70,6 +70,29 @@ impl Fill {
     }
 }
 
+/// RUBBLE BEARS OVER ITS CHUNK'S OUTLINE WHEREVER THAT LIES AND HOWEVER IT IS TURNED: a cracked chunk is
+/// held to it on any part of a map. Mutant: the area about the world's origin, which rounding takes far
+/// out.
+#[test]
+fn rubble_bears_over_the_outline_wherever_it_lies() {
+    for at in [Vec3::ZERO, Vec3::new(2000.0, 0.0, -2000.0)] {
+        let bears = chunk(at, Quat::from_rotation_y(0.7)).bears();
+        let over = RUBBLE.bears * LAID.x * LAID.z;
+        assert!((bears / over - 1.0).abs() < 0.01, "{bears} N of {over}");
+    }
+}
+
+/// COMING APART COSTS A PRESS THE ROOM THE RUBBLE GAINS, AND MATTER THAT PACKS AS IT BREAKS GAINS NONE: a
+/// cracked chunk would else be crushed at its first touch, paid for by the press that crushes it. Mutant:
+/// the gain taken with its sign.
+#[test]
+fn only_rubble_that_takes_more_room_costs_work() {
+    let corners = [Vec3::ZERO, Vec3::X, Vec3::ONE, Vec3::Z];
+    let costs = |bulking| Crush::of(&corners, 2.0, Rubble { bulking, ..RUBBLE }).loosens();
+    assert!((costs(1.5) - 1.0).abs() < 1e-5, "{} J", costs(1.5));
+    assert_eq!(costs(0.8), 0.0);
+}
+
 /// CRUSHING CHANGES THE FORM OF MATTER, NEVER ITS AMOUNT: a pour adds the room its rubble takes, no
 /// more and no less, round a piece in it, and into the hollow that piece leaves when it goes. A heap
 /// would else grow or shrink as tanks work it. Fixture: a box over whole cells of nodes, so what it

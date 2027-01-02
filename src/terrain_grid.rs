@@ -1618,13 +1618,6 @@ pub(crate) mod tests {
         }
         app.finish();
         app.cleanup();
-        assert_eq!(
-            app.world()
-                .resource::<avian3d::prelude::NarrowPhaseConfig>()
-                .recycle_distance,
-            0.0,
-            "the terrain edge witness uses the shipped no-recycling contact policy",
-        );
         let field = app
             .world_mut()
             .spawn((

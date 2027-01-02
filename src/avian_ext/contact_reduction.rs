@@ -41,12 +41,20 @@
 //! A group is left whole for the step when any point lands (closes faster than the slower body's
 //! rest speed), or when it spans more than [`MAX_NORMALS`].
 //!
-//! The pass takes every touching, constraint-generating, hook-free pair between two non-static
+//! The pass takes every touching, constraint-generating, hook-free pair between two
 //! [`ReducibleContacts`] bodies after Avian's narrow phase has regenerated, matched and queued
 //! them, reduces each body pair's group, puts the kept manifolds back and corrects the solver's
 //! queue, so the constraint graph holds one constraint per kept manifold. Who relies on it: the
-//! server's broken construction, whose pieces touch through many hull pairs that would each cost
-//! the solver a manifold, and whose piles rest and sleep on the kept points.
+//! server's broken construction, whose pieces touch each other through many hull pairs and crushed
+//! rubble through many triangles, each of which would cost the solver a manifold, and whose piles
+//! rest and sleep on the kept points.
+//!
+//! A static body may take the mark where every law that reads its contacts reads them by their
+//! resultant and their outline, as `debris::press` reads a patch a ground collider. Crushed rubble
+//! takes it (`crate::fill`). The terrain could, and does not: few pieces meet more than four of its
+//! triangles, and a piece rests deeper on fewer points. A standing construction cannot: the contact
+//! law prices the very cells its points lie on (`construction::breakage::bounded`), so a cell whose
+//! points went would hold nothing.
 
 use core::borrow::{Borrow, BorrowMut};
 use core::cmp::Ordering;
@@ -63,11 +71,12 @@ use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 use smallvec::{SmallVec, smallvec};
 
-/// A body whose contacts with another [`ReducibleContacts`] body may be reduced. Every hook-free,
-/// constraint-generating pair between two such non-static bodies shares the reduction; a pair with
-/// a static side, an unmarked body or a contact-modification hook keeps every manifold.
-/// It carries a [`SleepThreshold`], whose linear speed is its landing speed: Avian's default when the
-/// body sets none, as Avian's own rest test reads it.
+/// A body whose colliders never move on it, and whose contacts with another [`ReducibleContacts`]
+/// body may be reduced. Every hook-free, constraint-generating pair between two such bodies shares
+/// the reduction; a pair with an unmarked body or a contact-modification hook keeps every manifold.
+/// Which static bodies take it: the module's doc. It carries a [`SleepThreshold`], whose linear
+/// speed is a moving body's landing speed: Avian's default when the body sets none, as Avian's own
+/// rest test reads it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[require(SleepThreshold)]
 pub struct ReducibleContacts;
@@ -80,10 +89,10 @@ pub const MAX_NORMALS: usize = 12;
 /// merges a wedge's two faces; narrower keeps every facet of a fractured seam separate.
 const SAME_NORMAL_COS: f32 = 0.9397;
 
-/// Unknown: metres, in the length unit, how far across the normal a removed point may lie from the
-/// kept outline. Missing: the outline error a resting or tipping body tolerates before a player
-/// sees it, against the points it saves; settled by sweeping this over the drives' piles, their
-/// kept points against how they rest and tip, judged by eye (backlog destruction-50).
+/// Resolution: metres, in the length unit, how far across the normal a removed point may lie from
+/// the kept outline. Nothing was seen to turn on it from 2 to 20 mm: 8 of 9 fallen houses come to
+/// rest at 2, 5 and 20 mm alike, and an awake piece costs the same (MEASURED 2027-01-02, kept
+/// contacts left out of the choice).
 pub const HULL_TOLERANCE: f32 = 0.01;
 
 /// Resolution: metres, in the length unit, 2⁻²⁰ m. The selection's positions and gaps are
@@ -186,6 +195,11 @@ struct Candidate {
 /// Reduces `pairs`, the touching collider pairs between one pair of bodies, in place, leaving a
 /// group whole for the reasons the module names; `rest_speed` is the landing threshold. A manifold
 /// left with no points is removed.
+///
+/// Contacts Avian kept from the step before (`super::narrow_phase`) are chosen from again like new
+/// ones, so what is left of them may lie more than one tolerance inside the outline they were found
+/// with. Left out of the choice instead, they bring no more heaps to rest (MEASURED 2027-01-02, ten
+/// starts of three fallen houses: 28 of 30 left out, 29 of 30 chosen again).
 pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
     pairs: &mut [T],
     rest_speed: f32,
@@ -1009,16 +1023,18 @@ impl BorrowMut<PairManifolds> for Taken {
 }
 
 /// The pass. Runs after Avian's narrow phase has regenerated the manifolds and queued its status
-/// changes, before the solver drains the queue. A taken pair loses its recycling cache, so a
-/// recycled step never keeps an unreduced set. Groups own disjoint pairs and reduce in parallel;
+/// changes, before the solver drains the queue. Groups own disjoint pairs and reduce in parallel;
 /// their effects (the manifolds put back, the queue corrections) commit in pair order.
+///
+/// A pair left with no manifold is found anew in the next step whatever Avian would keep
+/// (`super::narrow_phase`): it would give its bodies nothing however they came to lie.
 ///
 /// Each group's gap tolerance follows the soft-contact coefficients its pair solves with: Avian's
 /// `non_dynamic` ones where one of the two bodies is not dynamic, its `dynamic` ones otherwise
 /// (`ContactConstraint::generate`; no body here carries a `Dominance`). Those coefficients follow
 /// the step: ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic`
 /// (`update_contact_softness`), so between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm
-/// at 32 Hz × 6, and a quarter of that against a kinematic body (DERIVED).
+/// at 32 Hz × 6, and a quarter of that against a static or kinematic body (DERIVED).
 ///
 /// The queue correction: Avian queued each touching pair's manifold count change against last
 /// step's reduced count. A pair whose count the pass changed has its change folded into that
@@ -1041,12 +1057,17 @@ pub(crate) fn reduce_contacts(
     mut taken: Local<Vec<Taken>>,
 ) {
     *counts = ReductionCounts::default();
-    // A marked non-static body's landing speed and whether it is dynamic; `None` for any other
-    // body.
+    // A marked body's landing speed and whether it is dynamic; `None` for any other body. A static
+    // body lands on nothing, so its pair lands at the other's speed.
     let marked = |body: Entity| {
-        (bodies.get(body).ok())
-            .filter(|(rigid_body, _)| !rigid_body.is_static())
-            .map(|(rigid_body, threshold)| (threshold.linear * unit.0, rigid_body.is_dynamic()))
+        (bodies.get(body).ok()).map(|(rigid_body, threshold)| {
+            let landing = if rigid_body.is_static() {
+                f32::INFINITY
+            } else {
+                threshold.linear * unit.0
+            };
+            (landing, rigid_body.is_dynamic())
+        })
     };
     for (pair_index, pair) in graph.active_pairs_mut().iter_mut().enumerate() {
         // A standalone collider has no body to pair.
@@ -1062,7 +1083,6 @@ pub(crate) fn reduce_contacts(
         {
             continue;
         }
-        pair.recycling_cache = None;
         let manifolds = core::mem::take(&mut pair.manifolds);
         taken.push(Taken {
             bodies: (body1.min(body2), body1.max(body2)),
@@ -1090,7 +1110,7 @@ pub(crate) fn reduce_contacts(
         .chunk_by_mut(|a, b| a.bodies == b.bodies)
         .map(|group| {
             let [first, second] = [group[0].bodies.0, group[0].bodies.1]
-                .map(|body| marked(body).expect("a taken pair's bodies are marked and non-static"));
+                .map(|body| marked(body).expect("a taken pair's bodies are marked"));
             let step = ReductionStep {
                 length_unit: unit.0,
                 gap_tolerance: if first.1 == second.1 {
@@ -1128,6 +1148,9 @@ pub(crate) fn reduce_contacts(
         let pair = &mut pairs[entry.pair_index];
         let delta = entry.manifolds.manifolds.len() as i32 - entry.raw_count as i32;
         pair.manifolds = entry.manifolds.manifolds;
+        if pair.manifolds.is_empty() {
+            pair.recycling_cache = None;
+        }
         if delta != 0 {
             let (body1, body2) = pair.body1.zip(pair.body2).expect("taken with both bodies");
             corrections.push((pair.contact_id, body1, body2, delta));
