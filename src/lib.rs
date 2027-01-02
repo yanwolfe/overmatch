@@ -402,8 +402,10 @@ pub(crate) fn gpu_less_default_plugins(
 /// `net::server_host::host_task_pools` sizing.
 /// No authority system reads the removed plugins' outputs: UI/text, sprites, picking, focus,
 /// accessibility, gamepads, clipboard, animation, gizmos, light clusters/frusta/cascades,
-/// or scenes. `world::spawn_environment`'s `DirectionalLight` is unused on the server; only the
-/// client's `settings::apply_settings` reads it.
+/// scenes, or the render frame's `GlobalTransform`: the simulation poses a node from its body and the
+/// `Transform`s between them ([`tank::rig_world_pose`]), and a collider is attached by the pose its
+/// spawn, or its turret's launch, gives it. `world::spawn_environment`'s `DirectionalLight` is unused
+/// on the server; only the client's `settings::apply_settings` reads it.
 /// `LightPlugin` must go with `GizmoPlugin`: its light-gizmo systems read the gizmo asset store.
 /// Keep plugins that touch sim entities: `CameraPlugin` bounds inserts `Aabb` on the world's
 /// `Mesh3d`s; that spawn system writes mesh/image/PBR stores. Keep `GltfPlugin` because
@@ -411,10 +413,12 @@ pub(crate) fn gpu_less_default_plugins(
 pub(crate) fn server_plugin_floor() -> bevy::app::PluginGroupBuilder {
     use bevy::{
         a11y, animation, clipboard, gilrs, gizmos, gizmos_render, input_focus, light, picking,
-        scene, sprite, sprite_render, text, ui, ui_render, ui_widgets, world_serialization,
+        scene, sprite, sprite_render, text, transform, ui, ui_render, ui_widgets,
+        world_serialization,
     };
     gpu_less_default_plugins(None)
         .set(net::server_host::host_task_pools())
+        .disable::<transform::TransformPlugin>()
         .disable::<ui::UiPlugin>()
         .disable::<ui_render::UiRenderPlugin>()
         .disable::<ui_widgets::popover::PopoverPlugin>()

@@ -25,10 +25,10 @@ def system(name: str) -> str:
     return f"<bevy_ecs::system::function_system::FunctionSystem<fn(overmatch::hud::Read<(u8, u8)>) -> u8, (), (), {name}> as bevy_ecs::system::system::System>::run_unsafe"
 
 
-def record(head: str, base_ms: list, head_ms: list, number: str = "CPU", base: str = "", scene: str = "rest") -> dict:
+def record(head: str, base_ms: list, head_ms: list, number: str = "CPU", base: str = "", scene: str = "rest", plays: str = "") -> dict:
     """A record of landing `head`, against `base` or else the landing named before it."""
     rounds = lambda arm: [None if ms is None else {number: ms} for ms in arm]
-    return dict(side="server", scene=scene, machine="", base=base or chr(ord(head) - 1), head=head, at=head, titles=[head],
+    return dict(side="server", scene=scene, plays=plays, machine="", base=base or chr(ord(head) - 1), head=head, at=head, titles=[head],
                 numbers=dict(base=rounds(base_ms), head=rounds(head_ms)))
 
 
@@ -93,6 +93,27 @@ class TheLine(unittest.TestCase):
         self.assertTrue(always["changed"])
         self.assertAlmostEqual(steps(record("b", [0, 5, 0], [3, 5, 4], "Awake pieces"))[0]["apart"], 7 / 3)
 
+    def test_a_count_that_a_landing_reads_otherwise_the_next_time_is_less_sure(self):
+        """A battle may go one way in all rounds of a run and another way in the next: a mutant that reads each record
+        alone keeps the mark after the same landing was read at its base's count."""
+        calm = [record(chr(200 + 2 * i), [100] * 3, [99, 100, 101], "Awake pieces") for i in range(4)]
+        told = record("b", [100] * 3, [300] * 3, "Awake pieces")
+        self.assertTrue(steps(told, *calm)[0]["changed"])
+        self.assertFalse(steps(told, record("c", [100] * 3, [100] * 3, "Awake pieces"), *calm)[0]["changed"])
+
+    def test_a_trajectory_driven_again_is_no_second_sample(self):
+        """It comes out nearly the same again, while a battle goes its own way each time: a mutant that takes every run
+        for a sample is as sure of a drive as of a battle read as often."""
+        again = lambda scene: [record("b", [70, 80, 90], [170, 180, 190], "Awake pieces", scene=scene),
+                               record("c", [171, 181, 191], [170, 180, 190], "Awake pieces", scene=scene)]
+        self.assertGreater(steps(*again("rest"))[0]["error"], 1.2 * steps(*again("battle"))[0]["error"])
+
+    def test_an_edited_scene_tells_nothing_of_the_one_before(self):
+        """Both arms play the newer landing's scene: a mutant that pools a landing's counts over an edit halves its change."""
+        told = record("b", [100] * 3, [300] * 3, "Awake pieces", plays="before")
+        after = record("c", [100] * 3, [100] * 3, "Awake pieces", plays="after")
+        self.assertEqual([step["apart"] for step in steps(told, after)], [200, 0])
+
 
 class WhatIsMeasured(unittest.TestCase):
     def test_a_scene_that_failed_at_a_landing_is_measured_from_where_it_last_ran(self):
@@ -126,8 +147,15 @@ class CallChains(unittest.TestCase):
         self.assertEqual(self.told([*solve, TASK], [*solve, system("overmatch::track::solve")]),
                          {("overmatch::track::solve", "overmatch::track::solve::rows"): 2})
 
+    def test_a_task_that_still_looks_for_its_entities_is_charged_to_the_closure_it_looks_for(self):
+        """A tick at rest is full of such searches: a mutant that leaves them with the scheduler hides whose they are."""
+        search = ["<u32>::wrapping_sub", "<bevy_ecs::query::filter::Changed<overmatch::hud::Read> as bevy_ecs::query::filter::QueryFilter>::filter_fetch",
+                  "<bevy_ecs::query::QueryState<u8>>::par_fold::<(), <bevy_ecs::query::QueryParIter<u8>>::for_each<overmatch::track::wake::{closure#0}>::{closure#1}>"]
+        self.assertEqual(self.told([*search, TASK]), {("overmatch::track::wake",): 1})
+
     def test_the_libraries_and_the_kernel_are_charged_to_their_caller(self):
-        chain = ["[kernel]", "__memmove_avx", "<alloc::vec::Vec<u8>>::push", "<[u8; 2]>::map::<u8>", "overmatch::net::send::{closure#1}",
+        chain = ["[kernel]", "__memmove_avx", "<u32 as core::cmp::Ord>::min", "<alloc::vec::Vec<u8>>::push", "<[u8; 2]>::map::<u8>",
+                 "<&mut [overmatch::net::Packet] as bevy_tasks::slice::ParallelSliceMut<u8>>::par_chunk_map_mut::<u8>", "overmatch::net::send::{closure#1}",
                  "<&mut overmatch::net::send as core::ops::function::FnMut<(u8,)>>::call_mut", system("overmatch::net::send")]
         self.assertEqual(self.told(chain), {("overmatch::net::send", "kernel"): 1})
 

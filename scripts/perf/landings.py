@@ -25,10 +25,12 @@ the programs again: two starts of one program differ by more than two stretches 
 
 NUMBERS, all MEASURED. Times of a tick or frame; CPU, of the whole process; the instructions it ran, where
 the machine counts them; and counts of what there was to work on (`COUNTS`), the same on any machine. A
-difference is the mean, over rounds, of the log ratio of two runs beside each other; of a count, which may be zero, it
-is the plain difference. Its standard error takes the spread between rounds from every record of the number, since a few
-rounds alone state their own badly, wider while there are few records, or its own rounds' where that is more. It is a
-change past `SURE` standard errors and `LEAST`.
+difference is the mean, over rounds, of the log ratio of two runs beside each other. A count's is plain, since it may be
+zero, and between all runs of both landings, whichever records hold them (`counted`): a battle can go one way in every round
+of a record and another way in the next (MEASURED: 142 and 371 contact points), so a landing's count, and its mark, may
+change when the next one is measured against it. A standard error takes the spread between rounds from every record of the
+number, since a few rounds alone state their own badly, wider while there are few records, or its own rounds' where that
+is more. It is a change past `SURE` standard errors and `LEAST`.
 
 CODE. The server's call chains are sampled in every round, and name the functions that the compiler put inside another
 too: what it puts where changes with any edit. The client's are Bevy's spans, recorded in one run of their own, so
@@ -46,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import math
 import os
@@ -65,6 +68,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collapse  # noqa: E402
+import ground  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BRANCH, BOT = "perf-history", "github-actions[bot]"
@@ -184,7 +188,7 @@ def battle(scene: Scene, arm: Arm, held: Path, out: Path) -> None:
     """Tanks that fight: one scripted client and the server's own bots, recorded as the drives are."""
     (out / "client.ron").write_text(f'(tank: "tiger_1/1942", duration_s: {scene.end + 180}, drive: Idle)\n')
     # The recorder wants a fell of something that stands: one whose time never comes.
-    [level] = arm.tree.glob("assets/maps/*/level.json")
+    level = arm.tree / "assets/maps" / ground.map_id((arm.tree / "src/map.rs").read_text()) / "level.json"
     never = dict(at_s=1e6, instances=[json.loads(level.read_text())["instances"][0]["id"]])
     with collapse.local_run(held, collapse.local_env(arm.tree), out) as (spawn, children):
         spawn("overmatch-server", out / "server.log", dict(
@@ -398,9 +402,10 @@ SYSTEM = re.compile(r"\bbevy_ecs::system::(exclusive_)?function_system::")
 TASK = re.compile(r"\b(async_task::raw|async_executor|bevy_ecs::schedule::executor)::")
 # The machinery between our frames: its time goes to who called it.
 MACHINERY = re.compile(
-    r"<*(?:&(?:mut )?|dyn )*(?:core|std|alloc|bevy_(?:ecs|app|tasks|platform|utils)|async_\w+|futures_lite|"
+    r"<*(?:dyn )?(?:(?:core|std|alloc|bevy_(?:ecs|app|tasks|platform|utils)|async_\w+|futures_lite|"
     r"event_listener|concurrent_queue|parking|hashbrown|smallvec|arrayvec|indexmap|fixedbitset|glamx?|bytemuck|"
-    r"thin_vec|slab|tracing(?:_core)?|compiler_builtins|std_detect)::|<*[\[(*]|[^:]*$")
+    r"thin_vec|slab|tracing(?:_core)?|compiler_builtins|std_detect|avian3d::utils|[iuf]\d+|[iu]size|bool|char|str)::|[&\[(*]|::|fn\()|[^:]*$")
+WRITTEN_IN = re.compile(r"((?:\w+::)+\w+)::\{closure#\d+\}")
 IDLE = "Scheduler and tasks"
 
 
@@ -453,7 +458,8 @@ def server_pid(data: Path) -> int:
 
 def by_system(chains: collections.Counter) -> collections.Counter:
     """Each chain, innermost first, as the system or the task it ran for and the calls inside that, outermost first. A
-    task's outermost call is its closure, whose name is that of the system it is written in."""
+    task's outermost call is its closure, whose name is that of the system it is written in; while a query looks for what
+    to hand that closure, only the query's type names it."""
     told = collections.Counter()
     for chain, n in chains.items():
         cut = next((i for i, frame in enumerate(chain) if SYSTEM.search(frame) or TASK.search(frame)), len(chain))
@@ -461,6 +467,8 @@ def by_system(chains: collections.Counter) -> collections.Counter:
         for frame in reversed(chain[:cut]):
             if (name := short(frame)) and not MACHINERY.match(name) and name not in calls[-1:]:
                 calls.append(name)
+        if not calls:
+            calls = [name for frame in reversed(chain[:cut]) for name in WRITTEN_IN.findall(frame) if not MACHINERY.match(name)][:1]
         told[*(calls or [IDLE]), *(["kernel"] if chain[:1] == ("[kernel]",) else [])] += n
     return told
 
@@ -601,9 +609,15 @@ def measure(args) -> None:
     for base, names in (one.rsplit("=", 1) for one in args.base):
         for name in names.split(","):
             arms = dict(base=arm(base), head=arm(args.head))
-            told = dict(side=args.side, scene=name, machine=machine(), base=arms["base"].sha, head=arms["head"].sha,
+            told = dict(side=args.side, scene=name, plays=plays(SCENES[args.side][name]), machine=machine(), base=arms["base"].sha, head=arms["head"].sha,
                         arms=measured(args.side, SCENES[args.side][name], arms, out / name))
             (out / f"{name}.json").write_text(json.dumps(told))
+
+
+def plays(scene: Scene) -> str:
+    """Tells what both arms of a record play from what an edited scene does."""
+    workload = (ROOT / f"scripts/aws/drive/{scene.workload}.json").read_text() if scene.workload else ""
+    return hashlib.sha256(repr((scene[1:], TANKS, NUDGES, workload)).encode()).hexdigest()[:9]
 
 
 def machine() -> str:
@@ -668,7 +682,7 @@ def record(run: dict, history: Path) -> None:
     at = landed(head)
     titles = git("log", "--first-parent", "--format=%s", f"{base}..{head}", "--", ".",
                  ":!.agents", ":!*.md", ":!upstream").splitlines()
-    told = dict(side=side, scene=scene, machine=run["machine"], base=base[:9], head=head[:9], at=at,
+    told = dict(side=side, scene=scene, plays=run["plays"], machine=run["machine"], base=base[:9], head=head[:9], at=at,
                 titles=titles or [git("log", "-1", "--format=%s", head)],
                 numbers={which: one["numbers"] for which, one in run["arms"].items()})
     (history / "records" / f"{at.replace(':', '')}-{head[:9]}-{side}-{scene}.json").write_text(json.dumps(told, indent=1) + "\n")
@@ -718,22 +732,49 @@ def flame(arms: dict) -> dict:
 
 
 def differences(one: dict, number: str) -> list[tuple[float, float, float]]:
-    """A number's base, head and difference (module doc, NUMBERS) in each round that has it in both arms."""
-    both = [(before[number], after[number]) for before, after in zip(one["numbers"]["base"], one["numbers"]["head"])
+    """A time's base, head and log ratio in each round that has it in both arms."""
+    return [(before[number], after[number], math.log(after[number] / before[number]))
+            for before, after in zip(one["numbers"]["base"], one["numbers"]["head"])
             if before and after and number in before and number in after]
-    return [(*pair, pair[1] - pair[0] if number in COUNTS else math.log(pair[1] / pair[0])) for pair in both]
 
 
-def spreads(told: list[dict]) -> dict[tuple, float]:
-    """Each number's standard deviation between the rounds of one record, over all records, so wide that `SURE` of them
-    is as sure as if it were known exactly (Student's t, by its expansion in the degrees of freedom)."""
-    sums: dict[tuple, list[float]] = collections.defaultdict(lambda: [0.0, 0])
+def counted(told: list[dict]) -> dict[tuple, dict[str, list[list[float]]]]:
+    """The counts of each landing in a scene, whichever records hold them: as the head of one, as the base of the next.
+    Each is a list of samples, and a sample the counts of one trajectory in every run: a second run of it is no second
+    sample. A scene without trajectories goes another way each time, so there each run is one. An edited scene
+    (`plays`) is another."""
+    runs = collections.defaultdict(lambda: collections.defaultdict(dict))
     for one in told:
-        for number in numbers_of(one):
-            if len(found := [apart for *_, apart in differences(one, number)]) > 1:
-                total = sums[one["side"], one["scene"], number]
-                total[0] += statistics.variance(found) * (len(found) - 1)
-                total[1] += len(found) - 1
+        scene = SCENES[one["side"]][one["scene"]]
+        for arm in ("base", "head"):
+            held = runs[one["side"], one["scene"], one.get("plays"), one[arm]]
+            for turn, numbers in enumerate(one["numbers"][arm]):
+                for number in COUNTS.intersection(numbers or ()):
+                    # Two of the first records may hold one run: its times tell it.
+                    run = json.dumps(numbers)
+                    held[number].setdefault(turn if scene.workload else run, {})[run, turn] = numbers[number]
+    return {key: {number: [list(sample.values()) for sample in samples.values()] for number, samples in held.items()}
+            for key, held in runs.items()}
+
+
+def deviation(samples: list[list[float]]) -> float:
+    """The standard deviation of samples, each of which may have been read more than once."""
+    return math.sqrt(statistics.pvariance([x for sample in samples for x in sample]) * len(samples) / (len(samples) - 1))
+
+
+def spreads(told: list[dict], counts: dict[tuple, dict]) -> dict[tuple, float]:
+    """Each number's standard deviation, over all records: a time's between the rounds of a record, a count's between the
+    samples of a landing. So wide that `SURE` of them is as sure as if it were known exactly (Student's t, by its
+    expansion in the degrees of freedom)."""
+    groups = [((one["side"], one["scene"], number), [[apart] for *_, apart in differences(one, number)])
+              for one in told for number in numbers_of(one) if number not in COUNTS]
+    groups += [((side, scene, number), samples)
+               for (side, scene, *_), held in counts.items() for number, samples in held.items()]
+    sums: dict[tuple, list[float]] = collections.defaultdict(lambda: [0.0, 0])
+    for key, samples in groups:
+        if len(samples) > 1:
+            sums[key][0] += deviation(samples) ** 2 * (len(samples) - 1)
+            sums[key][1] += len(samples) - 1
     wide = lambda f: 1 + (SURE**2 + 1) / (4 * f) + (5 * SURE**4 + 16 * SURE**2 + 3) / (96 * f**2)
     return {key: math.sqrt(square / freedom) * wide(freedom) for key, (square, freedom) in sums.items()}
 
@@ -742,34 +783,43 @@ def numbers_of(one: dict) -> list[str]:
     return list(dict.fromkeys(number for numbers in one["numbers"]["head"] for number in numbers or ()))
 
 
-def step(one: dict, number: str, spread: float | None) -> dict | None:
+def step(one: dict, number: str, spread: float | None, counts: dict[tuple, dict]) -> dict | None:
     """One number from base to head: its means, its difference, that one's standard error, and whether it changed. None
     where no round has both, or no record has two rounds to tell its spread."""
-    if spread is None or not (found := differences(one, number)):
+    if spread is None:
         return None
-    base, head, apart = map(statistics.fmean, zip(*found))
-    own = statistics.stdev(apart for *_, apart in found) if len(found) > 1 else 0.0
-    error = max(spread, own) / math.sqrt(len(found))
+    noise = lambda samples: max(spread, deviation(samples) if len(samples) > 1 else 0.0) / math.sqrt(len(samples))
+    if number in COUNTS:
+        arms = [counts[one["side"], one["scene"], one.get("plays"), one[arm]].get(number) for arm in ("base", "head")]
+        if not all(arms):
+            return None
+        base, head = (statistics.fmean(map(statistics.fmean, samples)) for samples in arms)
+        apart, error, least = head - base, math.hypot(*map(noise, arms)), LEAST * base
+    else:
+        if not (found := differences(one, number)):
+            return None
+        base, head, apart = map(statistics.fmean, zip(*found))
+        error, least = noise([[apart] for *_, apart in found]), LEAST
     return {"from": one["base"], "to": one["head"], "base": base, "head": head, "apart": apart, "error": error,
-            "changed": abs(apart) > max(SURE * error, LEAST * (base if number in COUNTS else 1)), "level": head}
+            "changed": abs(apart) > max(SURE * error, least), "level": head}
 
 
 def history(told: list[dict]) -> dict:
     """What the page draws: the landings in order, and for each scene and number a step per landing, with its
     `level` on the line."""
-    spread = spreads(told)
+    told = [one for one in told if one["scene"] in SCENES[one["side"]]]  # Another's records stay, undrawn.
+    spread = spreads(told, counts := counted(told))
     landings: dict[str, dict] = {}
     scenes = {(side, name): dict(side=side, name=name, what=scene.what, runs={}, numbers={})
               for side, every in SCENES.items() for name, scene in every.items()}
     for one in told:
-        if not (scene := scenes.get((one["side"], one["scene"]))):
-            continue  # It is no longer measured: its records stay, undrawn.
+        scene = scenes[one["side"], one["scene"]]
         landing = landings.setdefault(one["head"], dict(sha=one["head"], at=one["at"], titles=[]))
         # Each record's landings end at this one: the longest list holds the others.
         landing["titles"] = max(landing["titles"], one["titles"], key=len)
         scene["runs"][one["head"]] = dict(base=one["base"], machine=one["machine"])
         for number in numbers_of(one):
-            if made := step(one, number, spread.get((one["side"], one["scene"], number))):
+            if made := step(one, number, spread.get((one["side"], one["scene"], number)), counts):
                 scene["numbers"].setdefault(number, {})[one["head"]] = made
     for scene in scenes.values():
         for number, steps in scene["numbers"].items():
@@ -777,7 +827,7 @@ def history(told: list[dict]) -> dict:
                 chain(list(steps.values()))
     return dict(landings=list(landings.values()), scenes=[scene for scene in scenes.values() if scene["runs"]],
                 counts=sorted(COUNTS), sure=SURE,
-                sees={" ".join(key): SURE * sd / math.sqrt(ROUNDS) for key, sd in spread.items()})
+                sees={" ".join(key): SURE * sd * math.sqrt((1 + (key[-1] in COUNTS)) / ROUNDS) for key, sd in spread.items()})
 
 
 def chain(steps: list[dict]) -> None:

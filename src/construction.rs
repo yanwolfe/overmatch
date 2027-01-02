@@ -1151,7 +1151,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// THE BAKE ADMITS BY THE LOAD GATE (the game's environment destruction model): [`admit`] is
+    /// THE BAKE ADMITS BY THE LOAD GATE (the game's environment destruction model): [`admit`] runs
     /// the gate a map runs, on the text the bake is about to write, so the bake refuses what a map
     /// would, in the gate's words. Fixture: the shipped house with one chunk's hull pressed to a
     /// slab half as thick as the law's plane tolerance, which the schema passes and the law block

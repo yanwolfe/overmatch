@@ -450,7 +450,7 @@ is no hull whose matter could move, so where two of its lengths part the cut its
 lattice of splinters `splinter_m` thick (`Taste`; by the limb's own thickness a trunk would tear by
 metres) it runs where the same field takes its plane, flat between the lattice's corners. Planes thus
 cut bark and wood alike, the standing half and the piece share one outline, and no silhouette moves.
-The load gate (`view::refuse_folds`) proves every face
+The bake (`view::refuse_folds`) proves every face
 of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give
 it, a point none of them reaches staying put, so no drawn outline folds. A point apart from an edge
 across their largest shift stays clear of it: that certificate passes a torn face, all of whose
@@ -479,7 +479,7 @@ MEASURED view cost (`edit` profile, best of five; main is the running-bond bake 
 | every chunk its own piece | 13,796 tris, 6.6 ms | 160,736 tris, 82 ms |
 | every joint cracked | 19,166 tris, 1.5 ms | 20,496 tris, 2.5 ms |
 | chunk adjacency, once per kind | none | 0.52 ms |
-| fold sweep, once per kind at load (`view::refuse_folds`) | none | 74 ms (one run) |
+| fold sweep, once per kind at the bake (`view::refuse_folds`) | none | 74 ms (one run) |
 
 The most relief is every chunk drawn as its own piece: each open face cut every `edge_pitch_m`
 along its edges. A piece of several chunks draws fewer, its inner faces flat. No cap: the
@@ -498,7 +498,7 @@ house_1 and hall_1 while their timber was one chunk a member:
 | section, cached rebuild | 0.008 ms | 0.18 ms |
 | piece | 12 tris, 0.002 ms | 284 tris, 0.18 ms |
 | snapped board's frame | 0.010 ms | 0.36 ms |
-| fold sweep at load: wall_boards, house_1, hall_1 | 1.5, 14.7, 75 ms | 41, 11.5, 80 ms |
+| fold sweep at the bake: wall_boards, house_1, hall_1 | 1.5, 14.7, 75 ms | 41, 11.5, 80 ms |
 
 **A blast removes what it opens, not cells.** Its opening is a solid (**Local response and holes**); each
 chunk loses what that solid takes of it, and one it takes whole is dust. The removed volume follows the
