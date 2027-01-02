@@ -49,7 +49,7 @@ use self::forms::Cut;
 use self::loose::{Bar, Bit, Breaks, Push, ball, share};
 use self::matter::{Budget, Coat, Matter};
 use self::motion::{BEARING_COS, Bounds, Shoe, Site, Step, Touch, Tread};
-use self::stack::Lying;
+use self::stack::{Moving, Other};
 use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::{Breakage, Piece, Record};
@@ -295,7 +295,8 @@ enum Place {
     Air(Flight),
     /// A brick of a body, or the mortar between two.
     Part(Part),
-    /// Sinking into what it lay on, until its top is as high as its foot was, m, or under the [`Floor`].
+    /// Sinking, until its top is under the face of the chunk it lay on, so high, m, or under the [`Floor`]: nothing of
+    /// it stands out when it goes.
     Melting(f32),
     /// Under what came down on it or rose over it, molten, or off the map: no crumb any more.
     Lost,
@@ -316,6 +317,8 @@ struct Rest {
     at: Vec3,
     normal: Vec3,
     turn: Quat,
+    /// How far its middle is off that face, m: others may lie between.
+    off: f32,
 }
 
 /// The node it came up by; where the rubble's surface over it stood as its chunk was crushed, and what it
@@ -929,16 +932,19 @@ impl Rubble {
             (Bed::squares(Bed::Ground, at, NODE).chain(Bed::squares(Bed::Laid, at, NODE)))
                 .for_each(|bed| self.crumbs.wake(bed, &mut met));
         }
-        let mut covers = Vec::new();
+        let (mut covers, mut left) = (Vec::new(), Vec::new());
         for i in met {
             let crumb = &mut self.crumbs.all[i];
             let (at, tall) = (crumb.at.xz(), crumb.tall());
             let floor = self.fine.floor(ground.terrain).height_at(at);
             let covered = match &mut crumb.place {
                 Place::Ground(stood) => {
-                    let rises = floor - std::mem::replace(stood, floor);
-                    crumb.at.y += rises;
-                    rises > 2.0 * tall
+                    let covered = floor > crumb.at.y + tall;
+                    crumb.at.y += floor - std::mem::replace(stood, floor);
+                    if covered && crumb.stacks() {
+                        left.push((crumb.at, crumb.half.length()));
+                    }
+                    covered
                 }
                 Place::Laid(laid) => {
                     crumb.at.y = laid.at(ground.height_at(at));
@@ -953,6 +959,10 @@ impl Rubble {
             }
             self.crumbs.redraw(i);
             self.crumbs.file(i);
+        }
+        for about in left {
+            let beds = Bed::squares(Bed::Ground, about.0, about.1 + self.crumbs.reach);
+            self.crumbs.let_fall(beds, about);
         }
         for node in covers {
             if !self.crumbs.has_bed(node) {
@@ -1231,16 +1241,18 @@ impl Rubble {
             (scene.beds(&belt.bounds).chain(under)).for_each(|bed| crumbs.wake(bed, awake));
         }
         let (mut split, mut left) = (Vec::new(), Vec::new());
-        let mut lying: Vec<Lying> = Vec::new();
+        let moving = Moving::of(&crumbs.all, awake, &scene);
+        let mut others: Vec<Other> = Vec::new();
         for i in awake.drain(..) {
             let crumb = &crumbs.all[i];
-            lying.clear();
+            others.clear();
             if let Place::Air(flight) = &crumb.place
                 && crumb.stacks()
             {
                 let about = (crumb.at, scene.meets_within(crumb, flight));
                 let beds = scene.carriers(about, crumbs.reach);
-                lying.extend(crumbs.lying(beds, about).map(|(_, bit)| bit));
+                others.extend(crumbs.lying(beds, about).map(|(_, bit)| bit));
+                others.extend(moving.about(&crumbs.all, i, about));
             }
             let crumb = &mut crumbs.all[i];
             let held = crumb.stacks()
@@ -1259,7 +1271,7 @@ impl Rubble {
                 }
                 Place::On(rest) => scene.ride(crumb, rest),
                 Place::Air(flight) => {
-                    let struck = scene.fly(crumb, flight, &lying);
+                    let struck = scene.fly(crumb, flight, &mut others);
                     if struck > 0.0 {
                         land(CrumbLanded {
                             of: crumb.of,
@@ -2259,8 +2271,8 @@ mod tests {
 
     /// BRICKS KNOCKED OUT OF A WALL COME TO LIE ON EACH OTHER AND ON THE GROUND, NOT IN EACH OTHER, AND NONE STAYS
     /// IN THE AIR WHEN THE ONE UNDER IT GOES. In a room with a hole in its wall one looks down on them. Mutants:
-    /// bits that meet no bits; one at rest not let go once what it lay on has sunk; a step that goes on into
-    /// another. Fixture: the breach of a house's wall, a metre and a half up; then half of them sink.
+    /// bits that meet no bits, or none that still move; one laid down where it stands in another; one at rest not let
+    /// go once what it lay on has sunk; a step that goes on into another. Fixture: the breach of a house's wall, a metre and a half up; then half of them sink.
     #[test]
     fn bricks_come_to_lie_on_each_other_and_not_in_each_other() {
         let kind = shipped_house();
@@ -2297,8 +2309,8 @@ mod tests {
                 let stands_in = |by: f32| -> Vec<(f32, bool)> {
                     let at = (one.at - Vec3::Y * by, one.turn);
                     (bricks.iter().filter(|&&other| !std::ptr::eq(other, one)))
-                        .filter_map(|&other| Some((Lying::of(other)?, other.at.y < one.at.y)))
-                        .map(|(bit, under)| (bit.deep(one, at), under))
+                        .filter_map(|&other| Some((Other::at_rest(other)?, other.at.y < one.at.y)))
+                        .map(|(bit, under)| (bit.deep(one, at, 0.0), under))
                         .filter(|&(deep, _)| deep > 0.0)
                         .collect()
                 };
@@ -2428,7 +2440,7 @@ mod tests {
             };
             match crumb.place {
                 Place::Air(flight) => {
-                    scene.fly(&mut crumb, flight, &[]);
+                    scene.fly(&mut crumb, flight, &mut []);
                     flew = now;
                 }
                 Place::On(rest) => {

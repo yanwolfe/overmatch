@@ -1,36 +1,59 @@
 //! Where one loose bit stands in another, in the game's environment destruction (game state only, view
-//! only): each is a box, and one that moves is put out of one at rest as out of anything else it comes down
-//! on ([`super::flight`]), so that bricks come to lie on each other.
+//! only): each is a box, and one that moves is put out of another as out of anything else it comes down on
+//! ([`super::flight`]), so that bricks come to lie on each other. Of two that move the upper one yields, and where
+//! they stand beside each other both do.
 
 use bevy::math::Mat3;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use smallvec::{SmallVec, smallvec};
 
+use super::beds::Bed;
+use super::flight::Scene;
 use super::forms::Cut;
 use super::motion::BEARING_COS;
 use super::{Crumb, Place};
+use crate::track::derive::G;
 
 /// Resolution: bits of less than this pass through each other: in a brick a shard shows as one beside it, and
 /// of them there are many times as many.
 const STACKS: Cut = Cut::Bat;
 
-/// A bit at rest, as one that comes down on it meets it.
+/// What a bit stands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Footing {
+    Floor,
+    /// A site's chunk.
+    Chunk(usize, usize),
+    /// Another that goes at this velocity itself, m/s.
+    Moving(Vec3),
+}
+
+/// A bit, as one that moves meets it.
 #[derive(Clone, Copy)]
-pub(super) struct Lying {
+pub(super) struct Other {
     at: Vec3,
     sides: Mat3,
     half: Vec3,
-    /// The site and chunk that carry it; `None` is the ground.
-    pub(super) on: Option<(usize, usize)>,
+    pub(super) on: Footing,
 }
 
-/// How a box stands in a [`Lying`] one.
+/// How a box stands in another.
 struct Overlap {
     deep: f32,
-    /// The shortest way out of it but for down, unit.
+    /// The way out of it, unit.
     out: Vec3,
-    /// Whether that is square to a side of the box, or to one of the lying one's.
+    /// Whether that is square to a side of the box, or to one of the other.
     own: bool,
+}
+
+/// Which way a box goes out of another.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    /// The shortest but for down.
+    Shortest,
+    /// Up.
+    Up,
 }
 
 /// The corners of the patch in which two boxes stand in each other, and how deep each does, m.
@@ -43,12 +66,18 @@ impl Crumb {
     }
 }
 
-impl Lying {
-    /// `crumb`, where others may come to lie on it.
+impl Other {
+    /// `crumb` at rest, where others may come to lie on it.
+    pub(super) fn at_rest(crumb: &Crumb) -> Option<Self> {
+        Self::of(crumb).filter(|other| !matches!(other.on, Footing::Moving(_)))
+    }
+
+    /// `crumb`, where others may meet it.
     pub(super) fn of(crumb: &Crumb) -> Option<Self> {
         let on = match crumb.place {
-            Place::Ground(_) => None,
-            Place::On(rest) => Some((rest.site, rest.chunk)),
+            Place::Ground(_) => Footing::Floor,
+            Place::On(rest) => Footing::Chunk(rest.site, rest.chunk),
+            Place::Air(flight) => Footing::Moving(flight.velocity),
             _ => return None,
         };
         crumb.stacks().then(|| Self {
@@ -59,39 +88,73 @@ impl Lying {
         })
     }
 
-    /// How the box of half sides `half` at `at`, its sides along `sides`, stands in it.
-    fn overlap(&self, at: Vec3, sides: &Mat3, half: Vec3) -> Option<Overlap> {
+    /// How far it goes by itself in `dt` s.
+    fn went(&self, dt: f32) -> Vec3 {
+        match self.on {
+            Footing::Moving(velocity) => velocity * dt,
+            _ => Vec3::ZERO,
+        }
+    }
+
+    /// Goes on by itself for `dt` s.
+    pub(super) fn go(&mut self, dt: f32) {
+        self.at += self.went(dt);
+    }
+
+    /// The share of what parts it from `crumb` that this one takes, by their sizes: none of one at rest, and none of
+    /// one under `crumb`, which is `out` of it: that bears it.
+    pub(super) fn yields(&self, crumb: &Crumb, out: Vec3) -> f32 {
+        if !matches!(self.on, Footing::Moving(_)) || out.y >= BEARING_COS {
+            return 0.0;
+        }
+        let own = crumb.half.element_product();
+        own / (own + self.half.element_product())
+    }
+
+    /// How the box of half sides `half` at `at`, its sides along `sides`, stands in it, and the `way` out.
+    fn overlap(&self, at: Vec3, sides: &Mat3, half: Vec3, way: Way) -> Option<Overlap> {
         let off = at - self.at;
         let reach = |sides: &Mat3, half: Vec3, way: Vec3| (sides.transpose() * way).abs().dot(half);
+        let moves = matches!(self.on, Footing::Moving(_));
         let mut least: Option<Overlap> = None;
         for (own, of) in [(false, &self.sides), (true, sides)] {
             for side in 0..3 {
                 let side = of.col(side);
-                let out = if side.dot(off) < 0.0 { -side } else { side };
-                let deep =
-                    reach(sides, half, out) + reach(&self.sides, self.half, out) - out.dot(off);
-                if deep <= 0.0 {
+                let (both, along) = (
+                    reach(sides, half, side) + reach(&self.sides, self.half, side),
+                    side.dot(off),
+                );
+                if along.abs() >= both {
                     return None;
                 }
-                // One under it is not pushed into what it lies on, but aside.
-                if out.y > -BEARING_COS && least.as_ref().is_none_or(|least| deep < least.deep) {
+                let faces = if way == Way::Up { side.y } else { along };
+                let out = if faces < 0.0 { -side } else { side };
+                let deep = both - out.dot(off);
+                // One under one at rest is not pushed into what it lies on, but aside.
+                let goes = match way {
+                    Way::Shortest => moves || out.y > -BEARING_COS,
+                    Way::Up => out.y > BEARING_COS,
+                };
+                if goes && least.as_ref().is_none_or(|least| deep < least.deep) {
                     least = Some(Overlap { deep, out, own });
                 }
             }
         }
-        least
+        // And one under one that moves stays: that yields.
+        least.filter(|least| least.out.y > -BEARING_COS)
     }
 
-    /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it, m; 0 beside it.
-    pub(super) fn deep(&self, crumb: &Crumb, (at, turn): (Vec3, Quat)) -> f32 {
-        let overlap = self.overlap(at, &Mat3::from_quat(turn), crumb.half);
+    /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it `dt` s on, m; 0 beside it.
+    pub(super) fn deep(&self, crumb: &Crumb, (at, turn): (Vec3, Quat), dt: f32) -> f32 {
+        let sides = Mat3::from_quat(turn);
+        let overlap = self.overlap(at - self.went(dt), &sides, crumb.half, Way::Shortest);
         overlap.map_or(0.0, |overlap| overlap.deep)
     }
 
-    /// The way out of it for `crumb`, and where that stands in it.
-    pub(super) fn stands(&self, crumb: &Crumb) -> Option<(Vec3, Patch)> {
+    /// The `way` out of it for `crumb`, and where that stands in it.
+    pub(super) fn stands(&self, crumb: &Crumb, way: Way) -> Option<(Vec3, Patch)> {
         let sides = Mat3::from_quat(crumb.turn);
-        let Overlap { out, own, .. } = self.overlap(crumb.at, &sides, crumb.half)?;
+        let Overlap { out, own, .. } = self.overlap(crumb.at, &sides, crumb.half, way)?;
         let (moves, lies) = (
             (crumb.at, sides, crumb.half),
             (self.at, self.sides, self.half),
@@ -115,6 +178,59 @@ impl Lying {
             .filter(|&(_, deep)| deep > 0.0)
             .collect();
         Some((out, patch))
+    }
+}
+
+/// The bits that move in a frame as they are at its start, each with how far from its middle it may meet
+/// something, by what of the terrain they are over.
+pub(super) struct Moving {
+    over: HashMap<Bed, Vec<(usize, Other, f32)>>,
+    /// The farthest of those, m.
+    within: f32,
+}
+
+impl Moving {
+    /// Those of `awake`.
+    pub(super) fn of(all: &[Crumb], awake: &[usize], scene: &Scene) -> Self {
+        let (mut over, mut most) = (HashMap::<Bed, Vec<_>>::default(), 0.0_f32);
+        for &i in awake {
+            let Place::Air(flight) = &all[i].place else {
+                continue;
+            };
+            let Some(mut other) = Other::of(&all[i]) else {
+                continue;
+            };
+            if flight.touched_s == 0.0 {
+                // The mean of the frame it falls through.
+                let falls = Vec3::Y * G * scene.step.dt / 2.0;
+                other.on = Footing::Moving(flight.velocity - falls);
+            }
+            let within = scene.meets_within(&all[i], flight);
+            most = most.max(within);
+            let under = Bed::under(all[i].at);
+            over.entry(under).or_default().push((i, other, within));
+        }
+        Self { over, within: most }
+    }
+
+    /// Those but `own` that one may meet `within` m of `at`; one that has come to rest since as it lies now.
+    pub(super) fn about(
+        &self,
+        all: &[Crumb],
+        own: usize,
+        (at, within): (Vec3, f32),
+    ) -> impl Iterator<Item = Other> {
+        (Bed::squares(Bed::Ground, at, within + self.within))
+            .flat_map(|square| self.over.get(&square).into_iter().flatten())
+            .filter(move |(i, other, reach)| *i != own && other.at.distance(at) < within + reach)
+            .filter_map(|&(i, other, _)| {
+                let now = Other::of(&all[i])?;
+                Some(if matches!(now.on, Footing::Moving(_)) {
+                    other
+                } else {
+                    now
+                })
+            })
     }
 }
 
@@ -163,7 +279,7 @@ mod tests {
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
         let lying = Crumb::fixture(matter, Vec3::ZERO, Place::Ground(0.0));
         let half = lying.half;
-        let lies = Lying::of(&lying).expect("a brick at rest");
+        let lies = Other::of(&lying).expect("a brick at rest");
         let quarter = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         // Fixture: 3 mm deep in it from above, a brick across it, one along it that overhangs by a half, and one
         // turned between the two.
@@ -175,7 +291,7 @@ mod tests {
             let up = 2.0 * half.y - 0.003;
             let mut crumb = Crumb::fixture(matter, Vec3::new(aside, up, 0.0), Place::Lost);
             crumb.turn = turn;
-            let (out, corners) = lies.stands(&crumb).expect("it stands in it");
+            let (out, corners) = lies.stands(&crumb, Way::Shortest).expect("it stands in it");
             assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
             assert!((corners.iter()).all(|&(_, deep)| (deep - 0.003).abs() < 1e-5));
             let area: f32 = (1..corners.len() - 1)
@@ -187,6 +303,33 @@ mod tests {
             assert!((area / patch - 1.0).abs() < 1e-3, "{area}, not {patch} m²");
         }
         let beside = Crumb::fixture(matter, Vec3::Z * 2.01 * half.z, Place::Lost);
-        assert!(lies.stands(&beside).is_none());
+        assert!(lies.stands(&beside, Way::Shortest).is_none());
+    }
+
+    /// OF TWO THAT MOVE ONE YIELDS, OR BOTH A PART: the upper one rises off the lower, which stays as it lies, and two
+    /// side by side part by what the other weighs; and one that found no way out aside goes up. Were it otherwise
+    /// a brick under another would be pushed into the ground or out of the heap, and two would part twice as far.
+    /// Mutants: the lower one pushed too; each taking all of it; the shortest way where up is asked for.
+    #[test]
+    fn of_two_that_move_the_upper_yields() {
+        let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
+        let flies = |at: Vec3| Crumb::fixture(matter, at, Place::falling(Vec3::ZERO));
+        let one = flies(Vec3::ZERO);
+        let half = one.half;
+        let other = Other::of(&one).expect("a brick that moves");
+        let over = flies(Vec3::Y * 1.9 * half.y);
+        let (out, _) = other.stands(&over, Way::Shortest).expect("it stands in it");
+        assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
+        assert_eq!(other.yields(&over, out), 0.0);
+        let upper = Other::of(&over).expect("a brick that moves");
+        assert!(upper.stands(&one, Way::Shortest).is_none());
+        let beside = flies(Vec3::Z * 1.9 * half.z);
+        let (out, _) = other
+            .stands(&beside, Way::Shortest)
+            .expect("it stands in it");
+        assert!(out.abs_diff_eq(Vec3::Z, 1e-5), "{out}");
+        assert!((other.yields(&beside, out) - 0.5).abs() < 1e-6);
+        let (out, _) = other.stands(&beside, Way::Up).expect("it stands in it");
+        assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
     }
 }

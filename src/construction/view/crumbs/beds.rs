@@ -11,7 +11,7 @@ use super::draw::Records;
 use super::fine::Floor;
 use super::flight::Flight;
 use super::matter::Budget;
-use super::stack::Lying;
+use super::stack::Other;
 use super::{Crumb, Laid, Part, Place};
 use crate::fill::NODE;
 
@@ -33,8 +33,8 @@ const OLD_S: f32 = 30.0;
 /// Resolution: how many times nearer a loose bit must lie to outlast one of a bed as old. Where a bed is gone
 /// the mound is bare, and where a loose one is there is another under it.
 const BEDS_LAST: f32 = 2.0;
-/// Resolution: how fast one sinks into what it lies on, m/s: too slow to be seen to move. A brick is gone in a
-/// second (DERIVED).
+/// Resolution: how fast one sinks into what it lies on, m/s: too slow to be seen to move. A brick that lies
+/// flat on the ground is gone in a second (DERIVED).
 pub(super) const SINKS_M_S: f32 = 0.06;
 /// Resolution: how much larger in view another must be to take a crumb's near form from it, so that two
 /// alike do not change places at every review.
@@ -207,11 +207,11 @@ impl Crumbs {
         &self,
         beds: impl Iterator<Item = Bed>,
         (at, within): (Vec3, f32),
-    ) -> impl Iterator<Item = (usize, Lying)> {
+    ) -> impl Iterator<Item = (usize, Other)> {
         beds.flat_map(move |bed| self.beds.get(&bed).into_iter().flatten())
             .map(move |&i| (i, &self.all[i]))
             .filter(move |(_, crumb)| crumb.at.distance(at) < within + crumb.half.length())
-            .filter_map(|(i, crumb)| Some((i, Lying::of(crumb)?)))
+            .filter_map(|(i, crumb)| Some((i, Other::at_rest(crumb)?)))
     }
 
     /// Lets go of what `beds` carry that lay over one gone from `at`, which reached so far from there, m: it
@@ -396,11 +396,14 @@ impl Crumbs {
         lying.swap_remove(at.expect("each is filed once"));
     }
 
-    /// Lets crumb `i`, at rest, sink into what it lies on.
+    /// Lets crumb `i`, at rest, sink into the chunk that carries it, or the ground.
     pub(super) fn melt(&mut self, i: usize) {
         self.unfile(i);
         let crumb = &mut self.all[i];
-        crumb.place = Place::Melting(crumb.at.y - crumb.tall());
+        crumb.place = Place::Melting(match crumb.place {
+            Place::On(rest) => crumb.at.y - rest.off,
+            _ => f32::NEG_INFINITY,
+        });
         self.file(i);
     }
 }
