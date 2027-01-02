@@ -10,8 +10,8 @@
 //! non-decreasing cost and pairwise distinctness, never particular tier values.
 
 use super::{
-    BloomLevel, MsaaLevel, PixelBudget, RenderScaleLevel, Settings, ShadowCascades, ShadowDistance,
-    ShadowResolution, SmokeDetail, TrackPrintRange, TrackPrintRelief,
+    BloomLevel, MsaaLevel, PixelBudget, RenderScaleLevel, RubbleDetail, Settings, ShadowCascades,
+    ShadowDistance, ShadowResolution, SmokeDetail, TrackPrintRange, TrackPrintRelief,
 };
 
 /// A named graphics tier, cheapest first.
@@ -35,12 +35,13 @@ pub(crate) struct Look {
     pub(crate) msaa: MsaaLevel,
     pub(crate) bloom: BloomLevel,
     pub(crate) smoke: SmokeDetail,
+    pub(crate) rubble: RubbleDetail,
     pub(crate) track_prints: TrackPrintRelief,
     pub(crate) track_print_range: TrackPrintRange,
 }
 
 /// How many rows [`Look`] drives: the length of [`Look::ranks`].
-pub(crate) const DRIVEN_ROWS: usize = 10;
+pub(crate) const DRIVEN_ROWS: usize = 11;
 
 impl Look {
     /// The driven rows' current values.
@@ -54,6 +55,7 @@ impl Look {
             msaa: settings.msaa,
             bloom: settings.bloom,
             smoke: settings.smoke,
+            rubble: settings.rubble,
             track_prints: settings.track_prints,
             track_print_range: settings.track_print_range,
         }
@@ -69,6 +71,7 @@ impl Look {
         settings.msaa = self.msaa;
         settings.bloom = self.bloom;
         settings.smoke = self.smoke;
+        settings.rubble = self.rubble;
         settings.track_prints = self.track_prints;
         settings.track_print_range = self.track_print_range;
     }
@@ -85,6 +88,7 @@ impl Look {
             rank(&MsaaLevel::ORDER, self.msaa),
             rank(&BloomLevel::ORDER, self.bloom),
             rank(&SmokeDetail::ORDER, self.smoke),
+            rank(&RubbleDetail::ORDER, self.rubble),
             rank(&TrackPrintRelief::ORDER, self.track_prints),
             rank(&TrackPrintRange::ORDER, self.track_print_range),
         ]
@@ -243,6 +247,7 @@ mod tests {
             assert!(MsaaLevel::ORDER.contains(&look.msaa), "{tier:?}");
             assert!(BloomLevel::ORDER.contains(&look.bloom), "{tier:?}");
             assert!(SmokeDetail::ORDER.contains(&look.smoke), "{tier:?}");
+            assert!(RubbleDetail::ORDER.contains(&look.rubble), "{tier:?}");
             assert!(
                 TrackPrintRelief::ORDER.contains(&look.track_prints),
                 "{tier:?}"

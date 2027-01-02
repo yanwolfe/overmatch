@@ -91,6 +91,29 @@ The branch, 2,400 lines, took one bay 30 hours, hosted runs included (M); prices
 - *Check:* the driven heap beside picture 3.
 - *Risk:* 12-triangle bits look crude close by; the block's 2.25 m repeat shows on a bare mound.
 
+**2, as built.** The owner chose the page with loose bits beside today's (2 January). What it does is told where the code is: `view/crumbs/loose.rs` (the law), `flight.rs`, `forms.rs`, `beds.rs` (the budget), and `crumbs.ron` (every number). What differs from the plan above and from the page:
+
+- **No settled block.** A bed of bits is drawn by seed under each node that rises and comes up with it: no bake, no file, no repeat.
+- **One budget a setting,** the new row Rubble, for all that is broken. At the most 90,112, 155,648 and 262,144 triangles a pass, 32, 64 and 128 bodies on the move and 256, 512 and 1,024 bits (D). One break takes a third of the room left, the farthest and oldest at rest melt first, and nothing younger than 2 s does.
+- **Twice as many bits in the air was tried and lost:** in a row of crushed pieces the stock of drawn bits ran out, and some piece broke into nothing.
+- **Half-size pieces hold falls of 0.2 to 1.3 m,** not the page's 1 to 29 cm: with those a felled house kept 38 of them where it had kept 120 (M), and the owner wants the big pieces to stay.
+- **Bits meet no bits and no clumps.** Where many come to lie they stand in each other.
+- **No cloud.** The effects' baked volumes are films of bursts and guns, sized by their energy; breaking masonry needs a slow, low one, sized by what is crushed (#649).
+
+One house on HIGH, optimised build, hosted (M, one drive each; no two drives break the same pieces):
+
+| | Driven through twice: before | after | Felled at once: before | after |
+|---|---|---|---|---|
+| Triangles, most | 72,912 | 219,856 | 92,688 | 262,144 |
+| Draws, most | 15 | 26 | 16 | 32 |
+| Bodies, most | 276 | 196 | 165 | 177 |
+| The small rubble's own system: mean, ms | 7.0 | 4.2 | 15.6 | 7.5 |
+| its worst frame, ms | 14.8 | 12.2 | 26.5 | 17.0 |
+
+**The times are no fair comparison:** before ran on an AMD EPYC 7763, after on a Xeon 8573C, and the same code differed by half again between two Xeons. That it costs less than before is likely, by how much is not known.
+
+**Moving the bits on several threads was tried and lost:** in the same run the mean was 5.4 ms with it and 5.1 without (M), and three of the four runs with it had single frames of 15 to 61 ms, which neither run without it had. Why was not looked into.
+
 **3. A blow does the same** (half a day, after #637's landing 3). `Dust` and `Hole` use the same entry, with the record's volume.
 - *Files:* `apart.rs`, `crumbs.rs`. *Goes:* struck chunks that just vanish.
 - *Check:* a shell and a hull through one wall.

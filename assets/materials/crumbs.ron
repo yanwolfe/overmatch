@@ -1,27 +1,62 @@
 // View only, about the game's environment destruction (game state only): the loose bricks a crushed
 // chunk breaks into and the dust of its mortar and of a cracked joint's
 // (`src/construction/view/crumbs.rs`), drawn on each player's machine. Neither a collider nor the
-// wire reads this file. `matter` is keyed by material visual, and every substance that states
-// `bulk.units` (materials.ron: the unit and its joint) must have a row, or its crushed chunk would
-// vanish. A visual without one sheds nothing (no press crushes timber, and its break makes no dust
-// worth drawing). Colours linear.
+// wire reads this file. `budget` is what all of it together may cost a client, by the setting Rubble.
+// `matter` is keyed by material visual, and every substance that states `bulk.units` (materials.ron: the
+// unit and its joint) must have a row, or its crushed chunk would vanish. A visual without one sheds
+// nothing (no press crushes timber, and its break makes no dust worth drawing). Colours linear.
 (
+    // moving, kept: lumps and half-size pieces that move at once, and that there are. flying: bits that move
+    // at once, in lumps or alone. near, far: bits drawn in 28 triangles and in 12, whole draws of 512.
+    // finest: the least bit made.
+    budget: (
+        low: ((moving: 32, kept: 96, flying: 256, near: 1024, far: 5120, finest: Shard),
+            Resolution("client cost of small rubble: 90,112 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and the room goes to what is larger")),
+        medium: ((moving: 64, kept: 256, flying: 512, near: 2048, far: 8192, finest: Chip),
+            Resolution("client cost of small rubble: 155,648 triangles a pass at the most (DERIVED)")),
+        high: ((moving: 128, kept: 512, flying: 1024, near: 4096, far: 12288, finest: Chip),
+            Resolution("client cost of small rubble: 262,144 triangles a pass at the most (DERIVED): a house driven flat is some 80 m2 of bed at 94 bits a square metre, and as much again")),
+    ),
     look: (
-        chipped: (0.12, Taste("small rubble silhouette: a corner is knocked in by up to this share of its half side: enough that no two bricks look alike, little enough that a brick reads as one")),
-        tips_rad_s: (5.0, Taste("small rubble motion: how fast a brick in the air turns to lie flat, so that one off a tilted chunk lands lying rather than snapping flat")),
+        chipped: (0.45, Taste("small rubble silhouette: a corner is knocked off by up to this share of half a brick's height along each edge: enough that no two bricks look alike, little enough that a brick reads as one")),
         gape_m: (0.007, Taste("fresh break look: how far the joints of a crushed piece stand open as it breaks, so that one sees what it comes apart into before it falls")),
+        flung_most: (1.9, Taste("small rubble motion: no bit is squeezed out faster than this many times the mean, so that one sees where it came from")),
+        snaps_m: (0.13, StandIn("for the strength of brick in a landing: how high up from its foot a fallen piece breaks into bats and shards where it lies")),
+        strays: (0.35, StandIn("for how bits knock each other aside on their way out: how far one leaves from the way the press drives it, over that way's length")),
+        lifts: (0.5, StandIn("for the matter under it that gives way: how far up the topmost bits are driven, over how far out")),
         roughness: (0.95, Taste("small rubble optics: broken masonry is matt")),
-        between: (0.45, Taste("small rubble optics: the share of a brick's own light that the fine rubble between the bricks sends back: its grains shade each other, and the bricks on it stand out")),
+        between: (0.6, Taste("small rubble optics: the share of a brick's own light that the fine rubble between the bricks sends back: its grains shade each other, and the bricks on it stand out")),
+        bed_m: (0.1, Taste("crushed rubble look: how deep the loose bricks lie over the fine rubble, whose surface is drawn this far under the one tracks run on")),
+        lumps_m: (0.017, Taste("crushed rubble look: how far the fine rubble's surface stands over or under its level")),
+        tipped_rad: (0.6, Taste("crushed rubble look: how far off level the steepest brick in the top of the rubble lies, so that edges and ends show")),
+        grains_per_m: ((9.0, 31.0, 120.0), Taste("small rubble optics: the sizes a brick's tone varies in, and its old mortar's edge: a hand, a finger, a grain")),
+        grains: ((0.1, 0.1, 0.12), Taste("small rubble optics: how far each of those darkens or lightens it")),
+        dust: (0.2, Taste("small rubble optics: how far mortar dust lightens what looks up")),
+        stones_per_m: ((25.0, 50.0, 100.0), Taste("crushed rubble look: stones of some 24, 12 and 6 mm")),
+        tones: ((0.3, 0.25, 0.2), Taste("crushed rubble look: how far apart the tones of the stones of each size are")),
+        gaps: (0.3, Taste("crushed rubble look: how much darker it is between the stones of a size")),
+        steep: (0.3, Taste("crushed rubble look: how steep the stones' sides are lit")),
     ),
     matter: {
         "brick": (
             dust_share: (0.5, Unknown("share of the mortar of a cracked joint, or of a crushed chunk, that hangs in the air as dust, the rest lying unseen between the bricks: ASSUMED half. Settled by a sieve grading of demolition mortar")),
             broken_share: (0.5, Unknown("share of a crushed chunk's bricks broken across their length, of which one half is drawn: ASSUMED half. Settled by counting whole bricks and bats in a demolition heap")),
             skin_linear_rgb: ((0.428, 0.154, 0.073), Measured("brick_wall_006's shipped diffuse, level 0: the mean in linear light of its brick pixels, those over 6 px from each bed and head joint's line, sRGB (175, 109, 76). Leaving out 4 to 8 px moves no channel by more than 0.006. A whole brick shows this skin under the `tint` of its visual, not the core a break face does")),
+            tones: ((0.62, 1.28), Taste("small rubble optics: the darkest and the lightest brick, over the mean skin: under- and overburnt ones, as a wall of them shows")),
             mortar_cover: (0.5, Unknown("the most of a loose brick's skin that old mortar covers, each brick's own share drawn evenly up to it: ASSUMED half. Settled by photographs of bricks taken out of a wall in this mortar")),
             restitution: (0.2, Unknown("speed a brick keeps along the normal of a hard landing: ASSUMED; broken masonry lands nearly dead. Settled by a drop test on masonry")),
             joints_hold: (0.25, Unknown("share of a crushed chunk's mortar joints that still hold, in what does not stay whole as a half-size piece: ASSUMED a quarter, which leaves clumps of one to seven bricks. Settled by taking a demolition heap apart")),
             clump_bricks: (7.0, Taste("the middle layer's size: the most bricks one clump holds, under what a half-size piece is laid of")),
+            holds_m_s: ((0.5, 2.4), StandIn("for the strength of a clump's last joints: how fast the weakest and the strongest may land and still hold: falls of 1 and 29 cm")),
+            halves_hold_m_s: ((2.0, 5.0), StandIn("for the strength of a half-size piece, whose joints all held in the crush: how fast the weakest and the strongest may land and stay whole: falls of 20 cm and 1.3 m")),
+            parts: (0.2, StandIn("for how a clump's bricks knock each other apart as its joints give: how fast one is pushed out from its middle in the mean, over how fast the clump landed")),
+            splits_m_s: (2.0, StandIn("for the strength of a brick's edges: how fast a brick or a bat lands and loses a splinter, and another for each such speed over it")),
+            chips: ((1, 3), Unknown("how many splinters come off a clump as its joints give: ASSUMED. Settled by breaking masonry by hand over a sheet")),
+            broken_into: ((0.3, 1.1, 1.2), Unknown("how many bats, shards and chips one brick crushed where it lies leaves in sight: ASSUMED, by eye on photographs of demolition heaps; the same counting as for laid_per_m2 would settle it")),
+            fines_per_m3: (300.0, Taste("fresh break look: how many bits smaller than a brick's thickness are seen to leave a cubic metre of it")),
+            shard_m: ((0.06, 0.11), Unknown("how long the shortest and the longest shard is: ASSUMED, by eye on photographs of demolition heaps. Settled by a sieve grading of one")),
+            chip_m: ((0.02, 0.05), Unknown("how long the smallest and the largest chip is: ASSUMED, by the same photographs; the same grading would settle it")),
+            laid_per_m2: ((6.0, 18.0, 40.0, 30.0), Unknown("how many whole bricks, bats, shards and chips show on a square metre of broken brick: ASSUMED, by eye on photographs of demolition heaps. Settled by counting a square metre of one")),
             loose_bulking: (1.67, Derived("the room broken masonry takes lying loose over its wall's volume, from the same table as bulk.units.rubble.bulking in materials.ron; CLAIMED, not re-read")),
             sinks_m: (0.03, Unknown("how far loose brick gives under a piece that comes to lie on it: ASSUMED half a brick's height. Settled by setting a half-size piece down on a demolition heap")),
             slips: (0.3, Unknown("friction of a track's steel on a broken edge: ASSUMED, lower than brick on brick, since the edge crumbles under it. Settled by dragging masonry over a grouser")),

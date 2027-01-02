@@ -43,9 +43,7 @@
 mod shown;
 mod world;
 
-pub(crate) use shown::{
-    Heaped, Raising, Rise, Runs, ShownFill, ShownGround, falls_s, run_out, runs_s, seconds_since,
-};
+pub(crate) use shown::{Raising, Rise, Runs, ShownFill, ShownGround, run_out};
 pub(crate) use world::{Pours, plugin, reconstruct};
 
 use std::cmp::Reverse;

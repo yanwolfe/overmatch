@@ -442,6 +442,35 @@ impl SmokeDetail {
     pub(crate) const ORDER: [SmokeDetail; 2] = [SmokeDetail::Low, SmokeDetail::High];
 }
 
+/// How many loose bricks are drawn, how finely, and how many of them move (`construction::view::crumbs`,
+/// whose `crumbs.ron` owns what a level may cost). A broken wall leaves the same mound at every level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) enum RubbleDetail {
+    Low,
+    Medium,
+    /// **The shipped default.**
+    High,
+}
+
+impl Default for RubbleDetail {
+    fn default() -> Self {
+        look::get().defaults.rubble.0
+    }
+}
+
+impl RubbleDetail {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            RubbleDetail::Low => "LOW",
+            RubbleDetail::Medium => "MEDIUM",
+            RubbleDetail::High => "HIGH",
+        }
+    }
+
+    pub(crate) const ORDER: [RubbleDetail; 3] =
+        [RubbleDetail::Low, RubbleDetail::Medium, RubbleDetail::High];
+}
+
 /// The fraction of the window the 3D world is rendered at, before being upscaled to fill it. See
 /// [`crate::render_scale`] for the mechanism and its honest limits; this type is only the ladder.
 ///
@@ -1534,6 +1563,9 @@ pub(crate) struct Settings {
     /// See [`SmokeDetail`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) smoke: SmokeDetail,
+    /// See [`RubbleDetail`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) rubble: RubbleDetail,
     /// See [`VsyncMode`] for why the persisted key differs from the legacy bool key.
     #[serde(rename = "vsync_mode", skip_serializing_if = "is_default")]
     pub(crate) vsync: VsyncMode,
@@ -1616,6 +1648,7 @@ impl Default for Settings {
             msaa: MsaaLevel::default(),
             bloom: BloomLevel::default(),
             smoke: SmokeDetail::default(),
+            rubble: RubbleDetail::default(),
             vsync: VsyncMode::default(),
             legacy_vsync: None,
             render_scale: RenderScaleLevel::default(),
@@ -3916,6 +3949,7 @@ mod tests {
         assert!(is_default(&settings.msaa));
         assert!(is_default(&settings.bloom));
         assert!(is_default(&settings.smoke));
+        assert!(is_default(&settings.rubble));
         assert!(is_default(&settings.vsync));
         assert!(is_default(&settings.render_scale));
         assert!(is_default(&settings.window_mode));

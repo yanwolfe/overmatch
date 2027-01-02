@@ -30,6 +30,9 @@ fn placed_vertex(vertex: UncompressedVertex, instance_index: u32) -> VertexOutpu
 @if(VERTEX_UVS_A) {
     out.uv = vertex.uv;
 }
+@if(VERTEX_UVS_B) {
+    out.uv_b = vertex.uv_b;
+}
 
 @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
 @if(VERTEX_NORMALS) {

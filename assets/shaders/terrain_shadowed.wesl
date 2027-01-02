@@ -1,7 +1,7 @@
 // A `StandardMaterial` look that receives the terrain shadow (`src/terrain_shadow.rs`): bevy's own
 // forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch) with the field's visibility
 // multiplied into the sun's shadow. It draws the track belt (`BeltShoes`), the surface of crushed
-// rubble (`MoundShade`), the crumbs of small rubble, the loose straw and the joinery. The forward-only
+// rubble (`MoundShade`), small rubble (`CrumbTable`), the loose straw and the joinery. The forward-only
 // game runs no meshlet, deferred or OIT pass and lays no forward decal, so their branches are not carried.
 
 import bevy_pbr::{
@@ -18,7 +18,12 @@ import bevy_pbr::{
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
 // A belt dresses its shoes and asks for its tank's contact shade by its block of the table. Crushed
-// rubble is ground, and asks for that of every tank near, as the ground does. The crumbs do neither.
+// rubble is ground, and asks for that of every tank near, as the ground does; it shows the stones it is
+// of. The crumbs on it show what broke of them, and ask for no contact shade.
+@if(LOOSE_BRICK)
+import super::crumb_look::broken;
+@if(FINE_RUBBLE)
+import super::fine_rubble::stony;
 @if(GROUND_CONTACT)
 import bevy_pbr::render::pbr_bindings;
 @if(GROUND_CONTACT)
@@ -54,6 +59,12 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         dress(&pbr_input, in.instance_index, slot, u32(round(in.uv.x)), saturate(in.uv.y), in.world_position.xyz, px);
     }
 }
+@if(LOOSE_BRICK || FINE_RUBBLE)
+    let pixel = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
+@if(LOOSE_BRICK)
+    broken(&pbr_input, in.uv, in.uv_b, pixel);
+@if(FINE_RUBBLE)
+    stony(&pbr_input, in.world_position.xyz, pixel);
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

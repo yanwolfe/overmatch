@@ -1,48 +1,39 @@
-//! The motion law of small rubble, over what is drawn: the chunks at their drawn poses and the
-//! terrain. The same terms for every material, every tank and every construction:
+//! What is drawn that small rubble meets, chunk by chunk and shoe by shoe, and what moves a crumb at rest
+//! on it. The same terms for every material, every tank and every construction:
 //!
-//! - **gravity**, on a crumb in the air;
-//! - **landing** ([`land`]): the normal speed is lost but for the material's restitution, and
-//!   Coulomb friction takes the tangential speed. One law gives flight, bounce, slide and rest: a
-//!   face steeper than friction holds is slid down, any other is come to rest on;
 //! - **riding**: a crumb at rest is fixed to a point of its chunk, moves with that chunk's drawn
-//!   pose, and leaves once the face it lies on tilts past what friction holds;
+//!   pose, and leaves once the face it lies on tilts past what friction holds ([`holds`]);
 //! - **a blow** ([`strike`]): a moving shoe's edge is far heavier than a crumb, which leaves along
 //!   the contact's normal at the shoe's speed and restitution's share more;
 //! - **a press** ([`press`]): between a bearing sole and what it lies on, a crumb rolls, so it
 //!   travels at the mean of the two, and a sole that closes on it squeezes it out sideways;
 //! - **a shove**: a chunk that moves onto a crumb at rest drives it out of the face it lies nearest,
-//!   as an edge does; one that comes down on it buries it;
-//! - **tipping**: in the air a crumb turns to lie flat, at the rate of a look (`tips_rad_s`).
+//!   as an edge does; one that comes down on it buries it.
 //!
-//! Crumbs do not meet each other, and no shoe splits one: a half brick takes 57 kN (DERIVED: a tenth
-//! of its compressive strength over its length squared), several times what a station bears.
+//! In the air a crumb moves by itself ([`super::flight`]). No shoe splits one: a half brick takes 57 kN
+//! (DERIVED: a tenth of its compressive strength over its length squared), several times what a station
+//! bears.
 
 use std::sync::Arc;
 
 use bevy::prelude::*;
 
 use super::bodies::Shape;
+use super::loose::Bar;
 use super::matter::Matter;
 use crate::construction::ConstructionKind;
 use crate::construction::fracture::Block;
-use crate::fill::ShownGround;
-use crate::track::derive::G;
 
-/// Resolution: a speed under this is rest, m/s: a bounce of it rises under 5 mm (DERIVED, `v²/2g`),
-/// and frame-to-frame differences of drawn poses hold less.
+/// Resolution: a speed under this is rest, m/s: frame-to-frame differences of drawn poses hold less.
 pub(super) const STILL_M_S: f32 = 0.3;
 /// Resolution: a point drawn faster than this has jumped, m/s: a correction, not motion. DERIVED twice
 /// a belt at 70 km/h, or a fall of 80 m.
 const JUMP_M_S: f32 = 40.0;
-/// Resolution: how far a crumb is set off the face it met, m, so that the next sweep starts
-/// outside the hull at `f32` map coordinates.
+/// Resolution: how far a crumb is set off the face that shoved it, m, so that it is outside the hull at
+/// `f32` map coordinates.
 pub(super) const CLEAR_M: f32 = 0.002;
 /// Resolution: how far apart the terrain is read for its slope, m: about a crumb's length.
 const SLOPE_M: f32 = 0.1;
-/// Resolution: how far over and under a pressed crumb its support is looked for, m: about half a
-/// brick.
-pub(super) const LIFT_M: f32 = 0.12;
 /// Resolution: least cosine between straight down and the way a sole or a chunk's face looks for it
 /// to bear on what lies under it: 60°, the prints' own reading of a sole that faces the ground.
 pub(super) const BEARING_COS: f32 = 0.5;
@@ -224,6 +215,32 @@ impl Site {
         (gap, frame.rotation * normal)
     }
 
+    /// Where chunk `c` lies over what is under it, along its longest way in plan.
+    pub(super) fn footprint(&self, c: usize) -> Bar {
+        let frame = self.frame(c);
+        let points: Vec<Vec3> = (self.kind.layout.blocks[c].points.iter())
+            .map(|&point| frame * point)
+            .collect();
+        let pairs = points
+            .iter()
+            .flat_map(|&a| points.iter().map(move |&b| (a, b)));
+        let (a, b) = pairs
+            .max_by(|(a, b), (c, d)| {
+                let long = |a: &Vec3, b: &Vec3| a.xz().distance_squared(b.xz());
+                long(a, b).total_cmp(&long(c, d))
+            })
+            .expect("a hull has corners");
+        let (middle, along) = (a.midpoint(b), (b - a).xz().normalize_or(Vec2::X));
+        let across = (points.iter())
+            .map(|&point| (point - middle).xz().perp_dot(along).abs())
+            .fold(0.0, f32::max);
+        Bar {
+            middle,
+            along,
+            half: Vec2::new(across, (b - a).xz().length() / 2.0),
+        }
+    }
+
     /// Chunk `c`'s drawn velocity at world point `at`, m/s.
     pub(super) fn velocity(&self, c: usize, at: Vec3, step: Step) -> Vec3 {
         let chunk = &self.chunks[c];
@@ -271,90 +288,9 @@ impl Step {
     }
 }
 
-/// Where a sweep met a face.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Hit {
-    /// The share of the sweep done.
-    pub(super) share: f32,
-    /// The crumb's centre there, clear of the face.
-    pub(super) at: Vec3,
-    /// The face's outward unit normal.
-    pub(super) normal: Vec3,
-    /// The site and chunk met; `None` is the terrain.
-    pub(super) on: Option<(usize, usize)>,
-}
-
-/// The first face a crumb reaching `half` above its centre meets going from `from` to `to`: at once
-/// one it starts within `half` of and goes into, so that a unit of a crushed chunk lands on what that
-/// chunk lay on. A hull it starts deeper in is not met: it falls out of one that flew over it.
-pub(super) fn sweep(
-    sites: &[Site],
-    ground: ShownGround,
-    (from, to): (Vec3, Vec3),
-    half: f32,
-) -> Option<Hit> {
-    let length = from.distance(to);
-    let dir = (to - from).normalize_or_zero();
-    let (middle, reach) = ((from + to) / 2.0, length / 2.0 + half);
-    let mut first = length;
-    let mut hit = None;
-    for (s, site) in sites.iter().enumerate() {
-        if site.bounds.distance(middle) > reach {
-            continue;
-        }
-        for (c, &(centre, radius)) in site.spheres.iter().enumerate() {
-            let within = radius + reach;
-            if centre.distance_squared(middle) > within * within || site.chunks[c].gone {
-                continue;
-            }
-            let frame = site.chunks[c].frame;
-            let start = Vec3::from(frame.inverse_transform_point(from));
-            let block = &site.kind.layout.blocks[c];
-            let Some((near, _, face)) = block.cut(start, frame.rotation.inverse() * dir, half)
-            else {
-                continue;
-            };
-            // `Block::cut` enters at 0 a shape it starts inside.
-            let (normal, sunk) = if near > 0.0 {
-                (frame.rotation * face, 0.0)
-            } else {
-                let (gap, normal) = site.nearest(c, from);
-                if gap <= -half || dir.dot(normal) >= 0.0 {
-                    continue;
-                }
-                (normal, half - gap)
-            };
-            if near <= first {
-                first = near;
-                hit = Some(Hit {
-                    share: near / length,
-                    at: from + dir * near + normal * (sunk + CLEAR_M),
-                    normal,
-                    on: Some((s, c)),
-                });
-            }
-        }
-    }
-    let over = |p: Vec3| p.y - half - ground.height_at(p.xz());
-    let (above, below) = (over(from), over(to));
-    if below < 0.0 {
-        let share = (above / (above - below)).clamp(0.0, 1.0);
-        if hit.is_none() || share * length < first {
-            let p = from.lerp(to, share);
-            hit = Some(Hit {
-                share,
-                at: p.with_y(ground.height_at(p.xz()) + half + CLEAR_M),
-                normal: slope(ground, p.xz()),
-                on: None,
-            });
-        }
-    }
-    hit
-}
-
-/// The unit normal of the ground at plan point `at`, as far apart as [`SLOPE_M`].
-pub(super) fn slope(ground: ShownGround, at: Vec2) -> Vec3 {
-    let rise = |step: Vec2| ground.height_at(at + step) - ground.height_at(at - step);
+/// The unit normal at plan point `at` of the surface whose `height` that is, as far apart as [`SLOPE_M`].
+pub(super) fn slope(height: impl Fn(Vec2) -> f32, at: Vec2) -> Vec3 {
+    let rise = |step: Vec2| height(at + step) - height(at - step);
     let (x, z) = (rise(Vec2::X * SLOPE_M), rise(Vec2::Y * SLOPE_M));
     Vec3::new(-x, 2.0 * SLOPE_M, -z).normalize()
 }
@@ -362,29 +298,6 @@ pub(super) fn slope(ground: ShownGround, at: Vec2) -> Vec3 {
 /// Whether friction holds a crumb on a face of unit `normal`.
 pub(super) fn holds(normal: Vec3, friction: f32) -> bool {
     normal.xz().length() <= friction * normal.y
-}
-
-/// A crumb's velocity after gravity's pull over `dt`.
-pub(super) fn pull(velocity: Vec3, dt: f32) -> Vec3 {
-    velocity - Vec3::Y * G * dt
-}
-
-/// A crumb at `velocity` lands on a face of unit `normal` moving at `under`: its velocity after,
-/// or `None` where it comes to rest on the face.
-pub(super) fn land(velocity: Vec3, under: Vec3, normal: Vec3, matter: &Matter) -> Option<Vec3> {
-    let closing = velocity - under;
-    let into = (-closing.dot(normal)).max(0.0);
-    let bounce = matter.shed.restitution * into;
-    let bounce = if bounce > STILL_M_S { bounce } else { 0.0 };
-    let along = closing - normal * closing.dot(normal);
-    // Coulomb: the tangential impulse is at most friction times the normal one.
-    let grip = matter.friction * (into + bounce);
-    let speed = along.length();
-    if speed <= grip && bounce == 0.0 {
-        return None;
-    }
-    let kept = along * (1.0 - grip / speed.max(grip).max(f32::MIN_POSITIVE));
-    Some(under + kept + normal * bounce)
 }
 
 /// A crumb on a support moving at `under` is struck along unit `normal` by an edge moving at
@@ -407,8 +320,9 @@ pub(super) fn press(sole: Vec3, face: Vec3, aside: Vec3, thick: f32, dt: f32) ->
 /// How a crumb meets a shoe.
 #[derive(Clone, Copy)]
 pub(super) enum Touch {
-    /// It lies between the sole and its support, this far aside of the sole's middle line.
-    Under(Vec3),
+    /// It lies between the sole and its support, this far aside of the sole's middle line, and its top
+    /// stands through the sole by so much, m.
+    Under(Vec3, f32),
     /// The sole's side edge meets it along this unit normal.
     Edge(Vec3),
 }
@@ -451,7 +365,7 @@ impl Tread {
         Some(if side.abs() > self.half_width - half.x {
             Touch::Edge(shoe.sole.rotation * Vec3::new(side.signum(), -1.0, 0.0).normalize())
         } else {
-            Touch::Under(shoe.sole.rotation * Vec3::X * side)
+            Touch::Under(shoe.sole.rotation * Vec3::X * side, up + half.y)
         })
     }
 }
@@ -459,38 +373,6 @@ impl Tread {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn brick() -> &'static Matter {
-        super::super::matter::matter("Brick").expect("the shipped brick sheds rubble")
-    }
-
-    /// Whether a crumb let go at rest on a face tilted `degrees` stays, under gravity and landings.
-    fn stays(degrees: f32) -> bool {
-        // Fixture frame, s; any frame gives the same verdict.
-        let dt = 1.0 / 120.0;
-        let normal = Quat::from_rotation_z(degrees.to_radians()) * Vec3::Y;
-        land(pull(Vec3::ZERO, dt), Vec3::ZERO, normal, brick()).is_none()
-    }
-
-    /// REST AND RIDING AGREE ON ONE ANGLE, friction's: a crumb comes to rest exactly on the faces it
-    /// may ride. Were [`land`] to grip harder than [`holds`], a crumb would settle on a steep face
-    /// and drop off at that chunk's first tremble; were it to grip less, a crumb could never settle
-    /// on a face it is allowed to ride and would be stepped for ever.
-    #[test]
-    fn a_crumb_rests_on_the_faces_it_may_ride_and_no_others() {
-        let limit = brick().friction.atan().to_degrees();
-        for (degrees, expected) in [(0.0, true), (limit - 1.0, true), (limit + 1.0, false)] {
-            let normal = Quat::from_rotation_z(degrees.to_radians()) * Vec3::Y;
-            assert_eq!(stays(degrees), expected, "landing at {degrees} degrees");
-            assert_eq!(
-                holds(normal, brick().friction),
-                expected,
-                "riding at {degrees} degrees"
-            );
-        }
-        // Past the vertical there is no face to lie on.
-        assert!(!holds(Vec3::NEG_Y, brick().friction));
-    }
 
     /// A SOLE THAT COMES DOWN ON A CRUMB SQUEEZES IT OUT, and one that lifts leaves it. A tank that
     /// rolls straight on has soles that stand still on what they bear on, so without this a crossing
@@ -511,55 +393,11 @@ mod tests {
             velocity: Vec3::ZERO,
         };
         let (at, half) = (Vec3::new(0.2, 0.03, 0.0), Vec3::new(0.12, 0.03, 0.06));
-        let Some(Touch::Under(aside)) = tread.touch(&shoe, at, half) else {
+        let Some(Touch::Under(aside, _)) = tread.touch(&shoe, at, half) else {
             panic!("the brick lies under the sole");
         };
         let squeezed = |sole: Vec3| press(sole, Vec3::Y, aside, 2.0 * half.y, 1.0 / 60.0).1;
         assert!(squeezed(Vec3::NEG_Y).x > 0.0);
         assert_eq!(squeezed(Vec3::Y).length(), 0.0);
-    }
-
-    /// A SWEEP MEETS A HULL FROM OUTSIDE, HOWEVER NEAR ITS FACE IT STARTS. A crushed chunk's units
-    /// start all over the volume it held, down to the face it lay on: not met there, they would fall
-    /// through what bore it. A chunk that flew over a crumb between two frames holds it deep inside:
-    /// met from there, it would hang in it for good.
-    #[test]
-    fn a_sweep_meets_a_hull_from_outside_however_near_it_starts() {
-        let kind = crate::construction::tests::shipped_house();
-        // The chunk whose face looks up most, alone.
-        let (c, normal, corners) = (kind.layout.blocks.iter().enumerate())
-            .flat_map(|(c, block)| block.faces().into_iter().map(move |(n, on)| (c, n, on)))
-            .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
-            .expect("the house has chunks");
-        let top = corners.iter().sum::<Vec3>() / corners.len() as f32;
-        let mut sites = [Site::new(kind.clone(), Isometry3d::IDENTITY, 0)];
-        for other in (0..kind.layout.blocks.len()).filter(|&other| other != c) {
-            sites[0].spend(other, 0);
-        }
-        sites[0].enclose();
-        // Fixture: flat ground far under the house.
-        let ground = crate::terrain_grid::HeightGrid::new(
-            vec![-50.0; 4].into(),
-            2,
-            crate::terrain_grid::FIXTURE_EXTENT,
-        );
-        let bare = crate::fill::ShownFill::default();
-        let ground = ShownGround {
-            terrain: &ground,
-            rubble: &bare.0,
-        };
-        // Fixture: a crumb that reaches 3 mm, thinner than any chunk, falls a metre.
-        let half = 0.003;
-        let met = |over: f32| {
-            let from = top + normal * over;
-            sweep(&sites, ground, (from, from - Vec3::Y), half)
-        };
-        for over in [0.5, half / 2.0] {
-            let hit = met(over).expect("the face lies under it");
-            assert_eq!(hit.on, Some((0, c)), "from {over} m over it");
-            let (gap, _) = sites[0].nearest(c, hit.at);
-            assert!(gap > half, "set {gap} m off it");
-        }
-        assert!(met(-3.0 * half).is_none(), "from deep inside");
     }
 }

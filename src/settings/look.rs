@@ -126,6 +126,7 @@ pub(super) struct Defaults {
     pub(super) msaa: Sourced<MsaaLevel>,
     pub(super) bloom: Sourced<BloomLevel>,
     pub(super) smoke: Sourced<SmokeDetail>,
+    pub(super) rubble: Sourced<RubbleDetail>,
     pub(super) render_scale: Sourced<RenderScaleLevel>,
     pub(super) vsync: Sourced<VsyncMode>,
     pub(super) window_mode: Sourced<WindowModeSetting>,

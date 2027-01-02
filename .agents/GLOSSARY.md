@@ -46,7 +46,7 @@ The light and the weather one Battle is fought under, by looks alone: sun, sky, 
 _Avoid_: setting (a player's option), lighting
 
 **Small rubble** (code: `Crumb`):
-The loose bricks, whole and half, that a chunk crushed by a press breaks into, drawn on each player's machine where it lay and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
+What a chunk crushed by a press breaks into, or a blow knocks out of it: half-size pieces, clumps of bricks, whole bricks, bats (a brick's half), shards and chips, drawn on each player's machine and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
 _Avoid_: piece, debris (both are server bodies)
 
 **Crushed rubble** (code: `Fill`):

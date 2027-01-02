@@ -1,9 +1,11 @@
-//! The shown rubble's surface ([`ShownFill`]), in the game's environment destruction (game state
-//! only): one mesh a tile of its nodes, built anew while rubble runs out over it, in the colours of the
-//! bricks and the mortar it is made of. The loose bricks on it are [`super::Rubble`]'s.
+//! The fine rubble, in the game's environment destruction (game state only): what shows between the loose
+//! bricks that lie in the top of a heap ([`super::Rubble`]), so it is drawn a bed's depth under the
+//! surface that tracks run on ([`ShownFill`]). One mesh a tile of its nodes, built anew while rubble runs
+//! out over it, in the colours of the bricks and the mortar it is made of, lumpy by its own vertices and
+//! stony by its shader (`shaders/fine_rubble.wesl`).
 //!
-//! Its sides are drawn on into the ground, so it ends where they meet and not at a node. In that last
-//! quarter of a metre it lies up to 3 cm under what the belts meet (DERIVED, for sides of 1 in 2).
+//! Its sides are drawn on into the ground, so it ends where they meet and not at a node; where rubble
+//! lies thinner than that bed, its bricks lie on the ground.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
@@ -14,7 +16,7 @@ use bevy::pbr::{
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
@@ -29,10 +31,24 @@ use crate::terrain_shadow::{SHADOWED_STANDARD_SHADER, TerrainShadow, TerrainShad
 use crate::vfx::ViewRng;
 use crate::warm_up;
 
+/// Resolution: how many parts a cell is drawn in each way: lumps as far apart as a half brick is long.
+const TWO: IVec2 = IVec2::splat(2);
+
+/// How its stones look, as `fine_rubble.wesl` has it.
+#[derive(ShaderType, Reflect, Debug, Clone)]
+struct FineLook {
+    stones_per_m: Vec3,
+    tones: Vec3,
+    gaps: f32,
+    steep: f32,
+}
+
 /// The surface's half of its material: it lies in the terrain shadow, and it is ground to the tanks near
 /// it, whose contact shade it takes as the painted ground does.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct MoundShade {
+    #[uniform(103)]
+    look: FineLook,
     #[texture(150, sample_type = "float", filterable = false)]
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
@@ -58,7 +74,7 @@ impl MaterialExtension for MoundShade {
     ) -> Result<(), SpecializedMeshPipelineError> {
         // The fragment, where a pass has one, is shared with what binds no grid.
         if let Some(fragment) = &mut descriptor.fragment {
-            fragment.shader_defs.push("GROUND_CONTACT".into());
+            (fragment.shader_defs).extend(["GROUND_CONTACT", "FINE_RUBBLE"].map(Into::into));
         }
         Ok(())
     }
@@ -81,13 +97,20 @@ fn setup(
     terrain_shadow: Res<TerrainShadow>,
     mut commands: Commands,
 ) {
+    let look = matter::look();
     commands.insert_resource(Heaps {
         material: materials.add(MoundMaterial {
             base: StandardMaterial {
-                perceptual_roughness: matter::look().roughness,
+                perceptual_roughness: look.roughness,
                 ..default()
             },
             extension: MoundShade {
+                look: FineLook {
+                    stones_per_m: look.stones_per_m,
+                    tones: look.tones,
+                    gaps: look.gaps,
+                    steep: look.steep,
+                },
                 terrain_shadow_field: terrain_shadow.field.clone(),
                 terrain_shadow: terrain_shadow.uniform,
                 contact_table: contact_shade::TABLE,
@@ -120,7 +143,7 @@ fn draw(
         heaps.generation = record.generation;
     }
     for shown in breaks.read() {
-        let Broke::Chunk(.., heaped) = &shown.broke else {
+        let Broke::Chunk(.., rises) = &shown.broke else {
             continue;
         };
         let Ok(breakage) = constructions.get(shown.construction) else {
@@ -128,12 +151,10 @@ fn draw(
         };
         let matter = (shown.broke.matter(&breakage.kind))
             .expect("every substance a press crushes has a row in crumbs.ron");
-        for rise in &heaped.rises {
+        for rise in rises {
             let at = rise.node;
-            let mut rng = ViewRng::seeded(u64::from(at.x as u32) << 32 | u64::from(at.y as u32));
-            let shade = matter::look().between;
-            let [r, g, b] = matter.skin(rng.next_f32()).map(|light| shade * light);
-            heaps.colours.insert(at, [r, g, b, 1.0]);
+            let light = matter::look().between * matter.fines(ViewRng::seeded(seed(at)).next_f32());
+            heaps.colours.insert(at, light.extend(1.0).into());
         }
     }
     let mut stale = HashSet::new();
@@ -166,6 +187,28 @@ fn draw(
     }
 }
 
+/// What the draw at a point of the grid starts from.
+fn seed(at: IVec2) -> u64 {
+    u64::from(at.x as u32) << 32 | u64::from(at.y as u32)
+}
+
+/// How high the fine rubble is drawn at `point`, two of them to a cell's side, so each is a node or half
+/// way between two; `None` where no pour read those.
+fn height(surface: &Surface, point: IVec2) -> Option<f32> {
+    let (node, odd) = (point.div_euclid(TWO), point.rem_euclid(TWO));
+    // In a cell's middle, on the side its two facets share ([`Surface::facet`]).
+    let (from, to) = if odd == IVec2::ONE {
+        (IVec2::X, IVec2::Y)
+    } else {
+        (IVec2::ZERO, odd)
+    };
+    let stands = |by: IVec2| Some(surface.node(node + by)?.rubble);
+    let level = stands(from)?.midpoint(stands(to)?);
+    let look = matter::look();
+    let lump = ViewRng::seeded(seed(point)).range(-look.lumps_m, look.lumps_m);
+    Some(level - look.bed_m + lump)
+}
+
 /// The cells of `tile` that rubble stands in, in the world's frame, and their bounds.
 fn tile_mesh(
     surface: &Surface,
@@ -175,33 +218,37 @@ fn tile_mesh(
     let mut index = HashMap::new();
     let (mut positions, mut normals, mut tints) = (Vec::new(), Vec::new(), Vec::new());
     let mut indices = Vec::new();
+    let corners = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE];
     for k in 0..TILE * TILE {
         let cell = tile * TILE + IVec2::new(k % TILE, k / TILE);
-        let Some(stands) = surface.raised(cell) else {
+        if surface.raised(cell).is_none() {
             continue;
-        };
-        let corners = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE];
-        let [a, b, c, d] = std::array::from_fn(|corner| {
-            let node = cell + corners[corner];
-            *index.entry(node).or_insert_with(|| {
-                // Its rise along an axis, between the neighbours a pour read.
-                let rise = |by: IVec2| {
-                    let side = |by| surface.node(node + by).unwrap_or(stands[corner]).rubble;
-                    side(by) - side(-by)
-                };
-                let normal = Vec3::new(-rise(IVec2::X), 2.0 * NODE, -rise(IVec2::Y));
-                positions.push((node.as_vec2() * NODE).extend(stands[corner].rubble).xzy());
-                normals.push(normal.normalize());
-                // One at the edge, that no crush raised, is the colour of its cell.
-                let tint = std::iter::once(node)
-                    .chain(corners.map(|by| cell + by))
-                    .find_map(|node| colours.get(&node));
-                tints.push(*tint.expect("a cell rubble stands in has a corner that rose"));
-                positions.len() as u32 - 1
-            })
-        });
-        // The two planes its facets are ([`Surface::facet`]), seen from above.
-        indices.extend([a, c, b, b, c, d]);
+        }
+        // One at the edge, that no crush raised, is the colour of its cell.
+        let own = (corners.iter()).find_map(|&by| colours.get(&(cell + by)));
+        let own = own.expect("a cell rubble stands in has a corner that rose");
+        for low in corners.map(|by| TWO * cell + by) {
+            let [a, b, c, d] = corners.map(|by| {
+                let point = low + by;
+                *index.entry(point).or_insert_with(|| {
+                    let stands = height(surface, point).expect("a raised cell's nodes were read");
+                    // Its rise along an axis, between the points beside it.
+                    let rise = |by: IVec2| {
+                        let side = |by| height(surface, point + by).unwrap_or(stands);
+                        side(by) - side(-by)
+                    };
+                    let step = NODE / 2.0;
+                    let normal = Vec3::new(-rise(IVec2::X), 2.0 * step, -rise(IVec2::Y));
+                    positions.push((point.as_vec2() * step).extend(stands).xzy());
+                    normals.push(normal.normalize());
+                    let node = point.div_euclid(TWO);
+                    tints.push(*colours.get(&node).unwrap_or(own));
+                    positions.len() as u32 - 1
+                })
+            });
+            // Seen from above.
+            indices.extend([a, c, b, b, c, d]);
+        }
     }
     let bounds = Aabb::enclosing(&positions)?;
     let mesh = Mesh::new(
