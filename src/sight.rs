@@ -222,6 +222,7 @@ pub(crate) fn drive_gunner_aim(
         let hull = post.hulls.world(tank, laying.rig);
         let distance = field.distance(
             Ray3d::new(hull * mark.origin, hull * mark.direction),
+            0.0,
             *MAX_RANGE,
             tank,
         );

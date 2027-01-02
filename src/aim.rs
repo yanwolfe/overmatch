@@ -57,14 +57,17 @@ impl AimField<'_, '_> {
     /// `max` on a miss (sky / above the horizon); the CAST itself is clamped to
     /// [`crate::world::VIEW_CAST_MAX_M`] — nothing exists between the world diagonal and [`MAX_RANGE`]
     /// for a ray to hit, so behavior is identical at a fraction of the parry traversal.
-    pub(crate) fn distance(&self, ray: Ray3d, max: f32, own: Entity) -> f32 {
+    ///
+    /// `radius` is that of what goes along the ray: 0 for a look, a round's own for its way, which the
+    /// player's eye follows through holes the round does not fit.
+    pub(crate) fn distance(&self, ray: Ray3d, radius: f32, max: f32, own: Entity) -> f32 {
         let reach = max.min(crate::world::VIEW_CAST_MAX_M);
         // Terrain and armour outside every tank (a construction) are colliders; a tank's armour parts
         // are not, and answer from their set.
         let tank = (self.armour)
             .cast_ray(ray, reach, |tank| tank != own)
             .map(|hit| hit.distance);
-        (self.scenery(ray, reach).into_iter().chain(tank))
+        (self.scenery(ray, radius, reach).into_iter().chain(tank))
             .reduce(f32::min)
             .unwrap_or(max)
     }
@@ -72,7 +75,7 @@ impl AimField<'_, '_> {
     /// The first collider's matter within `reach`. Avian's cast knows no hole, so each holed collider it
     /// meets is asked what its holes leave on the ray, and the ray goes on past it to what may be nearer
     /// than that.
-    fn scenery(&self, ray: Ray3d, mut reach: f32) -> Option<f32> {
+    fn scenery(&self, ray: Ray3d, radius: f32, mut reach: f32) -> Option<f32> {
         let filter = SpatialQueryFilter::from_mask(
             LayerMask::from(Layer::Terrain) | LayerMask::from(Layer::Armor),
         );
@@ -92,15 +95,16 @@ impl AimField<'_, '_> {
             if self.bores.of(met.entity).is_whole() {
                 return Some(met.distance);
             }
-            if let Some(distance) = self.left(met.entity, ray).filter(|&d| d <= reach) {
+            let left = self.left(met.entity, ray, radius);
+            if let Some(distance) = left.filter(|&d| d <= reach) {
                 (first, reach) = (Some(distance), distance);
             }
             asked.push(met.entity);
         }
     }
 
-    /// Where `ray` first meets what the holes in `collider` leave of it.
-    fn left(&self, collider: Entity, ray: Ray3d) -> Option<f32> {
+    /// Where what goes along `ray`, `radius` wide, first meets what the holes in `collider` leave of it.
+    fn left(&self, collider: Entity, ray: Ray3d, radius: f32) -> Option<f32> {
         let (solid, position, rotation) =
             (self.solids.get(collider)).expect("a collider a ray met has its pose");
         let inverse = rotation.0.inverse();
@@ -110,7 +114,8 @@ impl AimField<'_, '_> {
         );
         let (near, far) = convex_interval(solid, origin, axis)
             .expect("a hole is cut in a chunk, whose collider is a convex hull")?;
-        let left = (self.bores.of(collider)).left(origin, axis, (near.max(0.0), far));
+        let bores = self.bores.of(collider).passing(radius);
+        let left = bores.left(origin, axis, (near.max(0.0), far));
         left.first().map(|left| left.enters.at as f32)
     }
 }
@@ -218,7 +223,7 @@ fn commit_aim(
             "an active aim camera has a finite ray origin"
         );
         let ray = orbit.past_pivot(ray);
-        let point = ray.get_point(field.distance(ray, *MAX_RANGE, tank));
+        let point = ray.get_point(field.distance(ray, 0.0, *MAX_RANGE, tank));
         committed.set(tank, hull.inverse() * point);
     }
     // Free-look before a tank's first commitment holds nothing.

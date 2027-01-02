@@ -8418,8 +8418,12 @@ pub(crate) mod march_tests {
                         .any(|layer| layer.present.iter().any(|present| present.volume == volume)),
                     "field must meet occupied matter"
                 );
-                let aimed =
-                    sight.distance(Ray3d::new(origin, Dir3::NEG_Z), length, Entity::PLACEHOLDER);
+                let aimed = sight.distance(
+                    Ray3d::new(origin, Dir3::NEG_Z),
+                    0.0,
+                    length,
+                    Entity::PLACEHOLDER,
+                );
                 assert!(aimed < length, "aim must meet occupied matter");
             })
             .unwrap();

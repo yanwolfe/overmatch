@@ -253,6 +253,16 @@ impl Solid {
         }
     }
 
+    /// Where the axis of a round `radius` wide can go in it, the round touching none of its sides;
+    /// `None` where it does not fit its front. SIMPLIFIED: as for one that goes along it.
+    fn passing(self, radius: f64) -> Option<Self> {
+        (self.front > radius).then(|| Self {
+            front: self.front - radius,
+            back: self.back - radius,
+            ..self
+        })
+    }
+
     /// Its radius `along` the axis from its front, between its ends.
     fn radius(&self, along: f64) -> f64 {
         (self.front + self.slope * (along - self.flares).max(0.0)).min(self.back)
@@ -471,16 +481,27 @@ pub(crate) fn left(
     matter
 }
 
-/// The holes cut in a collider, whose frame holds their chunk's baked centroid at `centroid`.
+/// The holes cut in a collider, whose frame holds their chunk's baked centroid at `centroid`, as what
+/// is `radius` wide goes through them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bored<'a> {
     holes: &'a [Hole],
     centroid: Vec3,
+    radius: f32,
 }
 
 impl<'a> Bored<'a> {
     pub(crate) fn new(holes: &'a [Hole], centroid: Vec3) -> Self {
-        Self { holes, centroid }
+        Self {
+            holes,
+            centroid,
+            radius: 0.0,
+        }
+    }
+
+    /// They as a round `radius` wide, m, finds them: its axis's line is asked for the round's.
+    pub(crate) fn passing(self, radius: f32) -> Self {
+        Self { radius, ..self }
     }
 
     pub(crate) fn is_whole(&self) -> bool {
@@ -490,7 +511,7 @@ impl<'a> Bored<'a> {
     /// What they leave of a line's stretch in the collider, in its frame ([`left`]).
     pub(crate) fn left(&self, origin: Vec3, dir: Vec3, stretch: (f64, f64)) -> SmallVec<[Left; 2]> {
         let holes: SmallVec<[Solid; 8]> = (self.holes.iter())
-            .map(|hole| hole.solid(self.centroid))
+            .filter_map(|hole| hole.solid(self.centroid).passing(f64::from(self.radius)))
             .collect();
         left(&holes, origin, dir, stretch)
     }
@@ -612,6 +633,21 @@ mod tests {
         let gap = across[1].enters.at - across[0].leaves.at;
         assert_eq!(across.len(), 2);
         assert!((gap - 0.3).abs() < 1e-6, "{gap}");
+    }
+
+    /// A ROUND GOES WHERE THE WHOLE OF IT FITS: the sign for its way asks one line, and a round meets
+    /// the rim of a hole by its side. Mutants: a hole asked whole; the cone narrowed and not the bore.
+    #[test]
+    fn a_round_goes_only_through_what_it_fits() {
+        let holes = [cut(0.0, 0.05, 0.2).hole(Vec3::ZERO).expect("it opens")];
+        let meets = |x: f32, radius: f32| {
+            let bored = Bored::new(&holes, Vec3::ZERO).passing(radius);
+            let left = bored.left(Vec3::new(x, 0.0, 0.0), Vec3::Z, (0.0, f64::from(THICK)));
+            !left.is_empty()
+        };
+        assert!(!meets(0.0, 0.044) && !meets(0.005, 0.044));
+        assert!(meets(0.007, 0.044) && !meets(0.007, 0.0));
+        assert!(meets(0.0, 0.06) && !meets(0.0, 0.0));
     }
 
     /// A blind bore is closed where it ends; one through is open there.
