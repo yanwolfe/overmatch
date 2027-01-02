@@ -387,6 +387,7 @@ pub(super) fn animate(
             pace,
             c,
             px: stage::px_in_battle(eye, hull.transform_point(plan.impact_point)),
+            lit: None,
         };
         let mut strokes = Strokes::new(stage::pixel().1);
         moment.draw(&mut strokes, told.eyes.lift);

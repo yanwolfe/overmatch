@@ -124,6 +124,16 @@ impl Eye {
         Some(0.5 * size + across * self.px_at(point, size)?)
     }
 
+    /// The line of sight through `at` in that picture, in the record's frame.
+    pub(super) fn through(&self, at: Vec2, size: Vec2) -> Ray3d {
+        let (right, up) = basis(self.toward);
+        let off = (at - 0.5 * size) * self.high() / size.y;
+        let eye = self.pose().translation;
+        let seen = self.at + right * off.x - up * off.y;
+        let along = Dir3::new(seen - eye).expect("the eye stands off what it looks at");
+        Ray3d::new(eye, along)
+    }
+
     /// Turned by a hand, `turn` radians round what it looks at, to its left, and over it, within `steepest` of level.
     pub(super) fn by_hand(&self, turn: Vec2, steepest: f32) -> Self {
         let (round, over) = (self.toward.x.atan2(self.toward.z), self.toward.y.asin());
@@ -215,9 +225,9 @@ impl Eyes {
                 onto_cut(look, plan, opened, &tank)
             }
             Way::Bounce { turn } => beside_bounce(look, plan, turn, &tank),
-            Way::Angle { turn, normal, .. } => {
+            Way::Angle { normal, .. } => {
                 let opened = cut.expect("a tank opened beside a bounce is cut");
-                onto_angle(look, plan, (turn, normal), opened, &tank)
+                onto_angle(look, plan, normal, opened, &tank)
             }
             Way::Outside | Way::Glass => among_parts(look, plan, met, traces, &tank),
         };
@@ -268,29 +278,25 @@ fn onto_cut(look: &HitEyes, plan: &Plan, cut: &Opened, tank: &[Vec3]) -> (Eye, E
 }
 
 /// Onto the plane of a bounce's angle, a little from outside, or a plate that stands upright would be a line seen from
-/// straight above: near enough for the angle's arms and the face under it.
+/// straight above; and far enough off to show where on the tank it is. The point the round touched stands out from the
+/// middle, with the tank on its other side.
 fn onto_angle(
     look: &HitEyes,
     plan: &Plan,
-    (turn, normal): (f32, Vec3),
+    normal: Vec3,
     cut: &Opened,
     tank: &[Vec3],
 ) -> (Eye, Eye) {
     let (by, field) = (&look.angle, look.field_deg.0.0.to_radians());
     let (aside, square) = by.aside_deg.0.0.to_radians().sin_cos();
     let toward = cut.plane.out * square + normal * aside;
-    let (at, line) = (plan.entry, &plan.line);
-    let shown = [
-        at - cut.along * by.before_m.0.0,
-        at + line.way(turn) * by.after_m.0.0 + normal * plan.calibre,
-        at + normal * by.over_m.0.0,
-        at - normal * by.under_m.0.0,
-    ];
-    let edge = look.edge.0.0;
-    (
-        Eye::fit(tank, toward, edge, field),
-        Eye::fit(&shown, toward, edge, field),
-    )
+    let whole = Eye::fit(tank, toward, look.edge.0.0, field);
+    let mut close = Eye {
+        far: whole.far * by.nearest.0.0,
+        ..whole
+    };
+    close.at = plan.entry - normal * by.inward.0.0 * close.high();
+    (whole, close)
 }
 
 /// Where one sees the angle and the face it was met at, the round coming from the left.

@@ -80,6 +80,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/damage_cam/pen_cam/game/page.rs",
     "src/damage_cam/pen_cam/game/page/figures.rs",
     "src/damage_cam/pen_cam/game/page/list.rs",
+    "src/damage_cam/pen_cam/game/page/pointing.rs",
     "src/damage_cam/pen_cam/game/page/words.rs",
     "src/state.rs",
     "src/ui_font.rs",

@@ -137,6 +137,8 @@ pub(super) fn plugin(app: &mut App) {
                 .chain(),
         )
         .add_observer(warm_the_last_pass)
+        .add_observer(cover)
+        .add_observer(uncover)
         .add_observer(drag)
         .add_observer(wheel);
 }
@@ -219,6 +221,23 @@ fn hand_over(
         } else {
             commands.entity(view).insert(IsDefaultUiCamera);
         }
+    }
+}
+
+/// On what covers the whole start screen: the room behind it is not drawn.
+#[derive(Component, Default)]
+pub(crate) struct Covers;
+
+fn cover(_over: On<Add<Covers>>, mut eyes: Query<&mut CameraProfile, With<EyeCamera>>) {
+    for mut profile in &mut eyes {
+        *profile = CameraProfile::CoveredGarage;
+    }
+}
+
+/// The eye may have gone before, with its screen.
+fn uncover(_gone: On<Remove<Covers>>, mut eyes: Query<&mut CameraProfile, With<EyeCamera>>) {
+    for mut profile in &mut eyes {
+        *profile = CameraProfile::Garage;
     }
 }
 

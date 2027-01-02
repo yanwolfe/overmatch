@@ -168,16 +168,15 @@ pub(crate) struct BounceEye {
     pub(crate) nearest: Sourced<Fraction>,
 }
 
-/// Onto the angle of a bounce. What is in the frame besides the point the round touched: so much of its way to it and off
-/// it, and of the line that stands on the face, over it and under it.
+/// Onto the angle of a bounce.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AngleEye {
     pub(crate) aside_deg: Sourced<Finite>,
-    pub(crate) before_m: Sourced<Positive>,
-    pub(crate) after_m: Sourced<Positive>,
-    pub(crate) over_m: Sourced<Positive>,
-    pub(crate) under_m: Sourced<Positive>,
+    /// How far off it stands, of what the whole tank needs.
+    pub(crate) nearest: Sourced<Share>,
+    /// How far into the tank from the point touched it looks, of the picture's height.
+    pub(crate) inward: Sourced<Share>,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +286,7 @@ pub(crate) struct PartsLook {
     pub(crate) pop: Sourced<Share>,
     pub(crate) out_pop: Sourced<Share>,
     pub(crate) pop_fades_per_s: Sourced<Positive>,
+    pub(crate) pointed_pop: Sourced<Share>,
     pub(crate) seam_px: Sourced<Positive>,
 }
 
@@ -315,6 +315,7 @@ pub(crate) struct WayLook {
     pub(crate) under_px: Sourced<Positive>,
     pub(crate) under_share: Sourced<Share>,
     pub(crate) least_round_px: Sourced<Positive>,
+    pub(crate) pointed_times: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
@@ -324,6 +325,8 @@ pub(crate) struct DebrisLook {
     pub(crate) trace: Sourced<Tint>,
     pub(crate) trace_px: Sourced<Positives>,
     pub(crate) trace_from: Sourced<Share>,
+    /// Of what reached a part that is pointed at, and of the rest.
+    pub(crate) pointed_times: Sourced<Positives>,
     pub(crate) onto_out: Sourced<Share>,
     pub(crate) onto_reduced: Sourced<Share>,
     pub(crate) of_burst: Sourced<Share>,

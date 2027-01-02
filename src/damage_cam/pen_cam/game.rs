@@ -131,7 +131,7 @@ fn log_presence(
         let surface = match showing.surface {
             Surface::Corner => "Corner",
             Surface::World(_) => "World",
-            Surface::Page(_) => "Page",
+            Surface::Page(..) => "Page",
         };
         (way, surface)
     });

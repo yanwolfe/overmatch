@@ -44,7 +44,7 @@ fn reset(_: On<ResetView>, mut eye: ResMut<Eye>) {
 
 /// The mouse, as picking knows it: a capture's hand moves no pointer of the window.
 #[derive(SystemParam)]
-struct Mouse<'w, 's> {
+pub(crate) struct Mouse<'w, 's> {
     pointers: Query<
         'w,
         's,
@@ -60,7 +60,7 @@ struct Mouse<'w, 's> {
 impl Mouse<'_, '_> {
     /// Where it is on its screen, in that screen's own logical pixels, while it holds no button. `None` out
     /// of the window too.
-    fn free(&self) -> Option<Vec2> {
+    pub(crate) fn free(&self) -> Option<Vec2> {
         let mut pointers = self.pointers.iter();
         let (_, at, pressed) = pointers.find(|(id, ..)| **id == PointerId::Mouse)?;
         let at = at.location().filter(|_| !pressed.is_any_pressed())?;

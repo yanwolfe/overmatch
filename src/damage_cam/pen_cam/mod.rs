@@ -93,8 +93,17 @@ pub enum Surface {
     Corner,
     /// On the battlefield, over the struck tank itself, the record's frame standing there: the kill cam's lesson.
     World(Transform),
-    /// The picture of the page with the hits taken, seen from where the player looks.
-    Page(Eye),
+    /// The picture of the page with the hits taken, seen from where the player looks, and what they point at.
+    Page(Eye, Option<Lit>),
+}
+
+/// What of a hit stands out while the player points at it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lit {
+    /// The round, and the way it came.
+    Round,
+    /// A part, by its place in the plan, and what reached it.
+    Part(usize),
 }
 
 /// One record as the stage draws it.

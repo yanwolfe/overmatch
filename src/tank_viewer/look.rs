@@ -73,6 +73,11 @@ pub(crate) fn ground(share: f32) -> Color {
     colour(get().ground.0, share)
 }
 
+/// How a name at the mouse looks.
+pub(crate) fn tip_look() -> &'static TipLook {
+    &get().tip
+}
+
 /// A thin line that parts or joins what is read.
 pub(crate) fn line_ink() -> Color {
     colour(get().line.0, 1.0)
@@ -143,12 +148,12 @@ pub(super) struct ViewsLook {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct TipLook {
-    pub(super) padding_px: Sourced<Positives>,
-    pub(super) name_px: Sourced<Positive>,
+pub(crate) struct TipLook {
+    pub(crate) padding_px: Sourced<Positives>,
+    pub(crate) name_px: Sourced<Positive>,
     pub(super) line_px: Sourced<Positive>,
-    pub(super) off_mouse_px: Sourced<Positives>,
-    pub(super) edge_px: Sourced<Positive>,
+    pub(crate) off_mouse_px: Sourced<Positives>,
+    pub(crate) edge_px: Sourced<Positive>,
     pub(super) widest_px: Sourced<Positive>,
 }
 

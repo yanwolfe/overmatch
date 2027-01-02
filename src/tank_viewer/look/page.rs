@@ -21,6 +21,8 @@ pub(crate) struct PageLook {
     pub(crate) verdict: VerdictLook,
     pub(crate) names: NamesLook,
     pub(crate) angle: AngleLook,
+    pub(crate) sizes: SizesLook,
+    pub(crate) pointed: PointedLook,
 }
 
 #[derive(Deserialize)]
@@ -82,4 +84,32 @@ pub(crate) struct AngleLook {
     pub(crate) under_share: Sourced<Share>,
     pub(crate) figure_px: Sourced<Positive>,
     pub(crate) off_px: Sourced<Positive>,
+    pub(crate) point_px: Sourced<Positive>,
+    pub(crate) point_edge_px: Sourced<Positive>,
+    pub(crate) normal_px: Sourced<Positive>,
+    pub(crate) normal_off_px: Sourced<Positive>,
+}
+
+/// The sizes of a plate that is pointed at, drawn on it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SizesLook {
+    pub(crate) radius_px: Sourced<Positive>,
+    pub(crate) past_round_px: Sourced<Positive>,
+    pub(crate) foot_px: Sourced<Positive>,
+    pub(crate) aside_px: Sourced<Positive>,
+    pub(crate) tick_px: Sourced<Positive>,
+    pub(crate) figure_px: Sourced<Positive>,
+    pub(crate) off_px: Sourced<Positives>,
+}
+
+/// What is pointed at, and the card that says more of it, beside the mouse like the viewer's own name of a part.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PointedLook {
+    pub(crate) near_px: Sourced<Positive>,
+    pub(crate) width_px: Sourced<Positive>,
+    pub(crate) gap_px: Sourced<Positive>,
+    pub(crate) hp_px: Sourced<Positive>,
+    pub(crate) apart_px: Sourced<Positive>,
 }

@@ -24,7 +24,7 @@ use super::material::{self, BodyMaterial, Drawn, Glazing, Header, Pass, Table};
 use super::plan::{Plan, Way};
 use super::telling::{Cut, Look, Told};
 use super::timeline::{Pace, clock, ease_enter, ease_standard, progress, verdict_color};
-use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface, WorldViewer};
+use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Lit, Showing, Surface, WorldViewer};
 use crate::checked::{Finite, Positive};
 use crate::kind::Kind;
 use crate::provenance::{Sourced, from_shipped_str};
@@ -318,7 +318,7 @@ pub(super) fn rebuild(
     }
     stage.shown = Some(key);
     *stands = match showing.surface {
-        Surface::Corner | Surface::Page(_) => Transform::IDENTITY,
+        Surface::Corner | Surface::Page(..) => Transform::IDENTITY,
         Surface::World(frame) => frame,
     };
     visibility.set_if_neq(Visibility::Visible);
@@ -434,12 +434,16 @@ pub(super) fn animate(
         let far = (eye.pose().translation - plan.impact_point).dot(eye.toward);
         (pixel, px(far, eye.field, pixel))
     };
+    let mut pointed = None;
     let (pixel, px) = match showing.surface {
         Surface::Corner => {
             let eye = eye(plan, told, pace, c, push, knobs.reduce_motion);
             on_stage(eye, pixel().0)
         }
-        Surface::Page(eye) => on_stage(eye, pixel().1),
+        Surface::Page(eye, lit) => {
+            pointed = lit;
+            on_stage(eye, pixel().1)
+        }
         Surface::World(frame) => match super::pending_viewer(viewers.world.single()) {
             Some(eye) => {
                 let struck = frame.transform_point(plan.impact_point);
@@ -454,6 +458,7 @@ pub(super) fn animate(
         pace,
         c,
         px,
+        lit: pointed,
     };
     let scene = Scene {
         kind: &exhibit.kind,
@@ -462,7 +467,7 @@ pub(super) fn animate(
         push,
     };
     let keeps = match showing.surface {
-        Surface::Corner | Surface::Page(_) => 0.0,
+        Surface::Corner | Surface::Page(..) => 0.0,
         Surface::World(_) => damage_tones().keeps,
     };
     let table = scene.table(forms.most, keeps, pixel);
@@ -652,9 +657,14 @@ impl Scene<'_> {
                 } else {
                     (&parts.reduced, parts.rim.0.0, parts.pop.0.0, 0.0)
                 };
+                let stays = if self.moment.lit == Some(Lit::Part(index)) {
+                    parts.pointed_pop.0.0
+                } else {
+                    0.0
+                };
                 Drawn::Part {
                     colour: whole(part).lerp(light(*after.of(part.block())), share),
-                    pop: pop * (-since * parts.pop_fades_per_s.0.0).exp(),
+                    pop: (pop * (-since * parts.pop_fades_per_s.0.0).exp()).max(stays),
                     rim: rim * share,
                     seam: seam * share,
                 }
@@ -728,6 +738,7 @@ mod tests {
                     pace: &pace,
                     c,
                     px: 0.001, // Fixture.
+                    lit: None,
                 };
                 let scene = Scene {
                     kind,
@@ -745,7 +756,7 @@ mod tests {
                     };
                     let world = Surface::World(Transform::IDENTITY);
                     let is_glass = matches!(pass, Pass::StillGlass | Pass::TankGlass);
-                    let page = Surface::Page(told.eyes.close);
+                    let page = Surface::Page(told.eyes.close, None);
                     let passes = [(pass, Surface::Corner), (pass, world), (pass, page)]
                         .into_iter()
                         .chain(is_glass.then_some((Pass::Backing, world)));

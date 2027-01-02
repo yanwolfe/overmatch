@@ -52,7 +52,7 @@ pub(crate) use damage::{Block, DrawnAsMet, Standing, damage_model};
 use inside::Insides;
 pub(crate) use look::{
     BodyShade, HitClock, HitEyes, StrokeLook, StrokeShade, colour, damage_tones, glass_light,
-    ground, hit_look, light, line_ink, page_look, quiet_ink,
+    ground, hit_look, light, line_ink, page_look, quiet_ink, tip_look,
 };
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;

@@ -14,6 +14,7 @@ use bevy::render::render_resource::{
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
+use super::Lit;
 use super::plan::{Plan, Way};
 use super::telling::{Ends, MARKS, Mark, MarkKind, Piece, Traces};
 use super::timeline::{Pace, ease_enter, progress};
@@ -200,6 +201,17 @@ impl Strokes {
     }
 }
 
+/// How far along the line of `plan` its round's way begins to be drawn (m).
+pub(super) fn way_from(plan: &Plan) -> f32 {
+    let look = &hit_look().way;
+    let from = match plan.way {
+        Way::Bounce { turn } | Way::Angle { turn, .. } => turn - look.before_near_m.0.0,
+        Way::Cut { .. } => plan.contact_arc - look.before_near_m.0.0,
+        Way::Outside | Way::Glass => plan.contact_arc - look.before_m.0.0,
+    };
+    from.max(0.0)
+}
+
 /// A record at a moment of its picture.
 pub(super) struct Moment<'a> {
     pub(super) plan: &'a Plan,
@@ -209,6 +221,7 @@ pub(super) struct Moment<'a> {
     pub(super) c: f32,
     /// How long a px of the picture is where the round struck (m).
     pub(super) px: f32,
+    pub(super) lit: Option<Lit>,
 }
 
 impl Moment<'_> {
@@ -315,17 +328,12 @@ impl Moment<'_> {
     fn way(&self, strokes: &mut Strokes) {
         let (look, plan, line) = (&hit_look().way, self.plan, &self.plan.line);
         let arc = self.arc();
-        let (start, end, broad) = match plan.way {
+        let (end, broad) = match plan.way {
             Way::Bounce { turn } | Way::Angle { turn, .. } => {
-                let end = arc.min(turn + look.after_bounce_m.0.0);
-                (turn - look.before_near_m.0.0, end, None)
+                (arc.min(turn + look.after_bounce_m.0.0), None)
             }
-            Way::Cut { .. } => (
-                plan.contact_arc - look.before_near_m.0.0,
-                arc,
-                Some(&look.cut),
-            ),
-            Way::Outside | Way::Glass => (plan.contact_arc - look.before_m.0.0, arc, None),
+            Way::Cut { .. } => (arc, Some(&look.cut)),
+            Way::Outside | Way::Glass => (arc, None),
         };
         let is_small = plan.calibre < look.small_below_mm.0.0 * 1e-3;
         let of_round = if is_small {
@@ -334,7 +342,7 @@ impl Moment<'_> {
             &look.round
         };
         let broad: &StrokeLook = broad.unwrap_or(of_round);
-        let start = start.max(0.0);
+        let start = way_from(plan);
         let (length, grown) = self.round();
         /// Resolution: of the round's length, a little less than all, so that no gap shows before the line.
         const BEHIND: f32 = 0.98;
@@ -355,7 +363,12 @@ impl Moment<'_> {
             .chain([start, end])
             .collect();
         stops.sort_by(f32::total_cmp);
-        let (px, (thin, full)) = (broad.px.0.0, &broad.share.0);
+        let more = if self.lit == Some(Lit::Round) {
+            look.pointed_times.0.0
+        } else {
+            1.0
+        };
+        let (px, (thin, full)) = (broad.px.0.0 * more, &broad.share.0);
         let ends = |leg: &[f32]| {
             let inside = contact.is_some_and(|contact| leg[0] >= contact);
             let light = if inside {
@@ -422,7 +435,13 @@ impl Moment<'_> {
             _ if piece.is_of_burst => &look.of_burst,
             _ => &look.idle,
         };
-        let (rest, Vec2 { x: thin, y: broad }) = (rest.0.0, look.trace_px.0.0);
+        // Of what reached a part that is pointed at the traces stand out from the others.
+        let times = match (self.lit, piece.met) {
+            (Some(Lit::Part(part)), Some((met, _))) if part == met => look.pointed_times.0.0.x,
+            (Some(Lit::Part(_)), _) => look.pointed_times.0.0.y,
+            _ => 1.0,
+        };
+        let (rest, Vec2 { x: thin, y: broad }) = (rest.0.0 * times, look.trace_px.0.0);
         let took = matches!(piece.ends, Ends::At { .. });
         let px = if took { broad } else { thin };
         let light = look.trace.0.0;
@@ -522,6 +541,7 @@ mod tests {
                 pace: &pace,
                 c,
                 px: 0.001, // Fixture: near enough that no round is drawn larger.
+                lit: None,
             };
             let nose = |moment: &Moment| plan.line.at(moment.arc());
             let mut times: Vec<f32> = report.path.iter().map(|node| node.t).collect();
@@ -588,6 +608,7 @@ mod tests {
                     pace: &pace,
                     c: 0.1 * tenth as f32,
                     px: 0.001, // Fixture.
+                    lit: None,
                 };
                 let mut strokes = Strokes::new(0.001);
                 strokes.ground();

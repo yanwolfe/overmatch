@@ -4,20 +4,24 @@
 //! It opens over the Garage, where there are hits to look at ([`button`]), and closes back to it. The picture is the
 //! corner's without its clock ([`Exhibit::on_page`]), drawn by the same stage as large as the window leaves room, and
 //! seen from where the player's hand puts the eye. In battle a hit is told without a number; here the [`figures`] say
-//! what held or did not, [`words`] stand them in the picture, and [`list`] is the way from one hit to the next.
+//! what held or did not, [`words`] stand them in the picture, [`pointing`] has the rest at the mouse, and [`list`] is the
+//! way from one hit to the next.
 
 mod figures;
 mod list;
+mod pointing;
 mod words;
 
 use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
+use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use self::figures::Figures;
+use self::pointing::Pointing;
 use super::super::framing::Eye;
 use super::super::stage::{self, StageCamera};
 use super::super::timeline::{Pace, verdict_color};
@@ -26,7 +30,7 @@ use super::Rig;
 use crate::damage_cam::ShotVerdict;
 use crate::damage_cam::hits::HitsTaken;
 use crate::garage::popover::{self, Keeps, Popover};
-use crate::garage::{BareRoom, Drawn, filled, nearest_and_steepest, wheeled};
+use crate::garage::{BareRoom, Covers, Drawn, filled, nearest_and_steepest, wheeled};
 use crate::overlay::look as overlay;
 use crate::tank_viewer::{ground, page_look, pill, quiet_ink, tab};
 use crate::ui_font::{UiFonts, font};
@@ -35,6 +39,7 @@ const ONE: &str = "a page is spawned whole, with one of each";
 
 /// The page's root.
 #[derive(Component)]
+#[require(Covers)]
 pub(super) struct HitsPage {
     /// The hit picked, by its place in the list, which stays as it is while the page is open.
     chosen: usize,
@@ -53,6 +58,7 @@ struct Shown {
     /// What has the whole tank in the picture, whatever lies in it.
     whole: Eye,
     places: words::Places,
+    pointing: Pointing,
 }
 
 impl Shown {
@@ -77,6 +83,7 @@ impl Shown {
 
 /// The picture of the hit.
 #[derive(Component)]
+#[require(DirectlyHovered)]
 struct Picture;
 
 /// What is written over it, of the hit in it.
@@ -173,7 +180,7 @@ fn open(
     });
 }
 
-/// How the hand works, what is written of a hit, and the buttons.
+/// How the hand works, what is written of a hit, the buttons, and what is said at the mouse.
 fn over_picture(picture: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let look = page_look();
     let edge = Val::Px(look.edge_px.0.0);
@@ -192,10 +199,13 @@ fn over_picture(picture: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         Text::new("Drag: orbit   Wheel: zoom   Right-drag: pan"),
         font(&fonts.body, look.small_px.0.0),
         TextColor(quiet_ink()),
+        // It lies over the tank when that comes near.
+        BackgroundColor(ground(look.ground_share.0.0)),
         Node {
             position_type: PositionType::Absolute,
             top: edge,
             right: edge,
+            padding: UiRect::axes(edge, Val::Px(0.5 * look.edge_px.0.0)),
             ..default()
         },
     ));
@@ -215,11 +225,12 @@ fn over_picture(picture: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 tab(pill, fonts, "RESET VIEW").observe(reset);
             });
         });
+    pointing::tip(picture);
 }
 
 /// What puts a hit into the picture, before that is drawn.
 pub(super) fn drive() -> ScheduleConfigs<ScheduleSystem> {
-    (step, show, lay)
+    (step, show, pointing::point, pointing::tell, lay)
         .chain()
         .after(popover::close)
         .run_if(any_with_component::<HitsPage>)
@@ -227,7 +238,12 @@ pub(super) fn drive() -> ScheduleConfigs<ScheduleSystem> {
 
 /// What goes by the picture and the hit picked.
 pub(super) fn dress() -> ScheduleConfigs<ScheduleSystem> {
-    (words::place, list::light, list::follow).run_if(any_with_component::<HitsPage>)
+    (
+        (words::place, pointing::follow).chain(),
+        list::light,
+        list::follow,
+    )
+        .run_if(any_with_component::<HitsPage>)
 }
 
 /// The page is gone, closed or with its screen, and what drew its picture goes too.
@@ -273,7 +289,9 @@ fn show(
     let Some(told) = exhibit.telling.told() else {
         return; // It is being worked out.
     };
-    let figures = Figures::of(kind, report, &exhibit.plan, is_last);
+    let pieces = &told.traces.pieces;
+    let figures = Figures::of(kind, report, &exhibit.plan, pieces, is_last);
+    let pointing = Pointing::begin(kind, &report.stance, exhibit, &figures);
     let Rig {
         commands,
         shop,
@@ -286,6 +304,7 @@ fn show(
         .with_children(|notes| words::write(notes, &fonts, shop.images(), &figures));
     page.shown = Some(Shown {
         hit: page.chosen,
+        pointing,
         figures,
         eye: told.eyes.close,
         opens: told.eyes.close,
@@ -324,7 +343,7 @@ fn lay(
             c: Pace::LONG_PAST,
             opacity: 1.0,
             scale: 1.0,
-            surface: Surface::Page(shown.eye.in_picture(size.as_vec2())),
+            surface: Surface::Page(shown.eye.in_picture(size.as_vec2()), shown.pointing.lit()),
         }),
         fading: None,
     });
@@ -411,7 +430,9 @@ mod tests {
         let mut screen = commands.spawn((BareRoom, Node::default()));
         screen.with_children(|screen| button(screen, &fonts, &hits));
         let screen = screen.id();
-        app.insert_resource(fonts).insert_resource(hits);
+        app.insert_resource(fonts)
+            .insert_resource(hits)
+            .init_resource::<UiScale>();
         app.world_mut().flush();
         let button = (app.world().get::<Children>(screen)).map(|children| children[0]);
         (app, button)
@@ -427,7 +448,7 @@ mod tests {
             step(app);
             let showing = app.world().resource::<Corner>().showing;
             if let Some(showing) = showing.filter(|showing| showing.turn == nth) {
-                assert!(matches!(showing.surface, Surface::Page(_)));
+                assert!(matches!(showing.surface, Surface::Page(..)));
                 return app.world().resource::<super::super::Exhibits>().0[0]
                     .plan
                     .way;

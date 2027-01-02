@@ -1,14 +1,17 @@
 //! What stands over the picture of a hit: a card with the verdict and its reason beside the plate, a name over each part
-//! that went out of action, and the angle of a bounce at the point that was touched. Each keeps to its thing as the hand
-//! turns the tank. The game's damage model, game state only.
+//! that went out of action, and the angle of a bounce at the point that was touched; and on a plate that is pointed at its
+//! sizes. Each keeps to its thing as the hand turns the tank. The game's damage model, game state only.
 
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
-use super::figures::{Angle, Crew, Figures, Wall};
-use super::{HitsPage, Notes, ONE, Picture, sign};
+use super::figures::{Angle, Crew, Figures, Met};
+use super::pointing::Target;
+use super::{HitsPage, ONE, Picture, sign};
 use crate::damage_cam::ShotVerdict;
 use crate::damage_cam::pen_cam::framing::Eye;
 use crate::damage_cam::pen_cam::timeline::verdict_color;
@@ -25,18 +28,29 @@ pub(super) enum Word {
     /// By its place in [`Figures::names`].
     Name(usize),
     Angle,
+    /// Of a bounce: where the round touched the plate, and what the line is that stands on it there.
+    Point,
+    Normal,
+    /// How thick a plate is, and how much of it lay on the round's way.
+    Thick,
+    Line,
 }
 
 /// A line, by its place in [`Laid::lines`].
 #[derive(Component)]
 pub(super) struct Stroke(usize);
 
-/// Where the card stands, which it leaves only for cause.
+/// What holds the sizes of a plate while it is pointed at ([`sizes`]).
+#[derive(Component)]
+pub(super) struct Sizes;
+
+/// Where the card stands, which it leaves only for cause, and everything with it in the last picture.
 #[derive(Default)]
 pub(super) struct Places {
     /// The round came from the right.
     from_right: bool,
     spot: Option<usize>,
+    pub(super) laid: Laid,
 }
 
 pub(super) fn write(
@@ -46,38 +60,117 @@ pub(super) fn write(
     figures: &Figures,
 ) {
     let look = page_look();
-    let (card_line, angle) = (look.verdict.line_px.0.0, &look.angle);
+    let card_line = look.verdict.line_px.0.0;
     let leaders = 1 + figures.names.len();
-    let dark = ground(angle.under_share.0.0);
     let light = TEXT.with_alpha(look.verdict.line_share.0.0);
     if figures.angle.is_some() {
-        let wide = angle.line_px.0.0 + angle.under_px.0.0;
-        (leaders..leaders + Angle::LINES).for_each(|nth| stroke(notes, nth, wide, dark));
-        (leaders..leaders + Angle::LINES)
-            .for_each(|nth| stroke(notes, nth, angle.line_px.0.0, TEXT));
+        drawing(notes, leaders..leaders + Angle::LINES);
     }
+    // The card's goes over a light plate.
+    let (edge, dark) = (look.angle.under_px.0.0, look.angle.under_share.0.0);
+    stroke(notes, 0, card_line + edge, ground(dark));
     (0..leaders).for_each(|nth| stroke(notes, nth, card_line, light));
     if let Some(met) = &figures.angle {
-        over(notes, Word::Angle, |_| {}).with_children(|says| {
-            let figure = format!("{:.0}°", met.radians().to_degrees());
-            says.spawn(line(&figure, &fonts.hud, angle.figure_px.0.0, TEXT));
-            let small = look.verdict.name_px.0.0;
-            says.spawn(line("Angle of impact", &fonts.body, small, TEXT));
-        });
+        let (large, small) = (look.angle.figure_px.0.0, look.verdict.name_px.0.0);
+        figure(notes, fonts, Word::Angle, met.says(), large).with_child(unpressed(line(
+            "Angle of impact",
+            &fonts.body,
+            small,
+            TEXT,
+        )));
+        let of_normal = look.angle.normal_px.0.0;
+        over(notes, Word::Normal, |_| {})
+            .insert(Pickable::IGNORE)
+            .with_child(unpressed(line(
+                "Perpendicular",
+                &fonts.body,
+                of_normal,
+                TEXT,
+            )));
+        let side = Val::Px(look.angle.point_px.0.0);
+        over(notes, Word::Point, |node| {
+            (node.width, node.height) = (side, side);
+            node.border = UiRect::all(Val::Px(look.angle.point_edge_px.0.0));
+            node.border_radius = BorderRadius::MAX;
+        })
+        .insert(unpressed((
+            BackgroundColor(TEXT),
+            BorderColor::all(ground(1.0)),
+        )));
     }
+    // Under what is read all the time.
+    notes.spawn((
+        Sizes,
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+    ));
     for (nth, name) in figures.names.iter().enumerate() {
         let padding = look.names.padding_px.0.0;
         over(notes, Word::Name(nth), |node| {
             node.padding = UiRect::axes(Val::Px(padding.x), Val::Px(padding.y));
         })
-        .insert(BackgroundColor(ground(look.ground_share.0.0)))
+        .insert((
+            BackgroundColor(ground(look.ground_share.0.0)),
+            Target::Part(name.part),
+            Hovered::default(),
+        ))
         .with_child(line(&name.says, &fonts.hud, look.names.text_px.0.0, TEXT));
     }
     card(notes, fonts, images, figures);
 }
 
+/// The sizes of a plate that is pointed at, into its [`Sizes`], the standing ones of `figures` left as they are.
+pub(super) fn sizes(
+    sizes: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    figures: &Figures,
+    met: &Met,
+) {
+    let (first, large) = (figures.standing(), page_look().sizes.figure_px.0.0);
+    let mm = |m: f32| format!("{:.0} mm", m * 1e3);
+    let lines = if figures.angle.is_some() {
+        Met::ONE_SIZE
+    } else {
+        figure(sizes, fonts, Word::Angle, met.angle.says(), large);
+        figure(sizes, fonts, Word::Line, mm(met.line), large);
+        Met::LINES
+    };
+    figure(sizes, fonts, Word::Thick, mm(met.thick), large);
+    drawing(sizes, first..first + lines);
+}
+
+/// A figure on the picture, which takes no press.
+fn figure<'a>(
+    notes: &'a mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    word: Word,
+    says: String,
+    px: f32,
+) -> EntityCommands<'a> {
+    let mut figure = over(notes, word, |_| {});
+    figure.insert(Pickable::IGNORE);
+    figure.with_child(unpressed(line(&says, &fonts.hud, px, TEXT)));
+    figure
+}
+
+/// `what`, which leaves the mouse to what is under it.
+fn unpressed(what: impl Bundle) -> impl Bundle {
+    (Pickable::IGNORE, what)
+}
+
+/// The thin lines of a drawing, dark at their edges.
+fn drawing(notes: &mut ChildSpawnerCommands, lines: Range<usize>) {
+    let look = &page_look().angle;
+    let (thin, dark) = (look.line_px.0.0, ground(look.under_share.0.0));
+    (lines.clone()).for_each(|nth| stroke(notes, nth, thin + look.under_px.0.0, dark));
+    lines.for_each(|nth| stroke(notes, nth, thin, TEXT));
+}
+
 /// `text` on one line.
-fn line(text: &str, face: &Handle<Font>, px: f32, ink: Color) -> impl Bundle {
+pub(super) fn line(text: &str, face: &Handle<Font>, px: f32, ink: Color) -> impl Bundle {
     (
         Text::new(text),
         font(face, px),
@@ -86,7 +179,7 @@ fn line(text: &str, face: &Handle<Font>, px: f32, ink: Color) -> impl Bundle {
     )
 }
 
-/// A node that is put where `word` belongs, and takes no press.
+/// A node that is put where `word` belongs.
 fn over<'a>(
     notes: &'a mut ChildSpawnerCommands,
     word: Word,
@@ -99,12 +192,13 @@ fn over<'a>(
         ..default()
     };
     more(&mut node);
-    notes.spawn((word, Pickable::IGNORE, node))
+    notes.spawn((word, Visibility::Hidden, node))
 }
 
 fn stroke(notes: &mut ChildSpawnerCommands, nth: usize, wide: f32, ink: Color) {
     notes.spawn((
         Stroke(nth),
+        Visibility::Hidden,
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
@@ -142,8 +236,8 @@ fn card(
             head.spawn(line(&says(figures), &fonts.hud, look.title_px.0.0, tone));
         });
         card.spawn(line(&figures.struck, &fonts.body, look.name_px.0.0, TEXT));
-        if let Some(wall) = &figures.wall {
-            bars(card, fonts, wall, tone);
+        if let Some(went) = figures.went {
+            bars(card, fonts, &figures.plates, went, tone);
         }
         if let Some(crew) = &figures.crew {
             knocked_out(card, fonts, crew);
@@ -176,64 +270,65 @@ fn says(figures: &Figures) -> String {
 }
 
 /// The armour and what the round had against it, one over the other at one scale.
-fn bars(card: &mut ChildSpawnerCommands, fonts: &UiFonts, wall: &Wall, tone: Color) {
+fn bars(card: &mut ChildSpawnerCommands, fonts: &UiFonts, plates: &[Met], went: f32, tone: Color) {
     let (look, faces) = (&page_look().verdict, &hit_look().tank.faces);
-    let armour: f32 = wall.plates.iter().sum();
-    let scale = look.bar_px.0.0.x / armour.max(wall.went);
-    let last = wall.plates.len() - 1;
-    let plates = wall.plates.iter().enumerate().map(|(nth, line)| {
+    let armour: f32 = plates.iter().map(|plate| plate.line).sum();
+    let scale = look.bar_px.0.0.x / armour.max(went);
+    let last = plates.len() - 1;
+    let parts = plates.iter().enumerate().map(|(nth, plate)| {
         let is_last = nth == last;
         let face = if is_last {
             &faces.struck
         } else {
             &faces.passed
         };
-        (line * scale, colour(face.0, 1.0))
+        (plate.line * scale, colour(face.0, 1.0))
     });
-    bar(card, fonts, "Armour", plates, armour);
-    let went = std::iter::once((wall.went * scale, tone));
-    bar(card, fonts, "Penetration", went, wall.went);
+    bar(card, fonts, ("Armour", Target::Plate(last)), parts, armour);
+    let of_round = std::iter::once((went * scale, tone));
+    bar(card, fonts, ("Penetration", Target::Round), of_round, went);
 }
 
-/// What it is about, a bar of `parts` so many UI pixels long each, and `all` of it (m) in millimetres.
+/// What it says and is about, a bar of `parts` so many UI pixels long each, and `all` of it (m) in millimetres.
 fn bar(
     card: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
-    about: &str,
+    (says, about): (&str, Target),
     parts: impl Iterator<Item = (f32, Color)>,
     all: f32,
 ) {
     let look = &page_look().verdict;
     let small = look.name_px.0.0;
-    card.spawn(row()).with_children(|row| {
-        row.spawn((
-            line(about, &fonts.body, small, quiet_ink()),
-            Node {
-                width: Val::Px(look.label_px.0.0),
-                flex_shrink: 0.0,
+    card.spawn((row(), about, Hovered::default()))
+        .with_children(|row| {
+            row.spawn((
+                line(says, &fonts.body, small, quiet_ink()),
+                Node {
+                    width: Val::Px(look.label_px.0.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+            row.spawn(Node {
+                column_gap: Val::Px(look.bar_gap_px.0.0),
                 ..default()
-            },
-        ));
-        row.spawn(Node {
-            column_gap: Val::Px(look.bar_gap_px.0.0),
-            ..default()
-        })
-        .with_children(|bar| {
-            for (long, ink) in parts {
-                bar.spawn((
-                    Node {
-                        width: Val::Px(long),
-                        height: Val::Px(look.bar_px.0.0.y),
-                        ..default()
-                    },
-                    BackgroundColor(ink),
-                ));
-            }
+            })
+            .with_children(|bar| {
+                for (long, ink) in parts {
+                    bar.spawn((
+                        Node {
+                            width: Val::Px(long),
+                            height: Val::Px(look.bar_px.0.0.y),
+                            ..default()
+                        },
+                        BackgroundColor(ink),
+                    ));
+                }
+            });
+            let figure = format!("{:.0}", all * 1e3);
+            row.spawn(line(&figure, &fonts.hud, look.figure_px.0.0, TEXT));
+            row.spawn(line("mm", &fonts.body, small, quiet_ink()));
         });
-        let figure = format!("{:.0}", all * 1e3);
-        row.spawn(line(&figure, &fonts.hud, look.figure_px.0.0, TEXT));
-        row.spawn(line("mm", &fonts.body, small, quiet_ink()));
-    });
 }
 
 /// That the tank was knocked out, and how many of its crew are in action.
@@ -281,44 +376,52 @@ fn knocked_out(card: &mut ChildSpawnerCommands, fonts: &UiFonts, crew: &Crew) {
     });
 }
 
-/// Put every word and line where its thing is seen from the eye of this frame.
+/// Put every word and line where its thing is seen from the eye of this frame. One whose size is not known yet, or whose
+/// thing lies behind the eye, is not there.
 pub(super) fn place(
     mut pages: Query<&mut HitsPage>,
     pictures: Query<&ComputedNode, With<Picture>>,
-    mut notes: Query<&mut Visibility, With<Notes>>,
-    mut words: Query<(&Word, &ComputedNode, &mut UiTransform), Without<Stroke>>,
-    mut strokes: Query<(&Stroke, &mut Node, &mut UiTransform)>,
+    mut words: Query<(&Word, &ComputedNode, &mut UiTransform, &mut Visibility), Without<Stroke>>,
+    mut strokes: Query<(&Stroke, &mut Node, &mut UiTransform, &mut Visibility)>,
 ) {
     let px = |node: &ComputedNode| node.size() * node.inverse_scale_factor();
-    let mut notes = notes.single_mut().expect(ONE);
     let size = px(pictures.single().expect(ONE));
-    let shown = &mut pages.single_mut().expect(ONE).shown;
-    let is_laid_out = size.min_element() > 0.0 && words.iter().all(|(_, node, _)| !node.is_empty());
-    let laid = (shown.as_mut().filter(|_| is_laid_out)).and_then(|shown| {
-        let of = |which: Word| {
-            (words.iter().find(|(word, ..)| **word == which)).map(|(_, node, _)| px(node))
-        };
+    let Some(shown) = &mut pages.single_mut().expect(ONE).shown else {
+        return; // Nothing is written.
+    };
+    let of = |which: Word| {
+        let written =
+            |(word, node, ..): &(&Word, &ComputedNode, _, _)| **word == which && !node.is_empty();
+        words.iter().find(written).map(|(_, node, ..)| px(node))
+    };
+    let laid = (size.min_element() > 0.0).then(|| {
         let sees = Seen {
             eye: shown.eye.in_picture(size),
             size,
         };
-        sees.lay(&shown.figures, &mut shown.places, of)
+        sees.lay(
+            &shown.figures,
+            &mut shown.places,
+            shown.pointing.plate(),
+            of,
+        )
     });
-    let Some(laid) = laid else {
-        notes.set_if_neq(Visibility::Hidden); // Their sizes are not known yet, or the eye is past the hit.
-        return;
-    };
-    notes.set_if_neq(Visibility::Inherited);
-    for (word, _, mut place) in &mut words {
-        let at = match word {
-            Word::Card => laid.card,
-            Word::Name(nth) => laid.names[*nth],
-            Word::Angle => laid.angle.expect("it is laid where it is written"),
+    shown.places.laid = laid.flatten().unwrap_or_default();
+    let laid = &shown.places.laid;
+    for (word, _, mut place, mut visibility) in &mut words {
+        let Some((_, at)) = laid.words.iter().find(|(of, _)| of == word) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
         };
+        visibility.set_if_neq(Visibility::Inherited);
         place.set_if_neq(UiTransform::from_translation(Val2::px(at.x, at.y)));
     }
-    for (stroke, mut node, mut place) in &mut strokes {
-        let (from, to) = laid.lines[stroke.0];
+    for (stroke, mut node, mut place, mut visibility) in &mut strokes {
+        let Some(&(from, to)) = laid.lines.get(stroke.0) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
         let Val::Px(wide) = node.height else {
             unreachable!("a stroke is spawned as wide as it is");
         };
@@ -337,13 +440,23 @@ pub(super) fn place(
     }
 }
 
-/// Where everything stands in the picture, in its UI pixels: a word by its upper left corner, a line by its ends.
-struct Laid {
-    card: Vec2,
-    names: Vec<Vec2>,
-    angle: Option<Vec2>,
-    /// The card's, those of the names, and the angle's ([`Angle::drawn`]).
+/// Where everything stands in the picture, in its UI pixels.
+#[derive(Default)]
+pub(super) struct Laid {
+    /// Each by its upper left corner.
+    words: Vec<(Word, Vec2)>,
+    /// By their ends: the card's, those of the names, the angle's ([`Angle::drawn`]), those of a plate's sizes.
     lines: Vec<(Vec2, Vec2)>,
+    pub(super) card: Rect,
+    /// Points on what is drawn of the plate, which nothing else may hide.
+    pub(super) drawn: Vec<Vec2>,
+}
+
+impl Figures {
+    /// How many lines are drawn of the hit itself.
+    fn standing(&self) -> usize {
+        1 + self.names.len() + self.angle.as_ref().map_or(0, |_| Angle::LINES)
+    }
 }
 
 /// A picture of this `size` seen from `eye`.
@@ -367,40 +480,121 @@ impl Seen {
         Rect::from_corners(at, at + size)
     }
 
-    /// `None` from an eye that what the words are about lies behind.
+    /// With the sizes of the plate that is `pointed` at. `None` until the `size` of every word of the hit itself is known,
+    /// or from an eye that what they are about lies behind.
     fn lay(
         &self,
         figures: &Figures,
         places: &mut Places,
+        pointed: Option<usize>,
         size: impl Fn(Word) -> Option<Vec2>,
     ) -> Option<Laid> {
         let angle = match &figures.angle {
             Some(met) => {
-                let drawn = met.drawn(self)?;
-                let size = size(Word::Angle).expect("an angle is written");
-                Some((drawn.figure(size), drawn))
+                let drawn = met.drawn(self, page_look().angle.radius_px.0.0)?;
+                let point = Rect::from_center_size(drawn.corner, size(Word::Point)?);
+                let stand = [
+                    (Word::Angle, drawn.figure(size(Word::Angle)?)),
+                    (Word::Normal, drawn.past_top(size(Word::Normal)?)),
+                    (Word::Point, point),
+                ];
+                Some((stand, drawn))
             }
             None => None,
         };
-        let card = size(Word::Card).expect("a card is written");
-        let (card, leader) = self.card(figures, places, card, angle.as_ref())?;
-        let mut lines = vec![leader];
+        let (card, leader) = self.card(figures, places, size(Word::Card)?, angle.as_ref())?;
+        let (mut words, mut lines) = (vec![(Word::Card, card.min)], vec![leader]);
         let mut names: Vec<Rect> = Vec::new();
         for (nth, name) in figures.names.iter().enumerate() {
-            let size = size(Word::Name(nth)).expect("each name is written");
+            let size = size(Word::Name(nth))?;
             let (at, over) = (self.at(name.at)?, page_look().names.over_px.0.0);
             let stands = self.held(at - Vec2::new(0.5 * size.x, size.y + over), size);
             let stands = self.apart(stands, card, &names);
             lines.push((Vec2::new(stands.center().x, stands.max.y), at));
+            words.push((Word::Name(nth), stands.min));
             names.push(stands);
         }
-        lines.extend(angle.iter().flat_map(|(_, drawn)| drawn.lines()));
+        let mut busy = Vec::new();
+        if let Some((stand, drawn)) = &angle {
+            words.extend(stand.map(|(word, stands)| (word, stands.min)));
+            lines.extend(drawn.lines());
+            busy.extend(drawn.points());
+            busy.extend(stand.iter().flat_map(|(_, stands)| corners(*stands)));
+        }
+        let plate = pointed.map(|nth| &figures.plates[nth]);
+        let sizes = plate.and_then(|plate| self.sizes(figures, plate, size));
+        for (word, stands) in sizes.iter().flat_map(|sizes| &sizes.words) {
+            words.push((*word, stands.min));
+            busy.extend(corners(*stands));
+        }
+        for &(from, to) in sizes.iter().flat_map(|sizes| &sizes.lines) {
+            lines.push((from, to));
+            busy.extend([from, from.midpoint(to), to]);
+        }
         Some(Laid {
-            card: card.min,
-            names: names.iter().map(|name| name.min).collect(),
-            angle: angle.map(|(figure, _)| figure.min),
+            words,
             lines,
+            card,
+            drawn: busy,
         })
+    }
+
+    /// How thick `plate` is, square to its face, beside the round's way along that face, whichever way along it is seen
+    /// best; and unless the round came off it, the angle it came at, and how much of the plate lay on its way, on that
+    /// way itself. Each figure stands on its own side.
+    fn sizes(
+        &self,
+        figures: &Figures,
+        plate: &Met,
+        size: impl Fn(Word) -> Option<Vec2>,
+    ) -> Option<Drawing> {
+        /// Resolution, UI pixels: a way is seen by so much of it.
+        const SPAN: f32 = 60.0;
+        let look = &page_look().sizes;
+        let Angle { at, normal, back } = plate.angle;
+        let px = self.eye.px_at(at, self.size)?.recip();
+        let corner = self.at(at)?;
+        let goes = self.at(at - back * SPAN * px)? - corner;
+        let side = plate.angle.side();
+        let is_off = figures.angle.is_some();
+        // Along the face, in the plane of the angle or square to it.
+        let across = normal.cross(side);
+        let seen = |way: Vec3| {
+            Some(
+                (self.at(at + way * SPAN * px)? - corner)
+                    .perp_dot(goes)
+                    .abs(),
+            )
+        };
+        let along = if is_off || seen(side)? >= seen(across)? {
+            side
+        } else {
+            across
+        };
+        let out = (self.at(at + along * SPAN * px)? - corner).normalize_or(Vec2::X);
+        let mut drawing = Drawing::default();
+        let half = 0.5 * figures.round.calibre;
+        let aside = at + along * (half + look.aside_px.0.0 * px);
+        let thick = (self.at(aside)?, self.at(aside - normal * plate.thick)?);
+        drawing.size(Word::Thick, thick, out, size(Word::Thick)?);
+        if is_off {
+            return Some(drawing);
+        }
+        let line = (corner, self.at(at - back * plate.line)?);
+        drawing.size(Word::Line, line, -out, size(Word::Line)?);
+        let foot = half.max(look.foot_px.0.0 * px) * side;
+        drawing
+            .lines
+            .push((self.at(at - foot)?, self.at(at + foot)?));
+        let past = figures
+            .round
+            .base
+            .map_or(0.0, |base| base.distance(at) / px + look.past_round_px.0.0);
+        let angle = plate.angle.drawn(self, past.max(look.radius_px.0.0))?;
+        drawing.lines.extend(angle.lines());
+        let stands = angle.figure(size(Word::Angle)?);
+        drawing.words.push((Word::Angle, stands));
+        Some(drawing)
     }
 
     /// `name` where it meets neither the card nor one of `others`: past them, up or down.
@@ -434,7 +628,7 @@ impl Seen {
         figures: &Figures,
         places: &mut Places,
         size: Vec2,
-        angle: Option<&(Rect, Drawn)>,
+        angle: Option<&([(Word, Rect); 3], Drawn)>,
     ) -> Option<(Rect, (Vec2, Vec2))> {
         /// Resolution, metres: so much of the round's way to the plate is kept in sight, and told by so many points.
         const WAY: (f32, usize) = (0.6, 16);
@@ -453,15 +647,9 @@ impl Seen {
             (0..=points).map(move |nth| from.lerp(to, nth as f32 / points as f32))
         };
         let mut busy: Vec<Vec2> = along(came, at, WAY.1).collect();
-        if let Some((figure, drawn)) = angle {
+        if let Some((stand, drawn)) = angle {
             busy.extend(drawn.points());
-            let (low, high) = (figure.min, figure.max);
-            busy.extend([
-                low,
-                high,
-                Vec2::new(low.x, high.y),
-                Vec2::new(high.x, low.y),
-            ]);
+            busy.extend(stand.iter().flat_map(|(_, stands)| corners(*stands)));
         }
         let off = look.off_px.0.0;
         let (left, right) = (about.x - off.x - size.x, about.x + off.x);
@@ -502,6 +690,47 @@ impl Seen {
     }
 }
 
+fn corners(of: Rect) -> [Vec2; 4] {
+    let (low, high) = (of.min, of.max);
+    [
+        low,
+        high,
+        Vec2::new(low.x, high.y),
+        Vec2::new(high.x, low.y),
+    ]
+}
+
+/// The sizes of a plate as they are seen.
+#[derive(Default)]
+struct Drawing {
+    words: Vec<(Word, Rect)>,
+    lines: Vec<(Vec2, Vec2)>,
+}
+
+impl Drawing {
+    /// A line from end to end with a tick at each, and its figure of this `size` to its side, `out` being a unit.
+    fn size(&mut self, word: Word, (from, to): (Vec2, Vec2), out: Vec2, size: Vec2) {
+        let look = &page_look().sizes;
+        let tick = (to - from).normalize_or(Vec2::Y).perp() * look.tick_px.0.0;
+        self.lines.push((from, to));
+        self.lines
+            .extend([from, to].map(|end| (end - tick, end + tick)));
+        let Vec2 {
+            x: level,
+            y: upright,
+        } = look.off_px.0.0;
+        let off = upright.lerp(level, out.x.abs());
+        let stands = Rect::from_center_size(from.midpoint(to) + out * off, size);
+        self.words.push((word, stands));
+    }
+}
+
+impl Met {
+    /// How many lines draw one size of a plate; and all there are of it ([`Seen::sizes`]).
+    const ONE_SIZE: usize = 3;
+    const LINES: usize = 2 * Self::ONE_SIZE + 1 + Angle::LINES;
+}
+
 /// An angle as it is seen: its corner, the end of the plate's perpendicular, its arc from that to the round's way, and
 /// the sign of a right angle between that and the plate.
 struct Drawn {
@@ -515,16 +744,27 @@ impl Angle {
     /// How many lines draw one.
     const LINES: usize = 1 + LEGS + 2;
 
-    /// It lies in its own plane in the tank's space, and so turns with the tank.
-    fn drawn(&self, seen: &Seen) -> Option<Drawn> {
+    pub(super) fn says(&self) -> String {
+        format!("{:.0}°", self.radians().to_degrees())
+    }
+
+    /// The unit way along the face on the side the round came from; any of them for one that came square on.
+    pub(super) fn side(&self) -> Vec3 {
+        (self.back - self.normal * self.back.dot(self.normal))
+            .try_normalize()
+            .unwrap_or_else(|| self.normal.any_orthonormal_vector())
+    }
+
+    /// Its arc `radius` UI pixels from its corner. It lies in its own plane in the tank's space, and so turns with the
+    /// tank.
+    fn drawn(&self, seen: &Seen, radius: f32) -> Option<Drawn> {
         let look = &page_look().angle;
         let px = seen.eye.px_at(self.at, seen.size)?.recip();
-        let side = (self.back - self.normal * self.back.dot(self.normal)).normalize();
+        let side = self.side();
         let on = |turn: f32, px_off: f32| {
             let way = self.normal * turn.cos() + side * turn.sin();
             seen.at(self.at + way * px_off * px)
         };
-        let radius = look.radius_px.0.0;
         let square = look.square_px.0.0;
         let mut arc = [Vec2::ZERO; LEGS + 1];
         for (nth, at) in arc.iter_mut().enumerate() {
@@ -576,18 +816,27 @@ impl Drawn {
         crossed.count() % 2 == 1
     }
 
+    /// Where the name of the line that stands on the plate does, of this `size`.
+    fn past_top(&self, size: Vec2) -> Rect {
+        let out = (self.top - self.corner).normalize_or(Vec2::NEG_Y);
+        let off = (0.5 * size).dot(out.abs()) + page_look().angle.normal_off_px.0.0;
+        Rect::from_center_size(self.top + out * off, size)
+    }
+
     /// Where its number of this `size` stands: past the middle of the arc, as far out as leaves arc and arms free.
     fn figure(&self, size: Vec2) -> Rect {
         /// Resolution, UI pixels: the steps it is tried in, and how far it goes at most: from an eye in its plane the arc
         /// is a line, and no place is free.
         const STEP: f32 = 6.0;
         const FAR: f32 = 260.0;
+        /// Resolution, UI pixels: the arc is known by its points, and a figure so far off them is off the lines between.
+        const CLEAR: f32 = 8.0;
         let middle = self.arc[LEGS / 2] - self.corner;
         let (out, long) = (middle.normalize_or(Vec2::NEG_Y), middle.length());
         let mut off = page_look().angle.off_px.0.0;
         loop {
             let stands = Rect::from_center_size(self.corner + out * (long + off), size);
-            if off > FAR || !self.points().any(|at| stands.contains(at)) {
+            if off > FAR || !self.points().any(|at| stands.inflate(CLEAR).contains(at)) {
                 return stands;
             }
             off += STEP;
@@ -624,7 +873,7 @@ mod tests {
             let Way::Angle { turn, normal, .. } = plan.way else {
                 panic!("{stem}: a bounce without its angle");
             };
-            let figures = Figures::of(kind, report, plan, false);
+            let figures = Figures::of(kind, report, plan, &[], false);
             let met = figures.angle.as_ref().expect("a bounce has its angle");
             assert!(plan.line.at(turn).distance(met.at) < 1e-4, "{stem}");
             let of_plate = bodies::of(kind, &report.stance);
@@ -646,7 +895,8 @@ mod tests {
                 eye: told.eyes.close,
                 size,
             };
-            let drawn = met.drawn(&seen).unwrap();
+            let radius = page_look().angle.radius_px.0.0;
+            let drawn = met.drawn(&seen, radius).unwrap();
             let (at, way) = (
                 seen.at(met.at).unwrap(),
                 seen.at(met.at - came * 0.1).unwrap(),
@@ -654,10 +904,7 @@ mod tests {
             assert!(drawn.corner.distance(at) < 0.1, "{stem}");
             let arm = drawn.arc[LEGS] - drawn.corner;
             assert!(arm.angle_to(way - at).abs() < 2e-2, "{stem}");
-            assert!(
-                arm.length() > 0.5 * page_look().angle.radius_px.0.0,
-                "{stem}: seen from its edge"
-            );
+            assert!(arm.length() > 0.5 * radius, "{stem}: seen from its edge");
         }
         assert!(!ON_PAGE.is_empty(), "a recorded round bounced");
     }
