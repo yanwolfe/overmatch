@@ -1,0 +1,81 @@
+{
+ "side": "client",
+ "scene": "street",
+ "plays": "b11b87857",
+ "machine": "Apple M1 (Virtual)",
+ "base": "eaec5ee65",
+ "head": "8c49cda65",
+ "at": "2027-01-02T07:37Z",
+ "titles": [
+  "Merge the holes shells leave in walls: small in front, wide behind, brick by brick, and the next shell flies through (#637, #602)",
+  "Merge a launched turret that takes its colliders along, and counts pooled over the same scene (#654, #633)",
+  "Merge bricks that come loose: a wall breaks into bricks, clumps and half-size pieces that burst out, tumble and lie (#431, #650)",
+  "Merge a server that composes no render poses: a battle step costs almost a third less than before the mends (#654)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 39.561375000000005,
+    "Slowest 1 %": 485.263667,
+    "Mean": 53.3622808325,
+    "CPU": 81.62499999999999,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 42.411542000000004,
+    "Slowest 1 %": 652.023959,
+    "Mean": 61.783964642297654,
+    "CPU": 82.37597911227151,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 42.862833,
+    "Slowest 1 %": 234.45670800000002,
+    "Mean": 54.8164477279597,
+    "CPU": 81.46095717884127,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 37.331,
+    "Slowest 1 %": 372.327833,
+    "Mean": 50.4823196745283,
+    "CPU": 76.29716981132074,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 42.126375,
+    "Slowest 1 %": 313.059833,
+    "Mean": 53.430891665853665,
+    "CPU": 78.56097560975611,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 41.756625,
+    "Slowest 1 %": 437.516167,
+    "Mean": 56.23807734986946,
+    "CPU": 84.69973890339423,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   }
+  ]
+ }
+}

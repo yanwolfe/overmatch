@@ -1,0 +1,81 @@
+{
+ "side": "client",
+ "scene": "street",
+ "plays": "b11b87857",
+ "machine": "Apple M1 (Virtual)",
+ "base": "1c4d2ca51",
+ "head": "f91fbd508",
+ "at": "2027-01-02T00:21Z",
+ "titles": [
+  "Release 27.1.1",
+  "The outside camera comes in to the commander's eyes, and goes back out at once (#643)",
+  "Merge the sound of a shell's burst: louder by its filler, later by its distance, bare or behind steel (#634)",
+  "Merge the rounds' own models: in flight, in the racks, in the breech and in the picture of a hit (#646)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 34.147791,
+    "Slowest 1 %": 397.861875,
+    "Mean": 43.281601937373736,
+    "CPU": 69.0909090909091,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 48.988042,
+    "Slowest 1 %": 235.762541,
+    "Mean": 58.32651593540052,
+    "CPU": 84.49612403100777,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 44.571917,
+    "Slowest 1 %": 157.88679199999999,
+    "Mean": 51.3116764905149,
+    "CPU": 97.75067750677505,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 33.874666,
+    "Slowest 1 %": 458.065042,
+    "Mean": 50.95404638043478,
+    "CPU": 76.91304347826089,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 41.781959,
+    "Slowest 1 %": 215.093583,
+    "Mean": 49.47575316492147,
+    "CPU": 89.42408376963351,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 39.812667000000005,
+    "Slowest 1 %": 152.576625,
+    "Mean": 46.747657578616355,
+    "CPU": 77.00209643605868,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   }
+  ]
+ }
+}

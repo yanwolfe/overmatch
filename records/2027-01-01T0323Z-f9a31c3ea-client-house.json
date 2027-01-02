@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f3eca1d79",
+ "head": "f9a31c3ea",
+ "at": "2027-01-01T03:23Z",
+ "titles": [
+  "Merge Carry: a standing construction is asked whether its joints can hold it (#637)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 50.935541,
+    "Slowest 1 %": 158.24525,
+    "Mean": 57.12917493606871,
+    "CPU": 77.90229885057471,
+    "Draws": 236.5,
+    "Shadow draws": 456.3333333333333,
+    "Triangles": 432433.0,
+    "Shadow triangles": 740332.0
+   },
+   {
+    "Median": 39.952875,
+    "Slowest 1 %": 203.01529200000002,
+    "Mean": 51.5518769296741,
+    "CPU": 65.89301121656601,
+    "Draws": 236.92307692307693,
+    "Shadow draws": 460.38461538461536,
+    "Triangles": 430463.23076923075,
+    "Shadow triangles": 740961.5384615385
+   },
+   {
+    "Median": 55.557583,
+    "Slowest 1 %": 206.627333,
+    "Mean": 64.66444110311492,
+    "CPU": 85.67066521264995,
+    "Draws": 231.83333333333334,
+    "Shadow draws": 447.0833333333333,
+    "Triangles": 430560.8333333333,
+    "Shadow triangles": 732693.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 52.1625,
+    "Slowest 1 %": 178.938667,
+    "Mean": 59.048567898522165,
+    "CPU": 80.04032258064515,
+    "Draws": 218.53846153846155,
+    "Shadow draws": 450.9230769230769,
+    "Triangles": 414399.53846153844,
+    "Shadow triangles": 733044.9230769231
+   },
+   {
+    "Median": 50.295333,
+    "Slowest 1 %": 214.99974999999998,
+    "Mean": 61.32661556557377,
+    "CPU": 82.53347064881564,
+    "Draws": 233.91666666666666,
+    "Shadow draws": 452.0833333333333,
+    "Triangles": 428442.1666666667,
+    "Shadow triangles": 730300.3333333334
+   },
+   {
+    "Median": 42.779667,
+    "Slowest 1 %": 182.08783300000002,
+    "Mean": 52.801155066079296,
+    "CPU": 71.29233511586455,
+    "Draws": 236.84615384615384,
+    "Shadow draws": 460.38461538461536,
+    "Triangles": 435591.8461538461,
+    "Shadow triangles": 748602.6153846154
+   }
+  ]
+ }
+}

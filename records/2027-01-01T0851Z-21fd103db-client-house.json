@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f9a31c3ea",
+ "head": "21fd103db",
+ "at": "2027-01-01T08:51Z",
+ "titles": [
+  "Merge the held X view and an outside camera that keeps the tank in sight (#643, #645)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 52.936499999999995,
+    "Slowest 1 %": 208.823916,
+    "Mean": 60.58514222076613,
+    "CPU": 84.77017364657816,
+    "Draws": 232.07692307692307,
+    "Shadow draws": 450.38461538461536,
+    "Triangles": 424882.6153846154,
+    "Shadow triangles": 729709.8461538461
+   },
+   {
+    "Median": 61.9835,
+    "Slowest 1 %": 186.852958,
+    "Mean": 66.74946254666666,
+    "CPU": 91.41242937853109,
+    "Draws": 234.30769230769232,
+    "Shadow draws": 454.6923076923077,
+    "Triangles": 426996.6153846154,
+    "Shadow triangles": 732656.6153846154
+   },
+   {
+    "Median": 56.533874999999995,
+    "Slowest 1 %": 166.040916,
+    "Mean": 61.11511676883911,
+    "CPU": 83.49794238683126,
+    "Draws": 238.16666666666666,
+    "Shadow draws": 459.8333333333333,
+    "Triangles": 435479.6666666667,
+    "Shadow triangles": 745114.5
+   }
+  ],
+  "head": [
+   {
+    "Median": 51.107166,
+    "Slowest 1 %": 187.281792,
+    "Mean": 59.71417035621891,
+    "CPU": 83.85699899295066,
+    "Draws": 209.92307692307693,
+    "Shadow draws": 451.0,
+    "Triangles": 402944.46153846156,
+    "Shadow triangles": 733041.0769230769
+   },
+   {
+    "Median": 44.303333,
+    "Slowest 1 %": 161.7025,
+    "Mean": 52.22084880819529,
+    "CPU": 71.16504854368931,
+    "Draws": 229.25,
+    "Shadow draws": 477.1666666666667,
+    "Triangles": 414056.1666666667,
+    "Shadow triangles": 738810.3333333334
+   },
+   {
+    "Median": 55.473875,
+    "Slowest 1 %": 191.009875,
+    "Mean": 61.72149755406797,
+    "CPU": 81.20867768595042,
+    "Draws": 217.30769230769232,
+    "Shadow draws": 447.38461538461536,
+    "Triangles": 417981.07692307694,
+    "Shadow triangles": 737996.1538461539
+   }
+  ]
+ }
+}

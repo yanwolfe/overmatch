@@ -1,0 +1,75 @@
+{
+ "side": "client",
+ "scene": "street",
+ "plays": "b11b87857",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f91fbd508",
+ "head": "eaec5ee65",
+ "at": "2027-01-02T05:51Z",
+ "titles": [
+  "Merge what every landing costs, measured after it, and a cheaper tick: the ground asks fewer corners, a belt fewer triangles (#633, #654)",
+  "Merge the houses' looks: no two side by side wear the same lime, roof, paint and shutters, and the hedges read as twigs (#547)",
+  "Merge the corner picture of a hit: the tank cut in half with the damage model inside, the round among the parts (#645)",
+  "A convex solid is read within its bounds, so a line past them meets its entry"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 35.856083,
+    "Slowest 1 %": 454.60499999999996,
+    "Mean": 49.134383297593,
+    "CPU": 74.22319474835886,
+    "Draws": 301.0,
+    "Shadow draws": 511.0
+   },
+   {
+    "Median": 39.708458,
+    "Slowest 1 %": 495.17499999999995,
+    "Mean": 54.009052334928235,
+    "CPU": 80.21531100478467,
+    "Draws": 301.0,
+    "Shadow draws": 511.0
+   },
+   {
+    "Median": 37.537708,
+    "Slowest 1 %": 206.723958,
+    "Mean": 43.64669324279835,
+    "CPU": 74.36213991769546,
+    "Draws": 301.0,
+    "Shadow draws": 511.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 38.695875,
+    "Slowest 1 %": 260.18995900000004,
+    "Mean": 51.34723806818182,
+    "CPU": 75.59090909090911,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 37.941207999999996,
+    "Slowest 1 %": 259.27774999999997,
+    "Mean": 48.43495005910166,
+    "CPU": 81.9858156028369,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   },
+   {
+    "Median": 38.653917,
+    "Slowest 1 %": 314.658875,
+    "Mean": 49.32094453463204,
+    "CPU": 76.36363636363635,
+    "Draws": 302.0,
+    "Shadow draws": 512.0,
+    "Triangles": 825354.0,
+    "Shadow triangles": 954645.0
+   }
+  ]
+ }
+}

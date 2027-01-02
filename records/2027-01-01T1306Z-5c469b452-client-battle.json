@@ -1,0 +1,38 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "1acd01577",
+ "machine": "Apple M1 (Virtual)",
+ "base": "cb2a7f8a8",
+ "head": "5c469b452",
+ "at": "2027-01-01T13:06Z",
+ "titles": [
+  "Merge the valley: the game plays in Hreblyn, and the old map leaves (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 192.13470866666668,
+    "Slowest 1 %": 1617.5300553333334,
+    "Mean": 258.89162401879156,
+    "CPU": 298.2003414882773,
+    "Draws": 635.25,
+    "Shadow draws": 1275.875,
+    "Triangles": 4209181.666666667,
+    "Shadow triangles": 2570293.1666666665
+   }
+  ],
+  "head": [
+   {
+    "Median": 232.82711133333336,
+    "Slowest 1 %": 1650.40775,
+    "Mean": 304.2418674972064,
+    "CPU": 351.8229998697934,
+    "Draws": 629.2222222222222,
+    "Shadow draws": 1249.9259259259259,
+    "Triangles": 3971757.444444444,
+    "Shadow triangles": 2179072.3703703703
+   }
+  ]
+ }
+}

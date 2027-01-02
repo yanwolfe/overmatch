@@ -1,0 +1,81 @@
+{
+ "side": "server",
+ "scene": "battle",
+ "plays": "1f3ee7690",
+ "machine": "Intel(R) Xeon(R) 6975P-C",
+ "base": "1c4d2ca51",
+ "head": "f91fbd508",
+ "at": "2027-01-02T00:21Z",
+ "titles": [
+  "Release 27.1.1",
+  "The outside camera comes in to the commander's eyes, and goes back out at once (#643)",
+  "Merge the sound of a shell's burst: louder by its filler, later by its distance, bare or behind steel (#634)",
+  "Merge the rounds' own models: in flight, in the racks, in the breech and in the picture of a hit (#646)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 18.268527,
+    "Slowest 1 %": 35.998180999999995,
+    "Mean": 18.16392805909091,
+    "Awake pieces": 4.776704545454545,
+    "Contact points": 295.26704545454544,
+    "Bytes/s per client": 54044.79369341192,
+    "Instructions, M": 233.95340298459578,
+    "CPU": 28.939416803735206
+   },
+   {
+    "Median": 16.875970000000002,
+    "Slowest 1 %": 33.28536700000001,
+    "Mean": 17.025407701136363,
+    "Awake pieces": 8.809659090909092,
+    "Contact points": 235.05113636363637,
+    "Bytes/s per client": 59550.10385526297,
+    "Instructions, M": 218.33648453759892,
+    "CPU": 27.9946826219048
+   },
+   {
+    "Median": 13.721502000000001,
+    "Slowest 1 %": 29.82712,
+    "Mean": 15.04165436931818,
+    "Awake pieces": 4.030681818181818,
+    "Contact points": 148.92045454545453,
+    "Bytes/s per client": 51248.184070894444,
+    "Instructions, M": 208.7627620276853,
+    "CPU": 23.556766293577713
+   }
+  ],
+  "head": [
+   {
+    "Median": 21.110185,
+    "Slowest 1 %": 43.949877,
+    "Mean": 23.008119977181977,
+    "Awake pieces": 15.083856246434683,
+    "Contact points": 541.312606959498,
+    "Bytes/s per client": 66216.25747190093,
+    "Instructions, M": 351.146807416642,
+    "CPU": 32.068347337978445
+   },
+   {
+    "Median": 16.821048,
+    "Slowest 1 %": 35.99854,
+    "Mean": 17.184040155681817,
+    "Awake pieces": 4.164204545454545,
+    "Contact points": 248.58693181818182,
+    "Bytes/s per client": 54529.47742475036,
+    "Instructions, M": 237.95184417497236,
+    "CPU": 27.61222085467415
+   },
+   {
+    "Median": 15.064224,
+    "Slowest 1 %": 31.208222000000003,
+    "Mean": 16.234298470454547,
+    "Awake pieces": 0.4693181818181818,
+    "Contact points": 114.35056818181818,
+    "Bytes/s per client": 48566.830016024185,
+    "Instructions, M": 225.9980198901139,
+    "CPU": 25.85663052009009
+   }
+  ]
+ }
+}

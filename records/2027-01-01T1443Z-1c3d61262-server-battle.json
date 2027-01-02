@@ -1,0 +1,72 @@
+{
+ "side": "server",
+ "scene": "battle",
+ "plays": "1f3ee7690",
+ "machine": "AMD EPYC 7763 64-Core Processor",
+ "base": "5c469b452",
+ "head": "1c3d61262",
+ "at": "2027-01-01T14:43Z",
+ "titles": [
+  "Merge the mends on crushed rubble: pours end at a brink, tanks spawn over it, loose pieces ride on decks (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 21.648190000000003,
+    "Slowest 1 %": 41.69927,
+    "Mean": 22.11503629846504,
+    "Awake pieces": 0.0,
+    "Contact points": 120.34508243320069,
+    "Bytes/s per client": 53426.7545322695,
+    "CPU": 35.675463483903
+   },
+   {
+    "Median": 24.751307,
+    "Slowest 1 %": 42.762618,
+    "Mean": 24.78092602816092,
+    "Awake pieces": 0.0,
+    "Contact points": 144.00977011494254,
+    "Bytes/s per client": 51054.1614877392,
+    "CPU": 41.16783237817995
+   },
+   {
+    "Median": 25.05829,
+    "Slowest 1 %": 45.856328999999995,
+    "Mean": 25.17528756910569,
+    "Awake pieces": 0.0,
+    "Contact points": 136.58130081300814,
+    "Bytes/s per client": 50611.066523530724,
+    "CPU": 40.438801895420355
+   }
+  ],
+  "head": [
+   {
+    "Median": 23.293482,
+    "Slowest 1 %": 42.345379,
+    "Mean": 23.64342237215909,
+    "Awake pieces": 0.0,
+    "Contact points": 108.76875,
+    "Bytes/s per client": 49381.668226055386,
+    "CPU": 38.21462972969773
+   },
+   {
+    "Median": 23.34838,
+    "Slowest 1 %": 40.110974,
+    "Mean": 24.180428590778096,
+    "Awake pieces": 0.0,
+    "Contact points": 120.37982708933717,
+    "Bytes/s per client": 50229.94824350309,
+    "CPU": 39.32919601348626
+   },
+   {
+    "Median": 25.467108,
+    "Slowest 1 %": 48.231372,
+    "Mean": 25.60467934734384,
+    "Awake pieces": 0.0,
+    "Contact points": 195.8120256859311,
+    "Bytes/s per client": 49020.30813852645,
+    "CPU": 40.99744355292636
+   }
+  ]
+ }
+}

@@ -1,0 +1,38 @@
+{
+ "side": "client",
+ "scene": "street",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "21fd103db",
+ "head": "cb2a7f8a8",
+ "at": "2027-01-01T10:22Z",
+ "titles": [
+  "Merge crushed rubble that breaks under a tank and carries it (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 37.203708,
+    "Slowest 1 %": 206.87890333333334,
+    "Mean": 46.253357758845574,
+    "CPU": 61.65008045571267,
+    "Draws": 230.0,
+    "Shadow draws": 420.0,
+    "Triangles": 830412.0,
+    "Shadow triangles": 712128.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 39.378153,
+    "Slowest 1 %": 204.33193033333336,
+    "Mean": 45.80510084571005,
+    "CPU": 66.2742149524429,
+    "Draws": 230.0,
+    "Shadow draws": 420.0,
+    "Triangles": 830412.0,
+    "Shadow triangles": 712128.0
+   }
+  ]
+ }
+}

@@ -1,0 +1,78 @@
+{
+ "side": "server",
+ "scene": "rest",
+ "plays": "a2cfc7e7d",
+ "machine": "Intel(R) Xeon(R) 6975P-C",
+ "base": "1c3d61262",
+ "head": "1c4d2ca51",
+ "at": "2027-01-01T20:59Z",
+ "titles": [
+  "Merge the fuller village: farms with yards, lanes, hedges and wires, by a density each region has (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 2.650343,
+    "Slowest 1 %": 4.679526,
+    "Mean": 2.800126270833333,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23981.29717085314,
+    "Instructions, M": 62.59774656203943,
+    "CPU": 6.272352612717861
+   },
+   {
+    "Median": 2.680763,
+    "Slowest 1 %": 4.713381,
+    "Mean": 2.82231245,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23981.43784448845,
+    "Instructions, M": 62.968963015888505,
+    "CPU": 6.364096859573953
+   },
+   {
+    "Median": 2.502453,
+    "Slowest 1 %": 4.206639,
+    "Mean": 2.5998144375,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23981.412743818215,
+    "Instructions, M": 65.65913656210607,
+    "CPU": 5.754582454445297
+   }
+  ],
+  "head": [
+   {
+    "Median": 2.866662,
+    "Slowest 1 %": 5.0717229999999995,
+    "Mean": 3.0419558527777775,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23981.317281234707,
+    "Instructions, M": 73.36055438455517,
+    "CPU": 6.551992697611422
+   },
+   {
+    "Median": 2.629558,
+    "Slowest 1 %": 5.230515,
+    "Mean": 2.801893071527778,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23980.89870506825,
+    "Instructions, M": 68.0538321255981,
+    "CPU": 5.843623671831037
+   },
+   {
+    "Median": 2.733123,
+    "Slowest 1 %": 4.533930000000001,
+    "Mean": 2.8559413243055554,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23983.081435552027,
+    "Instructions, M": 68.18436113958204,
+    "CPU": 6.2848285540903435
+   }
+  ]
+ }
+}

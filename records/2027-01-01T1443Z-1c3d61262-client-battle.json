@@ -1,0 +1,38 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "1acd01577",
+ "machine": "Apple M1 (Virtual)",
+ "base": "5c469b452",
+ "head": "1c3d61262",
+ "at": "2027-01-01T14:43Z",
+ "titles": [
+  "Merge the mends on crushed rubble: pours end at a brink, tanks spawn over it, loose pieces ride on decks (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 323.8170553333333,
+    "Slowest 1 %": 1863.7739306666665,
+    "Mean": 440.8270382816689,
+    "CPU": 564.4255510571303,
+    "Draws": 628.125,
+    "Shadow draws": 1382.875,
+    "Triangles": 3957104.0833333335,
+    "Shadow triangles": 2255762.0416666665
+   }
+  ],
+  "head": [
+   {
+    "Median": 284.37320833333337,
+    "Slowest 1 %": 2119.625194333333,
+    "Mean": 427.41855283009505,
+    "CPU": 501.82442067736173,
+    "Draws": 628.3703703703703,
+    "Shadow draws": 1301.2222222222222,
+    "Triangles": 3965551.2592592593,
+    "Shadow triangles": 2174099.851851852
+   }
+  ]
+ }
+}

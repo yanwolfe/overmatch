@@ -1,0 +1,72 @@
+{
+ "side": "server",
+ "scene": "moving",
+ "plays": "before",
+ "machine": "AMD EPYC 7763 64-Core Processor",
+ "base": "f3eca1d79",
+ "head": "f9a31c3ea",
+ "at": "2027-01-01T03:23Z",
+ "titles": [
+  "Merge Carry: a standing construction is asked whether its joints can hold it (#637)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 10.066047000000001,
+    "Slowest 1 %": 19.747849000000002,
+    "Mean": 10.906526074431818,
+    "Awake pieces": 0.0,
+    "Contact points": 4.161363636363636,
+    "Bytes/s per client": 59996.708186429474,
+    "CPU": 18.470857502621925
+   },
+   {
+    "Median": 10.051028999999998,
+    "Slowest 1 %": 19.31463,
+    "Mean": 10.946959867613637,
+    "Awake pieces": 0.0,
+    "Contact points": 4.058522727272727,
+    "Bytes/s per client": 60018.91173543688,
+    "CPU": 17.9037801261173
+   },
+   {
+    "Median": 10.048703000000001,
+    "Slowest 1 %": 21.455736999999996,
+    "Mean": 10.911184694886364,
+    "Awake pieces": 0.0,
+    "Contact points": 4.154545454545454,
+    "Bytes/s per client": 60004.15485695399,
+    "CPU": 18.416061331832882
+   }
+  ],
+  "head": [
+   {
+    "Median": 10.009249,
+    "Slowest 1 %": 20.803901,
+    "Mean": 10.905963914204547,
+    "Awake pieces": 0.0,
+    "Contact points": 4.161363636363636,
+    "Bytes/s per client": 60007.091506754376,
+    "CPU": 18.168441836430727
+   },
+   {
+    "Median": 9.970139,
+    "Slowest 1 %": 18.236629,
+    "Mean": 10.79766722784091,
+    "Awake pieces": 0.0,
+    "Contact points": 4.058522727272727,
+    "Bytes/s per client": 60015.249260125755,
+    "CPU": 18.343170034025153
+   },
+   {
+    "Median": 10.112953,
+    "Slowest 1 %": 18.450871,
+    "Mean": 10.951732289772727,
+    "Awake pieces": 0.0,
+    "Contact points": 4.057954545454545,
+    "Bytes/s per client": 60019.52340090233,
+    "CPU": 18.48350796809334
+   }
+  ]
+ }
+}

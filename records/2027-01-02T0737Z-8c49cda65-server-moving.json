@@ -1,0 +1,75 @@
+{
+ "side": "server",
+ "scene": "moving",
+ "plays": "030d1de3e",
+ "machine": "AMD EPYC 7763 64-Core Processor",
+ "base": "eaec5ee65",
+ "head": "8c49cda65",
+ "at": "2027-01-02T07:37Z",
+ "titles": [
+  "Merge the holes shells leave in walls: small in front, wide behind, brick by brick, and the next shell flies through (#637, #602)",
+  "Merge a launched turret that takes its colliders along, and counts pooled over the same scene (#654, #633)",
+  "Merge bricks that come loose: a wall breaks into bricks, clumps and half-size pieces that burst out, tumble and lie (#431, #650)",
+  "Merge a server that composes no render poses: a battle step costs almost a third less than before the mends (#654)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 9.325819000000001,
+    "Slowest 1 %": 22.819413,
+    "Mean": 10.246997311363636,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5897727272727273,
+    "Bytes/s per client": 60213.460831855155,
+    "CPU": 16.74012211429304
+   },
+   {
+    "Median": 9.268609,
+    "Slowest 1 %": 22.671772,
+    "Mean": 10.154168204545453,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5170454545454546,
+    "Bytes/s per client": 60204.67794188094,
+    "CPU": 16.812359003957408
+   },
+   {
+    "Median": 9.310447,
+    "Slowest 1 %": 22.084577,
+    "Mean": 10.133646492045454,
+    "Awake pieces": 0.0,
+    "Contact points": 2.4693181818181817,
+    "Bytes/s per client": 60201.51385520924,
+    "CPU": 16.558815139103306
+   }
+  ],
+  "head": [
+   {
+    "Median": 9.365924,
+    "Slowest 1 %": 19.881897999999996,
+    "Mean": 10.227481189204545,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5897727272727273,
+    "Bytes/s per client": 60168.21508858399,
+    "CPU": 15.13817046513916
+   },
+   {
+    "Median": 9.394008,
+    "Slowest 1 %": 23.036276,
+    "Mean": 10.277158208522728,
+    "Awake pieces": 0.0,
+    "Contact points": 2.6232954545454548,
+    "Bytes/s per client": 60161.88845844237,
+    "CPU": 15.252158158135694
+   },
+   {
+    "Median": 9.369525,
+    "Slowest 1 %": 21.353183,
+    "Mean": 10.237997178409092,
+    "Awake pieces": 0.0,
+    "Contact points": 2.4693181818181817,
+    "Bytes/s per client": 60162.0349664078,
+    "CPU": 15.172470699367619
+   }
+  ]
+ }
+}

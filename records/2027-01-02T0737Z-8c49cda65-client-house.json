@@ -1,0 +1,81 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "e12069d35",
+ "machine": "Apple M1 (Virtual)",
+ "base": "eaec5ee65",
+ "head": "8c49cda65",
+ "at": "2027-01-02T07:37Z",
+ "titles": [
+  "Merge the holes shells leave in walls: small in front, wide behind, brick by brick, and the next shell flies through (#637, #602)",
+  "Merge a launched turret that takes its colliders along, and counts pooled over the same scene (#654, #633)",
+  "Merge bricks that come loose: a wall breaks into bricks, clumps and half-size pieces that burst out, tumble and lie (#431, #650)",
+  "Merge a server that composes no render poses: a battle step costs almost a third less than before the mends (#654)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 56.483958,
+    "Slowest 1 %": 244.647041,
+    "Mean": 68.27435480729761,
+    "CPU": 89.04872389791184,
+    "Draws": 314.0769230769231,
+    "Shadow draws": 574.0,
+    "Triangles": 555919.4615384615,
+    "Shadow triangles": 714329.7692307692
+   },
+   {
+    "Median": 65.519541,
+    "Slowest 1 %": 284.209,
+    "Mean": 78.5624387254902,
+    "CPU": 93.3734939759036,
+    "Draws": 352.3333333333333,
+    "Shadow draws": 651.75,
+    "Triangles": 553262.3333333334,
+    "Shadow triangles": 722441.0833333334
+   },
+   {
+    "Median": 48.231041000000005,
+    "Slowest 1 %": 215.491042,
+    "Mean": 58.10442800485909,
+    "CPU": 75.94886922320549,
+    "Draws": 306.46153846153845,
+    "Shadow draws": 557.4615384615385,
+    "Triangles": 556735.6153846154,
+    "Shadow triangles": 703502.9230769231
+   }
+  ],
+  "head": [
+   {
+    "Median": 60.791292,
+    "Slowest 1 %": 301.236625,
+    "Mean": 75.74715152477764,
+    "CPU": 85.14175257731958,
+    "Draws": 313.61538461538464,
+    "Shadow draws": 576.6153846153846,
+    "Triangles": 588838.8461538461,
+    "Shadow triangles": 769006.8461538461
+   },
+   {
+    "Median": 66.262,
+    "Slowest 1 %": 268.789833,
+    "Mean": 78.95439935092348,
+    "CPU": 97.71999999999997,
+    "Draws": 346.53846153846155,
+    "Shadow draws": 644.9230769230769,
+    "Triangles": 580421.2307692308,
+    "Shadow triangles": 772717.4615384615
+   },
+   {
+    "Median": 53.584459,
+    "Slowest 1 %": 280.745292,
+    "Mean": 67.68377501918737,
+    "CPU": 74.11899313501144,
+    "Draws": 306.46153846153845,
+    "Shadow draws": 530.6153846153846,
+    "Triangles": 592037.0769230769,
+    "Shadow triangles": 646010.7692307692
+   }
+  ]
+ }
+}

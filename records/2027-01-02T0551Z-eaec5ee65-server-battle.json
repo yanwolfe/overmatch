@@ -1,0 +1,75 @@
+{
+ "side": "server",
+ "scene": "battle",
+ "plays": "1f3ee7690",
+ "machine": "AMD EPYC 9V74 80-Core Processor",
+ "base": "f91fbd508",
+ "head": "eaec5ee65",
+ "at": "2027-01-02T05:51Z",
+ "titles": [
+  "Merge what every landing costs, measured after it, and a cheaper tick: the ground asks fewer corners, a belt fewer triangles (#633, #654)",
+  "Merge the houses' looks: no two side by side wear the same lime, roof, paint and shutters, and the hedges read as twigs (#547)",
+  "Merge the corner picture of a hit: the tank cut in half with the damage model inside, the round among the parts (#645)",
+  "A convex solid is read within its bounds, so a line past them meets its entry"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 22.664965,
+    "Slowest 1 %": 51.848331,
+    "Mean": 24.767053411242603,
+    "Awake pieces": 0.0,
+    "Contact points": 175.8153846153846,
+    "Bytes/s per client": 51440.706437922454,
+    "CPU": 33.975835637976765
+   },
+   {
+    "Median": 19.830707999999998,
+    "Slowest 1 %": 35.845362,
+    "Mean": 20.114740215831436,
+    "Awake pieces": 0.0,
+    "Contact points": 219.0871298405467,
+    "Bytes/s per client": 51917.11143050816,
+    "CPU": 32.81631777682393
+   },
+   {
+    "Median": 22.366,
+    "Slowest 1 %": 37.257442000000005,
+    "Mean": 21.754657072768616,
+    "Awake pieces": 0.01137009664582149,
+    "Contact points": 161.02899374644684,
+    "Bytes/s per client": 51993.34959097303,
+    "CPU": 35.4807944930196
+   }
+  ],
+  "head": [
+   {
+    "Median": 18.013243000000003,
+    "Slowest 1 %": 34.212016,
+    "Mean": 18.810513151704548,
+    "Awake pieces": 0.0,
+    "Contact points": 139.24204545454546,
+    "Bytes/s per client": 48896.22690901184,
+    "CPU": 23.939435161767744
+   },
+   {
+    "Median": 14.372866999999998,
+    "Slowest 1 %": 30.266240999999997,
+    "Mean": 15.273946018750001,
+    "Awake pieces": 0.0,
+    "Contact points": 154.48238636363635,
+    "Bytes/s per client": 47714.43587036544,
+    "CPU": 22.164393568286023
+   },
+   {
+    "Median": 14.693977,
+    "Slowest 1 %": 31.646871,
+    "Mean": 15.52953725625,
+    "Awake pieces": 0.0,
+    "Contact points": 96.38238636363636,
+    "Bytes/s per client": 48471.90969888258,
+    "CPU": 23.02381439096724
+   }
+  ]
+ }
+}

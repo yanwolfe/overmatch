@@ -1,0 +1,38 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f9a31c3ea",
+ "head": "21fd103db",
+ "at": "2027-01-01T08:51Z",
+ "titles": [
+  "Merge the held X view and an outside camera that keeps the tank in sight (#643, #645)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 247.36181966666666,
+    "Slowest 1 %": 1867.403028,
+    "Mean": 300.42339495939365,
+    "CPU": 368.73057865121365,
+    "Draws": 635.1481481481482,
+    "Shadow draws": 1350.9259259259259,
+    "Triangles": 4206780.740740741,
+    "Shadow triangles": 2622553.185185185
+   }
+  ],
+  "head": [
+   {
+    "Median": 248.44805566666665,
+    "Slowest 1 %": 1457.7031663333335,
+    "Mean": 294.1976318048002,
+    "CPU": 368.24764053859116,
+    "Draws": 635.1851851851852,
+    "Shadow draws": 1293.0,
+    "Triangles": 4208161.555555556,
+    "Shadow triangles": 2585659.851851852
+   }
+  ]
+ }
+}

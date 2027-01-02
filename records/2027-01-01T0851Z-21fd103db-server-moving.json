@@ -1,0 +1,72 @@
+{
+ "side": "server",
+ "scene": "moving",
+ "plays": "before",
+ "machine": "AMD EPYC 7763 64-Core Processor",
+ "base": "f9a31c3ea",
+ "head": "21fd103db",
+ "at": "2027-01-01T08:51Z",
+ "titles": [
+  "Merge the held X view and an outside camera that keeps the tank in sight (#643, #645)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 10.009249,
+    "Slowest 1 %": 20.803901,
+    "Mean": 10.905963914204547,
+    "Awake pieces": 0.0,
+    "Contact points": 4.161363636363636,
+    "Bytes/s per client": 60007.091506754376,
+    "CPU": 18.168441836430727
+   },
+   {
+    "Median": 9.970139,
+    "Slowest 1 %": 18.236629,
+    "Mean": 10.79766722784091,
+    "Awake pieces": 0.0,
+    "Contact points": 4.058522727272727,
+    "Bytes/s per client": 60015.249260125755,
+    "CPU": 18.343170034025153
+   },
+   {
+    "Median": 10.112953,
+    "Slowest 1 %": 18.450871,
+    "Mean": 10.951732289772727,
+    "Awake pieces": 0.0,
+    "Contact points": 4.057954545454545,
+    "Bytes/s per client": 60019.52340090233,
+    "CPU": 18.48350796809334
+   }
+  ],
+  "head": [
+   {
+    "Median": 10.097513000000001,
+    "Slowest 1 %": 21.736225,
+    "Mean": 11.044744719318182,
+    "Awake pieces": 0.0,
+    "Contact points": 4.056818181818182,
+    "Bytes/s per client": 60011.40025943466,
+    "CPU": 18.64712370996037
+   },
+   {
+    "Median": 10.023456,
+    "Slowest 1 %": 19.014704000000002,
+    "Mean": 10.930035070454545,
+    "Awake pieces": 0.0,
+    "Contact points": 4.142613636363636,
+    "Bytes/s per client": 60001.476955065045,
+    "CPU": 18.058824668083595
+   },
+   {
+    "Median": 10.02131,
+    "Slowest 1 %": 21.467965,
+    "Mean": 10.94428603409091,
+    "Awake pieces": 0.0,
+    "Contact points": 4.154545454545454,
+    "Bytes/s per client": 59994.08752450812,
+    "CPU": 18.383197639673988
+   }
+  ]
+ }
+}

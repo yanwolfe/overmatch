@@ -1,0 +1,78 @@
+{
+ "side": "server",
+ "scene": "moving",
+ "plays": "030d1de3e",
+ "machine": "Intel(R) Xeon(R) 6975P-C",
+ "base": "1c3d61262",
+ "head": "1c4d2ca51",
+ "at": "2027-01-01T20:59Z",
+ "titles": [
+  "Merge the fuller village: farms with yards, lanes, hedges and wires, by a density each region has (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 10.724182999999998,
+    "Slowest 1 %": 22.612503,
+    "Mean": 10.353015842613637,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5897727272727273,
+    "Bytes/s per client": 60176.441374612565,
+    "Instructions, M": 291.2938117598528,
+    "CPU": 13.617062940189333
+   },
+   {
+    "Median": 7.562141,
+    "Slowest 1 %": 13.59931,
+    "Mean": 8.096490859659092,
+    "Awake pieces": 0.0,
+    "Contact points": 2.6232954545454548,
+    "Bytes/s per client": 60206.67441956444,
+    "Instructions, M": 119.16584385762302,
+    "CPU": 14.128241950849734
+   },
+   {
+    "Median": 7.317279,
+    "Slowest 1 %": 13.247119999999999,
+    "Mean": 7.835803540340908,
+    "Awake pieces": 0.0,
+    "Contact points": 2.4693181818181817,
+    "Bytes/s per client": 60194.5638826465,
+    "Instructions, M": 119.23746486474691,
+    "CPU": 13.491706237140631
+   }
+  ],
+  "head": [
+   {
+    "Median": 11.080769,
+    "Slowest 1 %": 23.181100999999998,
+    "Mean": 10.808203032386363,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5897727272727273,
+    "Bytes/s per client": 60211.342873930225,
+    "Instructions, M": 319.77736822224057,
+    "CPU": 13.549748909146878
+   },
+   {
+    "Median": 7.7378100000000005,
+    "Slowest 1 %": 13.860401,
+    "Mean": 8.314086352272728,
+    "Awake pieces": 0.0,
+    "Contact points": 2.6232954545454548,
+    "Bytes/s per client": 60175.334358056585,
+    "Instructions, M": 121.12725553044278,
+    "CPU": 14.348035559431247
+   },
+   {
+    "Median": 7.570819999999999,
+    "Slowest 1 %": 13.133291999999999,
+    "Mean": 8.05776915625,
+    "Awake pieces": 0.0,
+    "Contact points": 2.5732954545454545,
+    "Bytes/s per client": 60160.985416863616,
+    "Instructions, M": 123.1113356925705,
+    "CPU": 13.591396104171293
+   }
+  ]
+ }
+}

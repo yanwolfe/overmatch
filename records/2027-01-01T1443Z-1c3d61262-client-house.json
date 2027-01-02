@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "e12069d35",
+ "machine": "Apple M1 (Virtual)",
+ "base": "5c469b452",
+ "head": "1c3d61262",
+ "at": "2027-01-01T14:43Z",
+ "titles": [
+  "Merge the mends on crushed rubble: pours end at a brink, tanks spawn over it, loose pieces ride on decks (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 55.187167,
+    "Slowest 1 %": 263.531542,
+    "Mean": 67.0711648006719,
+    "CPU": 75.3257142857143,
+    "Draws": 315.46153846153845,
+    "Shadow draws": 532.8461538461538,
+    "Triangles": 548953.6923076923,
+    "Shadow triangles": 560476.6153846154
+   },
+   {
+    "Median": 68.92754099999999,
+    "Slowest 1 %": 304.569042,
+    "Mean": 83.10295868055556,
+    "CPU": 99.59154929577466,
+    "Draws": 329.53846153846155,
+    "Shadow draws": 649.2307692307693,
+    "Triangles": 554016.2307692308,
+    "Shadow triangles": 668370.0769230769
+   },
+   {
+    "Median": 59.546,
+    "Slowest 1 %": 319.522083,
+    "Mean": 74.81306346317103,
+    "CPU": 87.50313676286075,
+    "Draws": 298.1666666666667,
+    "Shadow draws": 550.9166666666666,
+    "Triangles": 551366.6666666666,
+    "Shadow triangles": 633090.8333333334
+   }
+  ],
+  "head": [
+   {
+    "Median": 50.657583,
+    "Slowest 1 %": 239.98475,
+    "Mean": 64.91900298264642,
+    "CPU": 76.02860286028601,
+    "Draws": 305.0833333333333,
+    "Shadow draws": 562.6666666666666,
+    "Triangles": 549501.8333333334,
+    "Shadow triangles": 672357.75
+   },
+   {
+    "Median": 61.842875,
+    "Slowest 1 %": 268.48675,
+    "Mean": 75.70024370812183,
+    "CPU": 92.21649484536083,
+    "Draws": 333.53846153846155,
+    "Shadow draws": 639.7692307692307,
+    "Triangles": 546781.3076923077,
+    "Shadow triangles": 647815.8461538461
+   },
+   {
+    "Median": 56.939875,
+    "Slowest 1 %": 305.01050000000004,
+    "Mean": 72.96574994878048,
+    "CPU": 86.47852760736195,
+    "Draws": 300.0,
+    "Shadow draws": 514.6666666666666,
+    "Triangles": 553740.5,
+    "Shadow triangles": 559463.1666666666
+   }
+  ]
+ }
+}

@@ -1,0 +1,72 @@
+{
+ "side": "server",
+ "scene": "rest",
+ "plays": "before",
+ "machine": "AMD EPYC 7763 64-Core Processor",
+ "base": "21fd103db",
+ "head": "cb2a7f8a8",
+ "at": "2027-01-01T10:22Z",
+ "titles": [
+  "Merge crushed rubble that breaks under a tank and carries it (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 3.351658,
+    "Slowest 1 %": 4.797573000000001,
+    "Mean": 3.4774851083333336,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.62382637527,
+    "CPU": 7.963125320655673
+   },
+   {
+    "Median": 3.442457,
+    "Slowest 1 %": 4.656891,
+    "Mean": 3.5665725826388885,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.9489659252,
+    "CPU": 8.10512891671147
+   },
+   {
+    "Median": 3.525944,
+    "Slowest 1 %": 6.038512000000001,
+    "Mean": 3.663316224305556,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.44075581889,
+    "CPU": 8.420986213717125
+   }
+  ],
+  "head": [
+   {
+    "Median": 3.368467,
+    "Slowest 1 %": 4.544582,
+    "Mean": 3.4812705284722223,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.66519809678,
+    "CPU": 7.984079759864163
+   },
+   {
+    "Median": 3.3688029999999998,
+    "Slowest 1 %": 5.268452,
+    "Mean": 3.5045507305555557,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.751488468763,
+    "CPU": 7.867266994499074
+   },
+   {
+    "Median": 3.443481,
+    "Slowest 1 %": 6.286540999999999,
+    "Mean": 3.60278408125,
+    "Awake pieces": 0.0,
+    "Contact points": 0.0,
+    "Bytes/s per client": 23691.25400749258,
+    "CPU": 8.243020633486228
+   }
+  ]
+ }
+}

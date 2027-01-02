@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "e12069d35",
+ "machine": "Apple M1 (Virtual)",
+ "base": "cb2a7f8a8",
+ "head": "5c469b452",
+ "at": "2027-01-01T13:06Z",
+ "titles": [
+  "Merge the valley: the game plays in Hreblyn, and the old map leaves (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 37.013583000000004,
+    "Slowest 1 %": 154.548083,
+    "Mean": 44.45762616986706,
+    "CPU": 62.72727272727272,
+    "Draws": 252.16666666666666,
+    "Shadow draws": 524.25,
+    "Triangles": 430441.8333333333,
+    "Shadow triangles": 773105.5
+   },
+   {
+    "Median": 38.43125,
+    "Slowest 1 %": 138.27758300000002,
+    "Mean": 44.90146126741573,
+    "CPU": 58.85714285714287,
+    "Draws": 265.4166666666667,
+    "Shadow draws": 540.5,
+    "Triangles": 436538.6666666667,
+    "Shadow triangles": 774381.1666666666
+   },
+   {
+    "Median": 41.799208,
+    "Slowest 1 %": 160.32025,
+    "Mean": 49.57337946947195,
+    "CPU": 66.26576955424726,
+    "Draws": 253.41666666666666,
+    "Shadow draws": 518.9166666666666,
+    "Triangles": 424761.6666666667,
+    "Shadow triangles": 764040.5
+   }
+  ],
+  "head": [
+   {
+    "Median": 46.072165999999996,
+    "Slowest 1 %": 187.49645800000002,
+    "Mean": 55.787613189591085,
+    "CPU": 72.09615384615384,
+    "Draws": 316.75,
+    "Shadow draws": 541.4166666666666,
+    "Triangles": 562087.3333333334,
+    "Shadow triangles": 582195.5
+   },
+   {
+    "Median": 51.53525,
+    "Slowest 1 %": 219.554542,
+    "Mean": 60.841348259334005,
+    "CPU": 69.52089704383282,
+    "Draws": 353.0,
+    "Shadow draws": 620.3333333333334,
+    "Triangles": 576653.8333333334,
+    "Shadow triangles": 619367.6666666666
+   },
+   {
+    "Median": 46.913000000000004,
+    "Slowest 1 %": 214.637792,
+    "Mean": 56.0991526600939,
+    "CPU": 66.75141242937852,
+    "Draws": 303.9166666666667,
+    "Shadow draws": 558.4166666666666,
+    "Triangles": 556576.8333333334,
+    "Shadow triangles": 690693.25
+   }
+  ]
+ }
+}

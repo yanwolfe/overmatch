@@ -1,0 +1,72 @@
+{
+ "side": "server",
+ "scene": "battle",
+ "plays": "1f3ee7690",
+ "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+ "base": "cb2a7f8a8",
+ "head": "5c469b452",
+ "at": "2027-01-01T13:06Z",
+ "titles": [
+  "Merge the valley: the game plays in Hreblyn, and the old map leaves (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 19.651533999999998,
+    "Slowest 1 %": 42.180826,
+    "Mean": 20.680294609090907,
+    "Awake pieces": 0.0,
+    "Contact points": 169.56363636363636,
+    "Bytes/s per client": 52161.46599304975,
+    "CPU": 28.77865217271815
+   },
+   {
+    "Median": 22.152059,
+    "Slowest 1 %": 40.670486,
+    "Mean": 21.446596965022934,
+    "Awake pieces": 0.24426605504587157,
+    "Contact points": 192.4053899082569,
+    "Bytes/s per client": 52428.566522873305,
+    "CPU": 34.437973079166625
+   },
+   {
+    "Median": 19.280677,
+    "Slowest 1 %": 44.726057,
+    "Mean": 19.26160071510626,
+    "Awake pieces": 0.0,
+    "Contact points": 191.952326249282,
+    "Bytes/s per client": 49642.30492174358,
+    "CPU": 29.5670953090244
+   }
+  ],
+  "head": [
+   {
+    "Median": 21.29648,
+    "Slowest 1 %": 43.094704,
+    "Mean": 22.539569657191585,
+    "Awake pieces": 0.014781125639567936,
+    "Contact points": 104.560545764639,
+    "Bytes/s per client": 50413.72142729603,
+    "CPU": 31.966594653890418
+   },
+   {
+    "Median": 24.715345000000003,
+    "Slowest 1 %": 43.666176,
+    "Mean": 24.484947917572985,
+    "Awake pieces": 0.0,
+    "Contact points": 143.83743560389237,
+    "Bytes/s per client": 52337.80097190082,
+    "CPU": 40.426220060724496
+   },
+   {
+    "Median": 22.144569,
+    "Slowest 1 %": 38.567994,
+    "Mean": 22.513696940306993,
+    "Awake pieces": 0.0,
+    "Contact points": 122.65491756679931,
+    "Bytes/s per client": 49346.24631816574,
+    "CPU": 36.02012908494602
+   }
+  ]
+ }
+}

@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "21fd103db",
+ "head": "cb2a7f8a8",
+ "at": "2027-01-01T10:22Z",
+ "titles": [
+  "Merge crushed rubble that breaks under a tank and carries it (#431)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 36.844541,
+    "Slowest 1 %": 129.33087500000002,
+    "Mean": 44.05926464485294,
+    "CPU": 62.19239373601789,
+    "Draws": 219.75,
+    "Shadow draws": 451.4166666666667,
+    "Triangles": 414754.5,
+    "Shadow triangles": 731409.5
+   },
+   {
+    "Median": 39.873625000000004,
+    "Slowest 1 %": 134.11,
+    "Mean": 45.38871285165663,
+    "CPU": 61.908155186064924,
+    "Draws": 225.41666666666666,
+    "Shadow draws": 466.6666666666667,
+    "Triangles": 413402.3333333333,
+    "Shadow triangles": 734540.3333333334
+   },
+   {
+    "Median": 37.494958000000004,
+    "Slowest 1 %": 181.346041,
+    "Mean": 45.973417592337164,
+    "CPU": 57.75848460931335,
+    "Draws": 217.91666666666666,
+    "Shadow draws": 450.3333333333333,
+    "Triangles": 418672.1666666667,
+    "Shadow triangles": 740795.8333333334
+   }
+  ],
+  "head": [
+   {
+    "Median": 38.537792,
+    "Slowest 1 %": 161.666083,
+    "Mean": 45.92292723524904,
+    "CPU": 60.83728278041073,
+    "Draws": 264.0833333333333,
+    "Shadow draws": 536.0833333333334,
+    "Triangles": 437964.1666666667,
+    "Shadow triangles": 773314.6666666666
+   },
+   {
+    "Median": 49.751208999999996,
+    "Slowest 1 %": 199.66245899999998,
+    "Mean": 58.23099449805826,
+    "CPU": 73.99414062499999,
+    "Draws": 244.15384615384616,
+    "Shadow draws": 524.6153846153846,
+    "Triangles": 421558.1538461539,
+    "Shadow triangles": 775439.3846153846
+   },
+   {
+    "Median": 41.543791,
+    "Slowest 1 %": 178.077125,
+    "Mean": 48.81991530944625,
+    "CPU": 64.08415841584159,
+    "Draws": 247.07692307692307,
+    "Shadow draws": 511.84615384615387,
+    "Triangles": 424429.3846153846,
+    "Shadow triangles": 769706.3076923077
+   }
+  ]
+ }
+}

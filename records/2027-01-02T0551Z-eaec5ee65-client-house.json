@@ -1,0 +1,75 @@
+{
+ "side": "client",
+ "scene": "house",
+ "plays": "e12069d35",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f91fbd508",
+ "head": "eaec5ee65",
+ "at": "2027-01-02T05:51Z",
+ "titles": [
+  "Merge what every landing costs, measured after it, and a cheaper tick: the ground asks fewer corners, a belt fewer triangles (#633, #654)",
+  "Merge the houses' looks: no two side by side wear the same lime, roof, paint and shutters, and the hedges read as twigs (#547)",
+  "Merge the corner picture of a hit: the tank cut in half with the damage model inside, the round among the parts (#645)",
+  "A convex solid is read within its bounds, so a line past them meets its entry"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 60.85675,
+    "Slowest 1 %": 309.476208,
+    "Mean": 77.32982221907217,
+    "CPU": 91.37075718015666,
+    "Draws": 313.3076923076923,
+    "Shadow draws": 570.0
+   },
+   {
+    "Median": 61.294667,
+    "Slowest 1 %": 221.762792,
+    "Mean": 72.26031661686747,
+    "CPU": 82.26392251815982,
+    "Draws": 347.3076923076923,
+    "Shadow draws": 659.7692307692307
+   },
+   {
+    "Median": 56.083708,
+    "Slowest 1 %": 236.637333,
+    "Mean": 67.04403103932584,
+    "CPU": 81.87643020594966,
+    "Draws": 307.61538461538464,
+    "Shadow draws": 562.3846153846154
+   }
+  ],
+  "head": [
+   {
+    "Median": 56.849333,
+    "Slowest 1 %": 436.6565,
+    "Mean": 77.90384964239271,
+    "CPU": 89.69656992084431,
+    "Draws": 318.3333333333333,
+    "Shadow draws": 576.0,
+    "Triangles": 560180.0833333334,
+    "Shadow triangles": 712236.0
+   },
+   {
+    "Median": 60.688875,
+    "Slowest 1 %": 247.55433299999999,
+    "Mean": 72.71851795145632,
+    "CPU": 81.57958687727825,
+    "Draws": 351.0,
+    "Shadow draws": 610.7692307692307,
+    "Triangles": 555443.3076923077,
+    "Shadow triangles": 594577.8461538461
+   },
+   {
+    "Median": 56.367041,
+    "Slowest 1 %": 210.418125,
+    "Mean": 66.14157138919515,
+    "CPU": 80.74240719910011,
+    "Draws": 311.6923076923077,
+    "Shadow draws": 537.2307692307693,
+    "Triangles": 558149.6923076923,
+    "Shadow triangles": 583651.2307692308
+   }
+  ]
+ }
+}

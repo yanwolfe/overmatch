@@ -1,0 +1,38 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "before",
+ "machine": "Apple M1 (Virtual)",
+ "base": "f3eca1d79",
+ "head": "f9a31c3ea",
+ "at": "2027-01-01T03:23Z",
+ "titles": [
+  "Merge Carry: a standing construction is asked whether its joints can hold it (#637)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 211.27368066666668,
+    "Slowest 1 %": 894.2712500000001,
+    "Mean": 241.36209319408525,
+    "CPU": 301.32693195880165,
+    "Draws": 635.4074074074074,
+    "Shadow draws": 1306.1851851851852,
+    "Triangles": 4215085.259259259,
+    "Shadow triangles": 2593211.3333333335
+   }
+  ],
+  "head": [
+   {
+    "Median": 192.39184733333332,
+    "Slowest 1 %": 982.7050833333333,
+    "Mean": 228.5378760530191,
+    "CPU": 284.1202721475477,
+    "Draws": 635.3333333333334,
+    "Shadow draws": 1326.8333333333333,
+    "Triangles": 4215415.733333333,
+    "Shadow triangles": 2598420.7333333334
+   }
+  ]
+ }
+}

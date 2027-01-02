@@ -1,0 +1,81 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "1acd01577",
+ "machine": "Apple M1 (Virtual)",
+ "base": "1c4d2ca51",
+ "head": "f91fbd508",
+ "at": "2027-01-02T00:21Z",
+ "titles": [
+  "Release 27.1.1",
+  "The outside camera comes in to the commander's eyes, and goes back out at once (#643)",
+  "Merge the sound of a shell's burst: louder by its filler, later by its distance, bare or behind steel (#634)",
+  "Merge the rounds' own models: in flight, in the racks, in the breech and in the picture of a hit (#646)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 240.726417,
+    "Slowest 1 %": 1024.478417,
+    "Mean": 276.1689178219178,
+    "CPU": 422.4657534246574,
+    "Draws": 627.9090909090909,
+    "Shadow draws": 1286.8181818181818,
+    "Triangles": 3966012.3636363638,
+    "Shadow triangles": 2147669.6363636362
+   },
+   {
+    "Median": 261.082625,
+    "Slowest 1 %": 410.498792,
+    "Mean": 261.6085595238095,
+    "CPU": 412.73809523809524,
+    "Draws": 628.3846153846154,
+    "Shadow draws": 1109.7692307692307,
+    "Triangles": 3969916.769230769,
+    "Shadow triangles": 2020171.8461538462
+   },
+   {
+    "Median": 260.164875,
+    "Slowest 1 %": 585.185667,
+    "Mean": 279.3832746710526,
+    "CPU": 414.2105263157893,
+    "Draws": 628.4,
+    "Shadow draws": 1270.2,
+    "Triangles": 3971641.6,
+    "Shadow triangles": 2164049.6
+   }
+  ],
+  "head": [
+   {
+    "Median": 255.717292,
+    "Slowest 1 %": 562.372875,
+    "Mean": 270.42380264473684,
+    "CPU": 406.315789473684,
+    "Draws": 628.5833333333334,
+    "Shadow draws": 1297.5,
+    "Triangles": 3975359.75,
+    "Shadow triangles": 2170893.0833333335
+   },
+   {
+    "Median": 264.612417,
+    "Slowest 1 %": 1089.563416,
+    "Mean": 296.6529601304348,
+    "CPU": 474.20289855072485,
+    "Draws": 628.4166666666666,
+    "Shadow draws": 1218.4166666666667,
+    "Triangles": 3973077.0,
+    "Shadow triangles": 2113320.0833333335
+   },
+   {
+    "Median": 257.389625,
+    "Slowest 1 %": 885.4595419999999,
+    "Mean": 280.1409779857143,
+    "CPU": 454.8571428571425,
+    "Draws": 628.3333333333334,
+    "Shadow draws": 1186.0,
+    "Triangles": 3973452.3333333335,
+    "Shadow triangles": 2087336.0
+   }
+  ]
+ }
+}

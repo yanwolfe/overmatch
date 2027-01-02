@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "street",
+ "plays": "b11b87857",
+ "machine": "Apple M1 (Virtual)",
+ "base": "1c3d61262",
+ "head": "1c4d2ca51",
+ "at": "2027-01-01T20:59Z",
+ "titles": [
+  "Merge the fuller village: farms with yards, lanes, hedges and wires, by a density each region has (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 38.396833,
+    "Slowest 1 %": 539.1386249999999,
+    "Mean": 57.506816606382976,
+    "CPU": 75.74468085106383,
+    "Draws": 290.0,
+    "Shadow draws": 488.0,
+    "Triangles": 697587.0,
+    "Shadow triangles": 720940.0
+   },
+   {
+    "Median": 33.832083,
+    "Slowest 1 %": 184.45845799999998,
+    "Mean": 40.448209667334666,
+    "CPU": 62.72545090180357,
+    "Draws": 290.0,
+    "Shadow draws": 488.0,
+    "Triangles": 697587.0,
+    "Shadow triangles": 720940.0
+   },
+   {
+    "Median": 40.509958999999995,
+    "Slowest 1 %": 345.379375,
+    "Mean": 51.85227352061855,
+    "CPU": 82.80927835051547,
+    "Draws": 290.0,
+    "Shadow draws": 488.0,
+    "Triangles": 697587.0,
+    "Shadow triangles": 720940.0
+   }
+  ],
+  "head": [
+   {
+    "Median": 42.587374999999994,
+    "Slowest 1 %": 208.719041,
+    "Mean": 51.32301720779221,
+    "CPU": 81.06493506493501,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 38.334125,
+    "Slowest 1 %": 222.849542,
+    "Mean": 47.597594825112104,
+    "CPU": 73.72197309417042,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   },
+   {
+    "Median": 43.842958,
+    "Slowest 1 %": 135.74525,
+    "Mean": 48.172583518847006,
+    "CPU": 76.16407982261649,
+    "Draws": 301.0,
+    "Shadow draws": 511.0,
+    "Triangles": 828659.0,
+    "Shadow triangles": 960610.0
+   }
+  ]
+ }
+}

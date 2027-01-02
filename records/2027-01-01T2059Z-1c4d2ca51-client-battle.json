@@ -1,0 +1,78 @@
+{
+ "side": "client",
+ "scene": "battle",
+ "plays": "1acd01577",
+ "machine": "Apple M1 (Virtual)",
+ "base": "1c3d61262",
+ "head": "1c4d2ca51",
+ "at": "2027-01-01T20:59Z",
+ "titles": [
+  "Merge the fuller village: farms with yards, lanes, hedges and wires, by a density each region has (#547)"
+ ],
+ "numbers": {
+  "base": [
+   {
+    "Median": 272.94570899999997,
+    "Slowest 1 %": 519.418708,
+    "Mean": 276.90934100000004,
+    "CPU": 410.7894736842105,
+    "Draws": 628.3333333333334,
+    "Shadow draws": 1246.9166666666667,
+    "Triangles": 3971741.6666666665,
+    "Shadow triangles": 2139414.5
+   },
+   {
+    "Median": 275.101709,
+    "Slowest 1 %": 677.081708,
+    "Mean": 291.679045109589,
+    "CPU": 469.17808219178045,
+    "Draws": 628.4166666666666,
+    "Shadow draws": 1245.6666666666667,
+    "Triangles": 3966879.5,
+    "Shadow triangles": 2148923.75
+   },
+   {
+    "Median": 344.71125,
+    "Slowest 1 %": 1567.653042,
+    "Mean": 385.67842261224496,
+    "CPU": 623.2653061224494,
+    "Draws": 628.5454545454545,
+    "Shadow draws": 1323.090909090909,
+    "Triangles": 3971614.1818181816,
+    "Shadow triangles": 2149546.4545454546
+   }
+  ],
+  "head": [
+   {
+    "Median": 284.210458,
+    "Slowest 1 %": 474.82483399999995,
+    "Mean": 287.78171212987013,
+    "CPU": 421.29870129870125,
+    "Draws": 627.9166666666666,
+    "Shadow draws": 1224.75,
+    "Triangles": 3969283.0833333335,
+    "Shadow triangles": 2125430.25
+   },
+   {
+    "Median": 295.65675000000005,
+    "Slowest 1 %": 783.4145,
+    "Mean": 328.64047914285715,
+    "CPU": 576.9642857142852,
+    "Draws": 628.5454545454545,
+    "Shadow draws": 1082.909090909091,
+    "Triangles": 3976708.3636363638,
+    "Shadow triangles": 2033738.8181818181
+   },
+   {
+    "Median": 377.890958,
+    "Slowest 1 %": 2112.86925,
+    "Mean": 461.6033643488372,
+    "CPU": 601.1627906976746,
+    "Draws": 627.9090909090909,
+    "Shadow draws": 1198.7272727272727,
+    "Triangles": 3967843.0,
+    "Shadow triangles": 2091475.1818181819
+   }
+  ]
+ }
+}
