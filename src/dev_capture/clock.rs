@@ -137,7 +137,11 @@ fn start_clock(
     *strategy = saved;
     // Automatic stepping must not inherit loading wall time. Every strategy starts with the
     // zero-delta update of a fresh Bevy real clock, then takes its selected frame steps.
-    *real = Time::default();
+    *real = if crate::sfx::output::tape::path().is_some() {
+        crate::sfx::output::tape::starts()
+    } else {
+        Time::default()
+    };
     info!("capture: composition placed; timeline starts");
 }
 

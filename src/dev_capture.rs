@@ -356,6 +356,8 @@ fn mount(app: &mut App, frames: &plan::Frames, approach: Option<&Approach>) {
             app.add_systems(
                 PostUpdate,
                 (move |tanks: Query<&Transform, With<crate::tank::Controlled>>,
+                       time: Res<Time>,
+                       mut set_out: Local<Option<Transform>>,
                        cap: Res<Capture>,
                        mut cameras: Query<
                     &mut Transform,
@@ -369,9 +371,29 @@ fn mount(app: &mut App, frames: &plan::Frames, approach: Option<&Approach>) {
                         assert!(cap.target.is_none(), "capture: frames.camera Follow needs a controlled tank before the first frame; choose Pose for a tankless scene");
                         return;
                     };
+                    let first = *set_out.get_or_insert(*tank);
+                    let ahead = |from: &Transform| from.forward().with_y(0.0).normalize();
+                    let view = match std::env::var("OVERMATCH_SCENE").as_deref() {
+                        Ok("circle") => {
+                            let turned = Quat::from_rotation_y(time.elapsed_secs() / 12.0 * std::f32::consts::TAU);
+                            Transform::from_translation(tank.translation + turned * offset)
+                                .looking_at(tank.translation + Vec3::Y * 1.5, Vec3::Y)
+                        }
+                        Ok("pass") => {
+                            let (on, left) = (ahead(&first), Vec3::Y.cross(ahead(&first)));
+                            let eye = first.translation + on * 25.0 + left * 5.0 + Vec3::Y * 2.0;
+                            Transform::from_translation(eye).looking_to(on, Vec3::Y)
+                        }
+                        Ok("behind") => {
+                            let on = ahead(tank);
+                            let eye = tank.translation + on * 12.0 + Vec3::Y * 2.0;
+                            Transform::from_translation(eye).looking_to(on, Vec3::Y)
+                        }
+                        _ => Transform::from_translation(tank.translation + offset)
+                            .looking_at(tank.translation, Vec3::Y),
+                    };
                     for mut camera in &mut cameras {
-                        *camera = Transform::from_translation(tank.translation + offset)
-                            .looking_at(tank.translation, Vec3::Y);
+                        *camera = view;
                     }
                 })
                 .after(crate::camera::OrbitCameraSet)

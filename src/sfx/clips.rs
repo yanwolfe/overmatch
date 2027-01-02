@@ -327,7 +327,7 @@ pub(super) fn to_gather<Bank: Resource>(
     bank: Option<Res<Bank>>,
     unattended: Option<Res<Unattended>>,
 ) -> bool {
-    bank.is_none() && unattended.is_none()
+    bank.is_none() && (unattended.is_none() || super::output::tape::path().is_some())
 }
 
 /// A clip that ends as it starts.
@@ -344,7 +344,7 @@ pub(super) fn load(
     mut required: ResMut<PresentationLoads>,
     mut commands: Commands,
 ) {
-    if unattended.is_some() {
+    if unattended.is_some() && super::output::tape::path().is_none() {
         let silence = silence(&mut samples);
         commands.insert_resource(Clips::of(|_| silence.clone()));
         return;

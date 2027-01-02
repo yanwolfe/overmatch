@@ -36,7 +36,7 @@ mod hearing;
 mod hill;
 mod loader;
 mod mix;
-mod output;
+pub(crate) mod output;
 mod places;
 mod rounding;
 mod shell_burst;

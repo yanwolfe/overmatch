@@ -58,7 +58,75 @@ const SEARCH: Duration = Duration::from_secs(1);
 const DEAD: Duration = Duration::from_secs(5);
 
 pub(super) fn plugin(app: &mut App) {
-    mount(app, open_device);
+    if tape::path().is_some() {
+        tape::plugin(app);
+    } else {
+        mount(app, open_device);
+    }
+}
+
+pub(crate) mod tape {
+    use std::io::Write;
+    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicU64;
+
+    use bevy::platform::cell::SyncCell;
+
+    use super::*;
+
+    static PULLED: AtomicU64 = AtomicU64::new(0);
+    static RUNS: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) fn path() -> Option<std::ffi::OsString> {
+        std::env::var_os("OVERMATCH_TAPE")
+    }
+
+    fn began() -> Instant {
+        static BEGAN: OnceLock<Instant> = OnceLock::new();
+        *BEGAN.get_or_init(|| Instant::now() + Duration::from_secs(36_000))
+    }
+
+    /// The clock of the pictures starts where the sound's stands.
+    pub(crate) fn starts() -> Time<Real> {
+        RUNS.store(true, Ordering::Relaxed);
+        Time::<Real>::new(began() + length(PULLED.load(Ordering::Relaxed), RATE))
+    }
+
+    #[derive(Resource)]
+    struct Tape {
+        engine: SyncCell<Engine>,
+        file: std::fs::File,
+    }
+
+    pub(super) fn plugin(app: &mut App) {
+        app.insert_resource(Time::<Real>::new(began()))
+            .init_resource::<SoundDeviceMissing>()
+            .add_systems(
+                PostStartup,
+                (|mut context: ResMut<AudioContext>, mut commands: Commands| {
+                    commands.insert_resource(Tape {
+                        engine: SyncCell::new(Engine::start(&mut context)),
+                        file: std::fs::File::create(path().unwrap()).unwrap(),
+                    });
+                    initialize_stream(SampleRate::new(RATE), commands);
+                })
+                .in_set(SeedlingStartupSystems::StreamInitialization),
+            )
+            .add_systems(Last, pull);
+    }
+
+    /// A picture lasts two blocks (step_s 0.0213333).
+    fn pull(mut tape: ResMut<Tape>) {
+        for _ in 0..2 {
+            let mut block = [0.0_f32; BLOCK * EARS];
+            let pulled = PULLED.fetch_add(BLOCK as u64, Ordering::Relaxed) + BLOCK as u64;
+            tape.engine.get().pull_at(began() + length(pulled, RATE), &mut block);
+            if RUNS.load(Ordering::Relaxed) {
+                let bytes: Vec<u8> = block.iter().flat_map(|x| x.to_le_bytes()).collect();
+                tape.file.write_all(&bytes).unwrap();
+            }
+        }
+    }
 }
 
 /// `open` opens a device on the engine it is given; the device plays until its handle, `S`, is
