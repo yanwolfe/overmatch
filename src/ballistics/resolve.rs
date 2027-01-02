@@ -1033,28 +1033,11 @@ fn field_probe(
     near.clear();
     let axis = Vec3::from(dir);
     let margin = Vec3::splat(PROBE_MARGIN);
-    // Where the line `at + t·axis` lies inside the box `[min, max]` (relative to `at`): the
-    // parameter interval, empty when it misses.
-    let meets = |min: Vec3, max: Vec3| {
-        let (mut enter, mut leave) = (f32::NEG_INFINITY, f32::INFINITY);
-        for i in 0..3 {
-            if axis[i] == 0.0 {
-                if min[i] > 0.0 || max[i] < 0.0 {
-                    return None;
-                }
-            } else {
-                let (a, b) = (min[i] / axis[i], max[i] / axis[i]);
-                enter = enter.max(a.min(b));
-                leave = leave.min(a.max(b));
-            }
-        }
-        (enter <= leave).then_some((enter, leave))
-    };
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for reached in field.hard_meeting(collect::swept_aabb(at, axis, FIELD_REACH, 0.0)) {
         let bounds = reached.bounds(context);
         let (min, max) = (bounds.min - at - margin, bounds.max - at + margin);
-        if meets(min, max).is_none_or(|(_, leave)| leave < 0.0) {
+        if collect::line_in_box(axis, min, max).is_none_or(|(_, leave)| leave < 0.0) {
             continue;
         }
         lo = lo.min(min);
@@ -1066,7 +1049,7 @@ fn field_probe(
             .max(at.abs())
             .max_element();
         let rounding = Vec3::splat(BOUNDS_SPACINGS * f32::EPSILON * largest);
-        let (entry, _) = meets(min - rounding, max + rounding).expect(
+        let (entry, _) = collect::line_in_box(axis, min - rounding, max + rounding).expect(
             "the game's damage model grew bounds the line already meets, so it meets them still",
         );
         near.push((entry.max(0.0), (reached.node, reached.primitive)));
@@ -1074,7 +1057,7 @@ fn field_probe(
     if near.is_empty() {
         return Ok(None);
     }
-    let (enter, leave) = meets(lo, hi).expect(
+    let (enter, leave) = collect::line_in_box(axis, lo, hi).expect(
         "the game's damage model admitted each candidate on this line, so their union meets it",
     );
     let behind = (-enter).max(0.0);

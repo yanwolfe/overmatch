@@ -992,13 +992,13 @@ fn a_step_refuses_the_crossing_past_its_count() {
 // A fresh start's membership is established, never declared
 // ---------------------------------------------------------------------------------------------
 
-/// A static certified trimesh volume of steel, posed by `at`.
-fn mesh_volume(app: &mut App, mesh: (Collider, BallisticSurfaces), at: Transform) -> Entity {
+/// A static volume of steel of the closed `shape`, a certified trimesh or a convex solid, posed by `at`.
+fn mesh_volume(app: &mut App, shape: impl Bundle, at: Transform) -> Entity {
     app.world_mut()
         .spawn((
             at,
             RigidBody::Static,
-            mesh,
+            shape,
             CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
             BallisticVolume {
                 material: walk::VolumeMaterial::fixture(STEEL),
@@ -1206,22 +1206,9 @@ fn a_start_on_a_face_along_its_ray_resumes_consistently() {
 #[test]
 fn a_start_inside_nested_volumes_is_inside_each() {
     let (mut app, mut built) = settled(|app| {
-        let convex = app
-            .world_mut()
-            .spawn((
-                Transform::IDENTITY,
-                RigidBody::Static,
-                Collider::cuboid(1.0, 1.0, 1.0),
-                CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
-                BallisticVolume {
-                    material: walk::VolumeMaterial::fixture(STEEL),
-                    substance: "fixture".to_string(),
-                },
-            ))
-            .id();
         vec![
             mesh_volume(app, box_trimesh(Vec3::splat(2.0)), Transform::IDENTITY),
-            convex,
+            mesh_volume(app, Collider::cuboid(1.0, 1.0, 1.0), Transform::IDENTITY),
             mesh_volume(app, box_trimesh(Vec3::splat(0.5)), Transform::IDENTITY),
         ]
     });
@@ -1235,6 +1222,62 @@ fn a_start_inside_nested_volumes_is_inside_each() {
             built,
             "sample {} is inside both nested volumes",
             seed.sample,
+        );
+    }
+}
+
+/// The game's damage model: a convex solid is read within its collider's bounds, so a line that looks
+/// back no farther than past them meets its entry before its exit. Debris thrown off a wall's back and
+/// a round starting beside or in it rely on this; a crossing missed there ends the server's match.
+/// Mutant: the faces read alone ([`super::collect`]), however far out their planes run.
+///
+/// Fixture: a wall 0.4 m thick and 2 m long whose front is folded about its middle, by less than the
+/// angle the hull's builder merges into one face, so each line here enters the one face's plane about
+/// 9 mm outside the wall's corners at one of its ends.
+#[test]
+fn a_wall_whose_face_bends_is_read_within_its_bounds() {
+    const FOLD_M: f32 = 0.0105;
+    let wall = Collider::convex_hull(
+        &[0.0, 1.0, 2.0]
+            .map(|along: f32| {
+                [0.0, 1.0].map(|up| {
+                    let front = Vec3::new(FOLD_M * (along - 1.0).abs(), up, along);
+                    [front, front.with_x(0.4)]
+                })
+            })
+            .concat()
+            .concat(),
+    )
+    .expect("the fixture is a solid");
+    let lines = [0.05, 1.95].map(|end| {
+        let front = Vec3::new(0.0, 0.5, end);
+        (front, Vec3::new(0.4, 0.5, 2.0 - end) - front)
+    });
+    let outside = lines.map(|(front, across)| {
+        let entry = crate::ballistics::convex_interval(&wall, front, across.normalize())
+            .expect("a hull has faces")
+            .expect("the line crosses the wall")
+            .0;
+        -entry as f32 * across.normalize().x
+    });
+    assert!(
+        outside[0].max(outside[1]) > 5.0 * PROBE_MARGIN,
+        "the fixture's one front face runs out past its corners: {outside:?}"
+    );
+    let (mut app, built) = settled(|app| vec![mesh_volume(app, wall, Transform::IDENTITY)]);
+    for (front, across) in lines {
+        let axis = across.normalize();
+        // In the wedge between the corners' bounds and the face's plane, in the wall, and at its back.
+        for (at, holds) in [(-0.01, false), (0.5, true), (1.0, false)] {
+            let starts = resumed(&mut app, front + at * across, axis, axis, 0.0);
+            let inside = if holds { &built[..] } else { &[] };
+            assert_eq!(inside_volumes(&starts.seeds[0]), inside, "{at} of {across}");
+        }
+        let thrown = (front + across, Dir3::new(axis).expect("a direction"), 1.0);
+        let ray = &field_rays(&mut app, vec![thrown], 1.0, built.clone())[0];
+        assert!(
+            ray.doses.is_empty(),
+            "nothing stands behind the wall: {ray:?}"
         );
     }
 }
