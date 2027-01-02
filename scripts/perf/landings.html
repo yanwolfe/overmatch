@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cost per landing</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --plane: light-dark(#f9f9f9, #0b0b0b); --surface: light-dark(#fff, #191919);
+  --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#666, #9c9c9c);
+  --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747);
+  --s1: light-dark(#257de0, #338ced); --s2: light-dark(#f47230, #e76624); --s3: light-dark(#00b894, #00a888);
+  --dear: light-dark(#dc3c3d, #eb6263); --cheap: light-dark(#257de0, #338ced); --none: light-dark(#efefef, #383838);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 20px; margin: 0; } h2 { font-size: 16px; margin: 32px 0 8px; } h3 { font-size: 14px; margin: 0; font-weight: 600; }
+.muted { color: var(--ink-2); } .num { font-variant-numeric: tabular-nums; text-align: right; }
+.card { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 12px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 12px 0; }
+select, button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 4px 10px; max-width: 100%; }
+button[aria-pressed=true] { border-color: var(--ink); font-weight: 600; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.chart svg { display: block; width: 100%; height: 190px; touch-action: pan-y; cursor: pointer; }
+.chart svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); }
+.key { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
+.box { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; } th, td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { font-weight: 500; color: var(--ink-2); font-size: 12px; } th.num { text-align: right; } td.name { white-space: normal; overflow-wrap: anywhere; }
+.changed { font-weight: 600; } .up::before { content: "▲ "; color: var(--dear); } .down::before { content: "▼ "; color: var(--cheap); }
+#flame { position: relative; overflow: hidden; }
+#flame div { position: absolute; height: 19px; overflow: hidden; white-space: nowrap; font-size: 11px; line-height: 19px; padding: 0 4px; border-radius: 2px; cursor: pointer; color: var(--ink); }
+#flame div:hover, #flame div:focus { outline: 2px solid var(--ink); outline-offset: -2px; }
+#tip { position: fixed; z-index: 9; pointer-events: none; max-width: 420px; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 10px; font-size: 12px; display: none; overflow-wrap: anywhere; box-shadow: 0 2px 10px #0003; }
+#tip b { font-variant-numeric: tabular-nums; }
+</style>
+<main>
+  <h1>Cost per landing</h1>
+  <p class="muted" id="how"></p>
+  <div class="bar"><label>Landing <select id="landing"></select></label></div>
+  <div class="card" id="verdict"></div>
+  <h2>Per server tick and client frame</h2>
+  <div class="charts" id="charts"></div>
+  <h2>Code</h2>
+  <div class="bar"><label>Scene <select id="scene"></select></label><button id="cost">Cost</button><button id="difference">Difference</button><button id="whole">Whole graph</button><span class="legend" id="colours"></span></div>
+  <div class="card"><div id="flame"></div></div>
+  <div class="card wide" style="margin-top:12px"><table id="systems"></table></div>
+  <h2>Numbers of the scene</h2>
+  <div class="card wide"><table id="numbers"></table></div>
+</main>
+<div id="tip"></div>
+<script src="history.js"></script>
+<script>
+const $ = id => document.getElementById(id), { landings, scenes, counts, sure, sees } = HISTORY;
+const LINES = { "ms": [["Slowest 1 %", "--s2"], ["CPU", "--s3"], ["Median", "--s1"]], "triangles": [["Shadow triangles", "--s2"], ["Triangles", "--s1"]] };
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const svg = (tag, attributes, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attributes) e.setAttribute(k, attributes[k]); if (text !== undefined) e.textContent = text; return e; };
+const digits = v => v === 0 ? "0" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en") : Number(v.toPrecision(3)).toString();
+const brief = v => v >= 1e6 ? `${digits(v / 1e6)} M` : v >= 1e4 ? `${digits(v / 1e3)} k` : digits(v);
+const count = name => counts.includes(name), percent = ratio => { const p = 100 * (Math.exp(ratio) - 1); return (p < 0 ? "−" : "+") + Math.abs(p).toFixed(1) + " %"; };
+const title = l => l.titles[0] + (l.titles.length > 1 ? ` (+${l.titles.length - 1})` : "");
+let chosen = landings.at(-1).sha, view = "difference", graph = null, zoom = null;
+
+function tip(event, lines) {
+  const t = $("tip"); t.replaceChildren(...lines.map(([value, label, colour]) => { const row = make("div"); if (colour) { const k = make("span", undefined, "key"); k.style.background = `var(${colour})`; row.append(k); } row.append(make("b", value), " " + label); return row; }));
+  t.style.display = "block"; const box = t.getBoundingClientRect(), at = event.target.getBoundingClientRect(), x = event.clientX ?? at.left, y = event.clientY ?? at.bottom;
+  t.style.left = Math.max(4, Math.min(x + 14, innerWidth - box.width - 8)) + "px"; t.style.top = (y + 16 + box.height > innerHeight ? y - box.height - 10 : y + 16) + "px";
+}
+const untip = () => $("tip").style.display = "none";
+
+function chart(scene, unit) {
+  const card = make("div", undefined, "card chart"), W = 380, H = 190, left = 38, right = 142, top = 10, low = H - 20;
+  card.append(make("h3", `${where(scene)}, ${unit}`));
+  const lines = LINES[unit].filter(([name]) => scene.numbers[name]), legend = make("div", undefined, "legend");
+  for (const [name, colour] of lines) { const one = make("span"), key = make("span", undefined, "key"); key.style.background = `var(${colour})`; one.append(key, name); legend.append(one); }
+  card.append(legend);
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${scene.what}, ${unit}` });
+  const most = Math.max(...lines.flatMap(([name]) => Object.values(scene.numbers[name]).map(p => p.level))) * 1.08;
+  const ten = 10 ** Math.floor(Math.log10(most / 2)), tick = [1, 2, 5, 10].map(k => k * ten).find(k => most / k <= 4.5);
+  const X = i => landings.length < 2 ? (left + W - right) / 2 : left + 8 + i * (W - right - left - 8) / (landings.length - 1), Y = v => low - v / most * (low - top);
+  for (let v = 0; v <= most; v += tick) s.append(svg("line", { x1: left, x2: W - right, y1: Y(v), y2: Y(v), stroke: v ? "var(--grid)" : "var(--axis)" }), svg("text", { x: left - 6, y: Y(v) + 4, "text-anchor": "end" }, brief(v)));
+  const here = landings.findIndex(l => l.sha === chosen), ends = [];
+  s.append(svg("line", { x1: X(here), x2: X(here), y1: top, y2: low, stroke: "var(--ink-2)", "stroke-dasharray": "2 3" }));
+  for (const [name, colour] of lines) {
+    const at = landings.map((l, i) => [i, scene.numbers[name][l.sha]]).filter(([, p]) => p);
+    s.append(svg("polyline", { points: at.map(([i, p]) => `${X(i)},${Y(p.level)}`).join(" "), fill: "none", stroke: `var(${colour})`, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    for (const [i, p] of at) s.append(svg("circle", { cx: X(i), cy: Y(p.level), r: p.changed ? 5 : 2.5, fill: `var(${colour})`, stroke: "var(--surface)", "stroke-width": p.changed ? 2 : 0 }));
+    if (at.length) ends.push([Y(at.at(-1)[1].level), `${brief(at.at(-1)[1].level)} ${name}`]);
+  }
+  ends.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ends.length; i++) ends[i][0] = Math.max(ends[i][0], ends[i - 1][0] + 13);
+  const over = Math.max(0, (ends.at(-1)?.[0] ?? 0) - low);
+  for (const [y, text] of ends) s.append(svg("text", { x: W - right + 8, y: y - over + 4 }, text));
+  landings.forEach((l, i) => { if (i === 0 || i === landings.length - 1) s.append(svg("text", { x: X(i), y: H - 4, "text-anchor": "middle" }, l.at.slice(5, 10))); });
+  const cross = svg("line", { y1: top, y2: low, stroke: "var(--axis)", visibility: "hidden" }); s.append(cross);
+  const nearest = event => { const box = s.getBoundingClientRect(), x = (event.clientX - box.left) / box.width * W; return landings.reduce((best, _, i) => Math.abs(X(i) - x) < Math.abs(X(best) - x) ? i : best, 0); };
+  s.addEventListener("pointermove", event => { const i = nearest(event), l = landings[i]; cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("visibility", "visible");
+    tip(event, [[l.sha, title(l)], ...lines.filter(([name]) => scene.numbers[name][l.sha]).map(([name, colour]) => { const p = scene.numbers[name][l.sha]; return [digits(p.level), `${name}, ${change(name, p)} ± ${error(name, p.error)}`, colour]; })]); });
+  s.addEventListener("pointerleave", () => { untip(); cross.setAttribute("visibility", "hidden"); });
+  s.addEventListener("click", event => choose(landings[nearest(event)].sha, key(scene)));
+  card.append(s); return card;
+}
+
+const key = scene => `${scene.side}-${scene.name}`, where = scene => `${scene.side === "server" ? "Server" : "Client"}: ${scene.what}`;
+const change = (name, p) => count(name) ? `${digits(p.base)} → ${digits(p.head)}` : percent(p.apart), error = (name, v) => count(name) ? digits(v) : (100 * v).toFixed(1) + " %";
+function numbers() {
+  const table = $("numbers"), head = make("tr"); table.replaceChildren(head);
+  for (const [name, cls] of [["Number"], ["Before", "num"], ["After", "num"], ["Change", "num"], ["Standard error", "num"], ["Smallest change seen", "num"]]) head.append(make("th", name, cls));
+  const scene = scenes.find(scene => key(scene) === $("scene").value);
+  for (const [name, steps] of Object.entries(scene.numbers)) {
+    const p = steps[chosen], row = make("tr"); if (!p) continue;
+    row.append(make("td", name + (count(name) || name.includes(",") ? "" : ", ms")), make("td", digits(p.base), "num"), make("td", digits(p.head), "num"),
+      make("td", change(name, p), "num" + (p.changed ? ` changed ${p.apart > 0 ? "up" : "down"}` : "")), make("td", error(name, p.error), "num"), make("td", error(name, sees[`${scene.side} ${scene.name} ${name}`]), "num"));
+    table.append(row);
+  }
+}
+function verdict() {
+  const l = landings.find(l => l.sha === chosen), v = $("verdict"), said = [];
+  for (const scene of scenes) { const moved = Object.entries(scene.numbers).filter(([, steps]) => steps[chosen]?.changed); if (moved.length) said.push([scene, moved]); }
+  v.replaceChildren(make("h3", title(l)), make("div", [`${l.sha}, ${l.at.replace("T", " ")}`, ...new Set(scenes.filter(scene => scene.runs[chosen]).map(({ side, runs }) => `${side} against ${runs[chosen].base} on ${runs[chosen].machine}`))].join("; "), "muted"));
+  for (const t of l.titles.slice(1)) v.append(make("div", t, "muted"));
+  const missing = scenes.filter(scene => !Object.values(scene.numbers).some(steps => steps[chosen]));
+  if (!said.length && missing.length < scenes.length) v.append(make("div", "No change beyond the noise."));
+  if (missing.length) v.append(make("div", `Not compared: ${missing.map(where).join("; ")}.`));
+  for (const [scene, moved] of said) { const row = make("div", where(scene) + ": "); moved.forEach(([name, steps], i) => { const p = steps[chosen]; row.append(i ? ", " : "", make("span", `${name} ${change(name, p)}`, p.apart > 0 ? "up" : "down")); }); v.append(row); }
+}
+function scenePicker(wanted) {
+  const s = $("scene"), before = wanted ?? s.value, here = scenes.filter(scene => Object.values(scene.numbers).some(steps => steps[chosen]));
+  s.replaceChildren(...here.map(scene => { const o = make("option", where(scene)); o.value = key(scene); return o; }));
+  if (here.some(scene => key(scene) === before)) s.value = before;
+}
+function load() {
+  graph = zoom = null; draw(); numbers();
+  const script = make("script"); script.src = `flames/${chosen}-${$("scene").value}.js`; script.onload = () => script.remove(); script.onerror = () => { script.remove(); $("flame").textContent = "No graph: its run failed, or later landings took its place."; $("systems").replaceChildren(); };
+  document.head.append(script);
+}
+window.flame = told => { graph = told; zoom = [told.tree]; draw(); };
+
+const plain = name => name.replace(/^overmatch::/, "");
+const kind = name => /^overmatch::/.test(name) ? "--s1" : /^(avian3d|parry3d|obvhs)/.test(name) ? "--s2" : "--s3";
+function colour(node, name, whole) {
+  if (view === "cost") return `color-mix(in oklab, var(${kind(name)}) 42%, var(--surface))`;
+  const share = Math.max(-1, Math.min(1, (node[2] - node[1]) / (0.02 * whole)));
+  return `color-mix(in oklab, var(${share > 0 ? "--dear" : "--cheap"}) ${Math.round(75 * Math.abs(share))}%, var(--none))`;
+}
+function draw() {
+  $("cost").setAttribute("aria-pressed", view === "cost"); $("difference").setAttribute("aria-pressed", view === "difference");
+  $("colours").replaceChildren(...(view === "cost" ? [["--s1", "Game"], ["--s2", "Physics"], ["--s3", "Engine, network, kernel"]] : [["--dear", "Dearer"], ["--none", "As before"], ["--cheap", "Cheaper"]]).map(([c, name]) => { const e = make("span"), b = make("span", undefined, "box"); b.style.background = `var(${c})`; e.append(b, name); return e; }));
+  const at = $("flame"); at.replaceChildren(); if (!graph) return;
+  const whole = Math.max(graph.tree[1], graph.tree[2]), root = zoom.at(-1), width = at.clientWidth; let deepest = 0;
+  const size = node => Math.max(node[1], node[2]);
+  // A box is as wide as the dearer arm, so what left the code still shows, in the cheaper colour.
+  const place = (node, x, scale, depth, name) => {
+    const w = size(node) * scale; if (w < 1.5) return; deepest = Math.max(deepest, depth);
+    const e = make("div", w > 30 ? name : ""); e.tabIndex = w > 30 ? 0 : -1; e.style.cssText = `left:${x}px;width:${Math.max(1, w - 1)}px;top:${depth * 20}px;background:${colour(node, name, whole)}`; if (w < 12) e.style.padding = 0;
+    e.textContent = w > 30 ? plain(name) : "";
+    const lines = [[`${digits(node[2])} ms`, `after, ${digits(node[1])} ms before`], [(node[2] < node[1] ? "−" : "+") + digits(Math.abs(node[2] - node[1])) + " ms", plain(name)]];
+    e.onpointermove = e.onfocus = event => tip(event, lines); e.onpointerleave = e.onblur = untip;
+    e.onclick = () => { untip(); const i = zoom.indexOf(node); zoom = i >= 0 ? zoom.slice(0, i + 1) : [...zoom, ...path(root, node)]; draw(); };
+    at.append(e);
+    const inner = node[3].reduce((sum, part) => sum + size(part), 0), fit = Math.min(1, size(node) / (inner || 1)); let from = x;
+    for (const part of node[3]) { place(part, from, scale * fit, depth + 1, graph.names[part[0]]); from += size(part) * scale * fit; }
+  };
+  zoom.slice(0, -1).forEach((node, i) => place([node[0], node[1], node[2], []], 0, width / size(node), i, node === graph.tree ? "All" : graph.names[node[0]]));
+  place(root, 0, width / size(root), zoom.length - 1, root === graph.tree ? "All" : graph.names[root[0]]);
+  at.style.height = (deepest + 1) * 20 + "px";
+  const table = $("systems"), head = make("tr"); table.replaceChildren(head);
+  for (const [name, cls] of [["System"], ["Before, ms", "num"], ["After, ms", "num"], ["Change, ms", "num"], ["Standard error, ms", "num"]]) head.append(make("th", name, cls));
+  const rows = [...graph.systems]; if (view === "difference") rows.sort((a, b) => Math.abs(b[2] - b[1]) - Math.abs(a[2] - a[1]));
+  for (const [name, before, after, error] of rows.slice(0, 25)) {
+    const moved = after - before, sureOf = error !== null && Math.abs(moved) > sure * error && Math.abs(moved) > 0.002 * whole, row = make("tr");
+    row.append(make("td", plain(name), "name"), make("td", before.toFixed(3), "num"), make("td", after.toFixed(3), "num"), make("td", (moved < 0 ? "−" : "+") + Math.abs(moved).toFixed(3), "num" + (sureOf ? ` changed ${moved > 0 ? "up" : "down"}` : "")), make("td", error === null ? "one run" : error.toFixed(3), "num"));
+    table.append(row);
+  }
+}
+function path(from, to) { for (const part of from[3]) { if (part === to) return [part]; const rest = path(part, to); if (rest.length) return [part, ...rest]; } return []; }
+
+function choose(sha, scene) { chosen = sha; $("landing").value = sha; $("charts").replaceChildren(...Object.keys(LINES).flatMap(unit => scenes.filter(scene => LINES[unit].some(([name]) => scene.numbers[name])).map(scene => chart(scene, unit)))); verdict(); scenePicker(scene); load(); }
+for (const l of [...landings].reverse()) { const o = make("option", `${l.at.slice(0, 10)}  ${title(l)}`); o.value = l.sha; $("landing").append(o); }
+$("how").textContent = `Each landing is measured in turns with the last one measured, on one machine. A line chains those differences, so it moves by what landings changed. A large dot is a change past ${sure} standard errors. Click one for its code and its numbers.`;
+$("landing").onchange = event => choose(event.target.value); $("scene").onchange = load;
+$("cost").onclick = () => { view = "cost"; draw(); }; $("difference").onclick = () => { view = "difference"; draw(); }; $("whole").onclick = () => { if (graph) { zoom = [graph.tree]; draw(); } };
+addEventListener("resize", draw);
+choose(chosen);
+</script>
+</html>

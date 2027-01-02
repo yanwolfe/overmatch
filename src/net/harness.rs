@@ -845,9 +845,10 @@ impl SimulateInput {
         }
     }
 
-    /// The warm-up still runs at `now`: the client asks for no slot yet, so the wait for one starts
-    /// here. The warm-up ends its own waits, but for a load still in flight, which the log names.
-    fn hold_for_warm_up(&mut self, now: Duration) {
+    /// The client's first frame, or one of its warm-up, is at `now`: it asks for no slot yet, so the
+    /// wait for one starts here. The warm-up ends its own waits, but for a load still in flight,
+    /// which the log names.
+    fn hold_for_load(&mut self, now: Duration) {
         if let ScriptClock::AwaitingSlot { deadline } = &mut self.clock {
             *deadline = now + WATCHDOG_SLACK;
         }
@@ -1482,6 +1483,7 @@ pub(crate) fn simulate_watchdog(
     terminal: Res<super::client::ClosedConnection>,
     warm_up: Option<Res<crate::warm_up::WarmUp>>,
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
+    mut began: Local<bool>,
 ) {
     if let Some(cause) = &terminal.cause {
         error!("client: simulation refused: {cause}");
@@ -1489,8 +1491,8 @@ pub(crate) fn simulate_watchdog(
         return;
     }
     let now = time.startup().elapsed();
-    if !crate::warm_up::WarmUp::over(warm_up.as_deref()) {
-        simulate.hold_for_warm_up(now);
+    if !std::mem::replace(&mut *began, true) || !crate::warm_up::WarmUp::over(warm_up.as_deref()) {
+        simulate.hold_for_load(now);
     }
     if simulate.ticks >= simulate.total && matches!(simulate.clock, ScriptClock::Released { .. }) {
         simulate.clock = ScriptClock::Finished;
@@ -2901,39 +2903,48 @@ mod tests {
         );
     }
 
-    /// A slow first launch builds its pipelines before it asks for a slot. Runners, which count no
-    /// time of their own, rely on the launch bound not reading that as a stalled connection, and on
-    /// it ending a client that gets no slot once it asks.
+    /// A launch reads its map and its tanks before its first frame, and a drawing client builds its
+    /// pipelines before it asks for a slot. Runners, which count no time of their own, rely on the
+    /// launch bound not reading either as a stalled connection, and on it ending a client that gets
+    /// no slot once it asks.
     #[test]
-    fn the_launch_bound_opens_when_the_warm_up_ends() {
+    fn the_launch_bound_opens_when_the_loads_end() {
         use crate::warm_up::WarmUp;
         use bevy::prelude::*;
 
-        let mut app = App::new();
-        app.insert_resource(SimulateInput::new(
-            &Script::parse("(duration_s: 100.0)").unwrap(),
-        ))
-        .insert_resource(WarmUp::default())
-        .init_resource::<Time<Fixed>>()
-        .init_resource::<lightyear::prelude::LocalTimeline>()
-        .init_resource::<crate::net::client::ClosedConnection>();
-        crate::net::client::install_script_watchdog(&mut app);
-        let exit_at = |app: &mut App, since_launch: Duration| {
-            let launch = std::time::Instant::now() - since_launch;
-            app.insert_resource(Time::<Real>::new(launch));
-            app.update();
-            app.should_exit()
-        };
+        for draws in [false, true] {
+            let mut app = App::new();
+            app.insert_resource(SimulateInput::new(
+                &Script::parse("(duration_s: 100.0)").unwrap(),
+            ))
+            .init_resource::<Time<Fixed>>()
+            .init_resource::<lightyear::prelude::LocalTimeline>()
+            .init_resource::<crate::net::client::ClosedConnection>();
+            crate::net::client::install_script_watchdog(&mut app);
+            let exit_at = |app: &mut App, since_launch: Duration| {
+                let launch = std::time::Instant::now() - since_launch;
+                app.insert_resource(Time::<Real>::new(launch));
+                app.update();
+                app.should_exit()
+            };
 
-        let warm = WATCHDOG_SLACK * 2; // Fixture: a warm-up longer than the bound.
-        assert_eq!(exit_at(&mut app, warm), None);
-        app.insert_resource(WarmUp::finished());
-        // Half the bound on each side of it, for a machine that runs this test slowly.
-        assert_eq!(exit_at(&mut app, warm + WATCHDOG_SLACK / 2), None);
-        assert_eq!(
-            exit_at(&mut app, warm + WATCHDOG_SLACK * 3 / 2),
-            Some(AppExit::error())
-        );
+            let mut loaded = WATCHDOG_SLACK * 2; // Fixture: a load longer than the bound.
+            if draws {
+                app.insert_resource(WarmUp::default());
+            }
+            assert_eq!(exit_at(&mut app, loaded), None, "draws: {draws}");
+            if draws {
+                loaded *= 2; // Fixture: a warm-up as long.
+                assert_eq!(exit_at(&mut app, loaded), None);
+                app.insert_resource(WarmUp::finished());
+            }
+            // Half the bound on each side of it, for a machine that runs this test slowly.
+            assert_eq!(exit_at(&mut app, loaded + WATCHDOG_SLACK / 2), None);
+            assert_eq!(
+                exit_at(&mut app, loaded + WATCHDOG_SLACK * 3 / 2),
+                Some(AppExit::error())
+            );
+        }
     }
 
     /// Measurement runners rely on combat and the operator barrier preserving script tick zero,
