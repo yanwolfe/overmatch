@@ -21,6 +21,7 @@ use super::plan::{BoxPlan, Plan, Way};
 use super::rays::{Hit, Rays, bounds};
 use super::{framing, potency};
 use crate::ballistics::spall_cone::{self, ConeShape};
+use crate::ballistics::{DEFAULT_RING, DiscFrame, WalkLaws, disc_offsets};
 use crate::damage_cam::{PenetrationReport, SpallExit, debris_speed};
 use crate::kind::Kind;
 use crate::tank_viewer::{CutPlane, cut_face};
@@ -347,7 +348,8 @@ impl Opened {
             at: out.dot(held.entry),
         };
         let of_plate = bodies.iter().filter(|body| body.node == held.node);
-        let left = steel_ahead(&Rays::new(of_plate), stop, along);
+        let depth = stop.distance(held.entry);
+        let left = steel_left(&Rays::new(of_plate), held.entry, along, depth, plan.calibre);
         let mut whole = BTreeMap::<Cut, (Vec<Vec3>, Vec<u32>)>::new();
         for body in bodies {
             if let Some(cut) = Cut::of(body, plan, &held.node) {
@@ -392,25 +394,40 @@ impl Cut {
     }
 }
 
-/// The steel from `from`, in it, along the unit `along` until it ends in a gap, through whatever follows without one.
-fn steel_ahead(plate: &Rays, from: Vec3, along: Vec3) -> f32 {
+/// The steel a round of `calibre` still had before it, `depth` into the `plate` it met at `entry` along the unit `along`,
+/// as the game's plate walk reckons it: the mean over the lines of its disc, each from where it met the plate itself. One
+/// line alone would run the length of a hollow mantlet's lip.
+fn steel_left(plate: &Rays, entry: Vec3, along: Vec3, depth: f32, calibre: f32) -> f32 {
     /// Resolution: no plate is as thick, met however aslant.
     const FAR: f32 = 3.0;
-    let (mut left, mut inside) = (0.0, 1);
-    for hit in plate.all(from + along * 1e-5, along, FAR) {
-        if hit.enters {
-            if inside == 0 && hit.at - left > OFF {
-                break;
+    let weld = WalkLaws::default().weld_perp;
+    let frame = DiscFrame::anchored(along).expect("the round went somewhere");
+    let lines = disc_offsets(&frame, 0.5 * calibre, DEFAULT_RING);
+    // What a line meets later than this is another wall.
+    let latest = depth.max(calibre);
+    let left = lines.iter().map(|beside| {
+        let (mut start, mut end, mut inside) = (0.0, f32::NEG_INFINITY, 0);
+        for hit in plate.all(entry + beside - along * FAR, along, 2.0 * FAR) {
+            let at = hit.at - FAR;
+            if !hit.enters {
+                (end, inside) = (at, (inside - 1).max(0));
+                continue;
+            }
+            if inside == 0 && at - end > weld {
+                if end > 0.0 {
+                    break; // A gap ends it.
+                }
+                start = at;
             }
             inside += 1;
-        } else {
-            inside -= 1;
-            if inside <= 0 {
-                (left, inside) = (hit.at, 0);
-            }
         }
-    }
-    left
+        if end > 0.0 && start < latest {
+            (end - start - depth).max(0.0)
+        } else {
+            0.0 // It went by beside it.
+        }
+    });
+    left.sum::<f32>() / lines.len() as f32
 }
 
 impl Look {
@@ -944,6 +961,45 @@ pub(super) mod tests {
             }
         }
         assert!(out > 0, "a recorded shot put something out of action");
+    }
+
+    /// The steel left before a round is counted over its width, as the game charges it, and ends at the first gap. The
+    /// player reads from it how near the round came to getting in. Mutants: the middle line alone; the wall behind the
+    /// gap counted in.
+    #[test]
+    fn the_steel_left_is_that_before_the_whole_round() {
+        let slab = |low: [f32; 3], high: [f32; 3]| {
+            let mesh = Mesh::from(Cuboid::from_corners(low.into(), high.into()));
+            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            MeshGeometry {
+                positions: positions.as_float3().unwrap().to_vec(),
+                indices: (mesh.indices().unwrap().iter().map(|at| at as u32)).collect(),
+                substance: None,
+                colliders: default(),
+            }
+        };
+        let plate = slab([0.0, -1.0, -1.0], [0.1, 1.0, 1.0]);
+        let lip = slab([0.1, 0.01, -1.0], [0.3, 1.0, 1.0]);
+        let wall = slab([1.0, -1.0, -1.0], [1.2, 1.0, 1.0]);
+        let left = |meshes: &[&MeshGeometry]| {
+            let bodies: Vec<Body> = (meshes.iter().enumerate())
+                .map(|(number, mesh)| Body {
+                    number,
+                    node: "plate",
+                    component: None,
+                    part: Part::Armour,
+                    is_outside: true,
+                    is_bare: false,
+                    mesh,
+                    stands: Affine3A::IDENTITY,
+                })
+                .collect();
+            steel_left(&Rays::new(&bodies), Vec3::ZERO, Vec3::X, 0.04, 0.1)
+        };
+        let flat = left(&[&plate, &wall]);
+        assert!((flat - 0.06).abs() < 1e-4, "{flat} m");
+        let some = left(&[&plate, &lip, &wall]);
+        assert!(0.07 < some && some < 0.25, "{some} m");
     }
 
     /// A cut goes through the steel that held the round, where the round went, and nobody stands before it. The player

@@ -293,8 +293,10 @@ pub(super) fn rebuild(
     (corner, exhibits): (Res<Corner>, Res<Exhibits>),
     mut stages: Query<(&mut Stage, &mut Transform, &mut Visibility)>,
     mut drawers: Query<(Entity, &Drawer, &mut Visibility), Without<Stage>>,
-    mut cameras: Query<&mut Camera, With<StageCamera>>,
-    shells: Query<Entity, With<StageShell>>,
+    (mut cameras, shells): (
+        Query<&mut Camera, With<StageCamera>>,
+        Query<Entity, With<StageShell>>,
+    ),
     (forms, server): (Res<Forms>, Res<AssetServer>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,

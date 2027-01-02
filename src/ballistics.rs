@@ -27,7 +27,7 @@ pub(crate) use path::{FlightOutcome, PathClock};
 /// Pure resolution over collected hits: union charging, ε-welded micro-gaps and a caliber-wide
 /// disc (§13). [`resolve::decide`] adapts the live world; §13.6 invariants are bit-testable here.
 mod walk;
-pub(crate) use walk::VolumeMaterial;
+pub(crate) use walk::{DEFAULT_RING, DiscFrame, VolumeMaterial, WalkLaws, disc_offsets};
 
 /// The game's damage model: shared environment and cavity-law stand-ins.
 use crate::physical_laws;
