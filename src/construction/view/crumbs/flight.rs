@@ -37,7 +37,7 @@ const BLOW_M_S: f32 = 0.5;
 /// share of it a second, and no faster than that: one born in a mound rises out of it and is not thrown.
 const SLOP_M: f32 = 0.004;
 /// Resolution: how deep one at rest may still stand in what it lies on, m.
-const RESTS_M: f32 = 2.0 * SLOP_M;
+pub(super) const RESTS_M: f32 = 2.0 * SLOP_M;
 const EASES_PER_S: f32 = 10.0;
 const EASE_M_S: f32 = 0.3;
 /// Resolution: a corner deeper than this in a whole piece came there with the piece, not by a fall, m: it
@@ -126,9 +126,9 @@ impl Contact {
         self.on.goes().is_some()
     }
 
-    /// Whether it stands too deep in another at rest to stay there.
+    /// Whether it stands too deep in another to stay there; two loose ones part as they go.
     fn sticks(&self) -> bool {
-        self.bit && !self.moves() && self.deep > RESTS_M
+        self.bit && !matches!(self.on, Footing::Moving(_)) && self.deep > RESTS_M
     }
 }
 
@@ -229,11 +229,8 @@ impl Scene<'_> {
             }
             // It rests in no other, and on none that may still go; but two do not each wait for the other for ever.
             let waits = |contact: &Contact| {
-                if contact.moves() {
-                    contact.normal.y > BEARING_COS && !late
-                } else {
-                    contact.sticks()
-                }
+                let bears = contact.moves() && contact.normal.y > BEARING_COS;
+                contact.sticks() || bears && !late
             };
             if borne && (flight.calm_s > CALM_S || late) && !contacts.iter().any(waits) {
                 self.rest(crumb, &contacts);
@@ -371,7 +368,7 @@ impl Scene<'_> {
                 continue;
             };
             let deepest = patch.iter().map(|&(_, deep)| deep).fold(0.0, f32::max);
-            if late && other.on.goes().is_none() && deepest > RESTS_M {
+            if late && !matches!(other.on, Footing::Moving(_)) && deepest > RESTS_M {
                 // As a whole, whatever else it lies on.
                 meet(Vec3::ZERO, Vec3::Y, other.rises(crumb), other.on, Some(0.0));
                 continue;

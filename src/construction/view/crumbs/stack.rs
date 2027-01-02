@@ -247,10 +247,14 @@ impl Other {
             }
         }
         let top = faces.dot(at) + half[side];
-        let patch = (patch.into_iter())
+        let mut patch: Patch = (patch.into_iter())
             .map(|corner| (corner, top - faces.dot(corner)))
             .filter(|&(_, deep)| deep > 0.0)
             .collect();
+        if patch.is_empty() {
+            // They stand in each other beside that side: it goes out as a whole.
+            patch.push((crumb.at, deep));
+        }
         Some((out, patch))
     }
 }

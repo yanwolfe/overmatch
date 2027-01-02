@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::bodies::Body;
 use super::draw::Records;
 use super::fine::Floor;
-use super::flight::Flight;
+use super::flight::{Flight, RESTS_M};
 use super::matter::Budget;
 use super::stack::Other;
 use super::{Crumb, Laid, Part, Place};
@@ -240,6 +240,27 @@ impl Crumbs {
             .filter(|&i| held.iter().any(|brick| brick.nears(&self.all[i], dt)))
             .collect();
         self.let_go(met);
+    }
+
+    /// Lets go of those of `lifted` that came to stand in another at rest: the floor rose more under the one than
+    /// under the other.
+    pub(super) fn lift_apart(&mut self, lifted: &[usize]) {
+        let stuck = (lifted.iter().copied())
+            .filter(|&i| {
+                let crumb = &self.all[i];
+                let Some(own) = Other::at_rest(crumb) else {
+                    return false;
+                };
+                let (at, reach) = (crumb.at, crumb.half.length());
+                let beds = Bed::squares(Bed::Ground, at, reach + self.reach);
+                (self.lying(beds, (at, reach))).any(|(k, other)| {
+                    // The shorter way apart of the two: neither goes down.
+                    let its = own.deep(&self.all[k], (self.all[k].at, self.all[k].turn), 0.0);
+                    k != i && other.deep(crumb, (at, crumb.turn), 0.0).min(its) > RESTS_M
+                })
+            })
+            .collect();
+        self.let_go(stuck);
     }
 
     /// These, at rest, move by themselves from now on, and so does what lies on them: one at rest over one that moves

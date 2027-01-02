@@ -933,7 +933,7 @@ impl Rubble {
                 .for_each(|bed| self.crumbs.wake(bed, &mut met));
         }
         let (mut covers, mut left) = (Vec::new(), Vec::new());
-        for i in met {
+        for &i in &met {
             let crumb = &mut self.crumbs.all[i];
             let (at, tall) = (crumb.at.xz(), crumb.tall());
             let floor = self.fine.floor(ground.terrain).height_at(at);
@@ -964,6 +964,7 @@ impl Rubble {
             let beds = Bed::squares(Bed::Ground, about.0, about.1 + self.crumbs.reach);
             self.crumbs.let_fall(beds, about);
         }
+        self.crumbs.lift_apart(&met);
         for node in covers {
             if !self.crumbs.has_bed(node) {
                 self.fine.bare(node);
