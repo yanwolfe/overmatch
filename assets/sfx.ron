@@ -1,7 +1,6 @@
 (
     air_dulls_hz_m: (9.0e5, StandIn("the air's own damping, which takes the high notes first: the highest note let through, times the distance")),
     ears_under_crown_m: (0.131, Measured("ANSUR II, 2012: tragion to the top of the head, the mean of 4,082 men of the US Army, 131 mm with a deviation of 6 mm; of 1,986 women 126.5 mm")),
-    panning: (0.6, Taste("stereo width of a sound at the player's side")),
     limiter_release_s: (0.2, Taste("the whole mix: how fast it comes back up after a peak pushed it down")),
     click_level_db: (-6.0, Taste("trigger switch and refusal feedback mix level")),
     // Every engine, by one law: recordings read where the crank stands, and a bang for each cylinder under them. A pair is a

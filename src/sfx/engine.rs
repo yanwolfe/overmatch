@@ -315,7 +315,7 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::super::output::RATE;
-    use super::super::studio::{Studio, built, peak, peaks};
+    use super::super::studio::{Studio, built, leads, peak, peaks};
     use super::synth::fixture::{RPM, fans, loops, song};
     use super::*;
     use crate::sight::SightMode;
@@ -411,17 +411,20 @@ mod tests {
     #[test]
     fn an_engine_is_heard_from_its_exhausts() {
         let near = mix().engine.near_m.0.0;
-        // How much more of it the right ear hears, from the player's right and from their left.
+        let leading = |studio: &mut Studio| {
+            studio.roll(SETTLE);
+            leads(&studio.roll(2.0))
+        };
+        // From the player's right and from their left.
         let leans = |own, view| {
             [near, -near].map(|x| {
                 let (mut studio, _) = battle(Vec3::X * x, own);
                 studio.app.insert_resource(view);
-                let [left, right] = heard(&mut studio);
-                right / left
+                leading(&mut studio)
             })
         };
         let [right, left] = leans(false, SightMode::ThirdPerson);
-        assert!(right > 1.0 && left < 1.0, "{right} and {left}");
+        assert!(right > 1e-3 && left < -1e-3, "{right} and {left}");
 
         // The player stands at the tank's middle, and its exhausts are to their right.
         let (mut studio, tank) = battle(Vec3::ZERO, false);
@@ -433,8 +436,8 @@ mod tests {
             astern,
             Vec3::X,
         )));
-        let [left, right] = heard(&mut studio);
-        assert!(right > 1.2 * left, "{right} and {left}");
+        let right = leading(&mut studio);
+        assert!(right > 1e-3, "{right}");
 
         let [ahead, farther] = [1.0, 4.0].map(|times| {
             let (mut studio, _) = battle(Vec3::NEG_Z * near * times, false);
@@ -445,9 +448,9 @@ mod tests {
         assert!((fell / falls - 1.0).abs() < 0.15, "{fell}, not {falls}");
 
         let [right, left] = leans(true, SightMode::ThirdPerson);
-        assert!(right > 1.2 * left, "{right} and {left}");
+        assert!(right > 1e-3 && left < -1e-3, "{right} and {left}");
         let [right, left] = leans(true, SightMode::Gunner);
-        assert!((right / left).ln().abs() < 1e-3, "{right} and {left}");
+        assert!((right - left).abs() < 1e-4, "{right} and {left}");
     }
 
     /// The same tank, but for a wheel of `teeth` that howls by its belts.
@@ -637,10 +640,9 @@ mod tests {
         });
         assert!(left > 1.2 * right, "{left}, {right}");
         let [left, right] = settled(&|world| world.insert_resource(SightMode::Gunner));
-        let leans = hearing::leans(from);
         assert!(
-            left > 0.0 && (right / left / (leans[1] / leans[0]) - 1.0).abs() < 1e-2,
-            "{left}, {right}, not {leans:?}"
+            left.min(right) > 0.0 && (right > left) == (from.x > 0.0),
+            "{left}, {right}, and it is {from} from them"
         );
     }
 

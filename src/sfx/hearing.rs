@@ -3,7 +3,7 @@
 //! [`Ears`] says where the ears are. The design is `.agents/docs/design/sound.md`, "The place around
 //! you".
 
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::marker::PhantomData;
 use std::ops::Range;
 
@@ -24,6 +24,7 @@ use firewheel::node::{
 
 use super::engine::{self, synth::EngineNode};
 use super::graph::{Desk, OPEN_HZ};
+use super::head::{self, Bench};
 use super::mix::mix;
 use super::output::EARS;
 use super::places::{self, Heard, Source};
@@ -38,7 +39,7 @@ use crate::tank::{Controlled, Rig, SimParts, controlled_one};
 /// taken at once would click.
 const GLIDES_S: f32 = 0.015;
 /// Resolution: under this, 120 dB below full scale, what a filter still gives is silence.
-const SILENT: f32 = 1e-6;
+pub(super) const SILENT: f32 = 1e-6;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Update, fit)
@@ -105,29 +106,9 @@ fn along(samples: &[f32], [from, to]: [f32; 2]) -> impl Iterator<Item = (f32, f3
     (samples.iter().enumerate()).map(move |(n, sample)| (*sample, from + grows * n as f32))
 }
 
-/// How much of a sound each ear has, by the side it comes `from`, in the ears' frame: as loud
-/// together from any.
-pub(super) fn leans(from: Vec3) -> [f32; EARS] {
-    let side = from.xz().normalize_or_zero().x * mix().panning.0.0;
-    let turn = (1.0 + side) * FRAC_PI_4;
-    [turn.cos(), turn.sin()]
-}
-
-/// One sound between the two ears.
-#[derive(Default)]
-struct Between([Glides; EARS]);
-
-impl Between {
-    /// Adds `sound` to what the `ears` have; one that comes from nowhere is whole in both.
-    fn hear(&mut self, sound: &[f32], from: Option<Vec3>, ears: &mut [&mut [f32]; EARS]) {
-        let told = from.map_or([1.0; EARS], leans);
-        for ((glides, told), ear) in self.0.iter_mut().zip(told).zip(ears) {
-            let levels = glides.to(told, sound.len());
-            for (out, (sample, level)) in ear.iter_mut().zip(along(sound, levels)) {
-                *out += sample * level;
-            }
-        }
-    }
+/// The way a sound comes `from`. One at the very ears is taken for ahead.
+fn toward(from: Vec3) -> Vec3 {
+    from.normalize_or(Vec3::NEG_Z)
 }
 
 /// How loud a sound is `from_m` away that grows no louder within `near_m` and falls as distance to
@@ -233,11 +214,12 @@ impl AudioNode for PlacedNode {
         _config: &Self::Configuration,
         cx: ConstructProcessorContext,
     ) -> Result<impl AudioNodeProcessor, NodeError> {
-        let alone = vec![0.0; cx.stream_info.max_block_frames.get() as usize];
+        let most = cx.stream_info.max_block_frames.get() as usize;
         Ok(Placed {
             node: *self,
             voice: None,
-            alone,
+            alone: vec![0.0; most],
+            bench: Bench::new(most),
         })
     }
 }
@@ -249,7 +231,8 @@ struct Voice {
     level: Glides,
     highest: Glides,
     lows: [f32; EARS],
-    between: Between,
+    /// None of one that is around the player.
+    head: Option<head::Heard>,
 }
 
 struct Placed {
@@ -257,6 +240,7 @@ struct Placed {
     /// None while nothing sounds.
     voice: Option<Voice>,
     alone: Vec<f32>,
+    bench: Bench,
 }
 
 /// A one-pole filter at `hz` over `samples`, whose last it gave was `low`.
@@ -320,9 +304,16 @@ impl AudioNodeProcessor for Placed {
             }
             lows_of(alone, &mut voice.lows[0], highest_hz);
             ears.iter_mut().for_each(|ear| ear.fill(0.0));
-            voice.between.hear(alone, Some(node.from), &mut ears);
+            let toward = toward(node.from);
+            (voice.head.get_or_insert_with(|| head::Heard::new(toward))).hear(
+                alone,
+                toward,
+                &mut self.bench,
+                &mut ears,
+            );
         }
-        if !sounds && voice.lows.iter().all(|low| low.abs() < SILENT) {
+        let rests = voice.head.as_ref().is_none_or(head::Heard::rests);
+        if !sounds && rests && voice.lows.iter().all(|low| low.abs() < SILENT) {
             self.voice = None;
         }
         ProcessStatus::OutputsModified
@@ -499,7 +490,8 @@ struct Sounding {
     seat: SvfState,
     seat_lets: (f32, SvfCoeff),
     air: f32,
-    between: Between,
+    /// None of one that comes from nowhere.
+    head: Option<head::Heard>,
 }
 
 impl Default for Sounding {
@@ -510,7 +502,7 @@ impl Default for Sounding {
             seat: SvfState::default(),
             seat_lets: (0.0, lets(OPEN_HZ)),
             air: 0.0,
-            between: Between::default(),
+            head: None,
         }
     }
 }
@@ -524,6 +516,7 @@ struct Tank {
     /// None of one that is silent.
     parts: [Option<Sounding>; PARTS],
     alone: Vec<f32>,
+    bench: Bench,
 }
 
 impl Tank {
@@ -532,6 +525,7 @@ impl Tank {
             node,
             parts: [(); PARTS].map(|()| None),
             alone: vec![0.0; most_frames],
+            bench: Bench::new(most_frames),
         }
     }
 
@@ -568,8 +562,24 @@ impl Tank {
                 loudest = loudest.max(alone[n].abs());
             }
             lows_of(alone, &mut part.air, air_dulls / from_m.max(1.0));
-            part.between.hear(alone, from, ears);
-            if !sounds && loudest.max(part.air.abs()) < SILENT {
+            match from.map(toward) {
+                Some(toward) => {
+                    (part.head.get_or_insert_with(|| head::Heard::new(toward))).hear(
+                        alone,
+                        toward,
+                        &mut self.bench,
+                        ears,
+                    );
+                }
+                // Whole in both.
+                None => {
+                    for ear in ears.iter_mut() {
+                        (ear.iter_mut().zip(&*alone)).for_each(|(out, sample)| *out += sample);
+                    }
+                }
+            }
+            let rests = part.head.as_ref().is_none_or(head::Heard::rests);
+            if !sounds && rests && loudest.max(part.air.abs()) < SILENT {
                 self.parts[n] = None;
             }
         }
@@ -624,28 +634,37 @@ mod tests {
     const TRACKS: usize = TracksNode::INPUTS.start;
     const TURRET: usize = TurretNode::INPUTS.start;
 
-    /// Fixture: a note that every seat lets through.
+    /// Fixture: a note that a head is in the way of.
     fn tone() -> Vec<f32> {
         (0..BLOCK * 20)
-            .map(|n| (n as f32 * 60.0 * TAU / rate()).sin())
+            .map(|n| (n as f32 * 1_500.0 * TAU / rate()).sin())
             .collect()
     }
 
-    /// How loud each ear has a tone at `input` alone, of a tank whose ears have it as `node` says.
-    fn heard(node: TankNode, input: usize) -> [f32; EARS] {
-        let (tone, silence) = (tone(), [0.0; BLOCK]);
-        let mut tank = Tank::new(node, BLOCK);
+    /// How loud each ear has a tone that `hears` gives them block by block, once it has settled.
+    fn loud(mut hears: impl FnMut(&[f32], &mut [&mut [f32]; EARS])) -> [f32; EARS] {
         let mut power = [0.0; EARS];
-        for block in tone.chunks(BLOCK) {
-            let mut inputs = [&silence[..]; PARTS];
-            inputs[input] = block;
-            let [mut left, mut right, mut room] = [[0.0; BLOCK]; 3];
-            tank.hear(&inputs, &mut [&mut left, &mut right], &mut room);
-            for (power, ear) in power.iter_mut().zip([left, right]) {
-                *power += ear.iter().map(|x| x * x).sum::<f32>();
+        for (n, block) in tone().chunks(BLOCK).enumerate() {
+            let [mut left, mut right] = [[0.0; BLOCK]; EARS];
+            hears(block, &mut [&mut left, &mut right]);
+            if n >= 5 {
+                for (power, ear) in power.iter_mut().zip([left, right]) {
+                    *power += ear.iter().map(|x| x * x).sum::<f32>();
+                }
             }
         }
         power.map(f32::sqrt)
+    }
+
+    /// The same of a tone at `input` alone, of a tank whose ears have it as `node` says.
+    fn heard(node: TankNode, input: usize) -> [f32; EARS] {
+        let mut tank = Tank::new(node, BLOCK);
+        loud(|block, ears| {
+            let silence = [0.0; BLOCK];
+            let mut inputs = [&silence[..]; PARTS];
+            inputs[input] = block;
+            tank.hear(&inputs, ears, &mut [0.0; BLOCK]);
+        })
     }
 
     /// Where the parts of a tank that make a sound stand on it, by input: read from its sheet and its
@@ -725,10 +744,12 @@ mod tests {
                 };
                 for &(input, place) in &due {
                     let [left, right] = heard(node.clone(), input);
-                    let leans = (right.atan2(left) / FRAC_PI_4 - 1.0) / mix().panning.0.0;
-                    let ought = (turned * (place - at)).xz().normalize().x;
+                    let (toward, mut bench) = (toward(turned * (place - at)), Bench::new(BLOCK));
+                    let mut head = head::Heard::new(toward);
+                    let due = loud(|block, ears| head.hear(block, toward, &mut bench, ears));
+                    let (leans, ought) = (right / left, due[1] / due[0]);
                     assert!(
-                        (leans - ought).abs() < 0.01,
+                        (leans / ought - 1.0).abs() < 0.01,
                         "{}: input {input} from {at}: {leans}, not {ought}",
                         kind.id()
                     );

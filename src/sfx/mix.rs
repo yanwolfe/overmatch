@@ -23,8 +23,6 @@ pub(super) struct Mix {
     pub air_dulls_hz_m: Sourced<Positive>,
     /// How far under the crown of a head its ears are.
     pub ears_under_crown_m: Sourced<Positive>,
-    /// 0 is both ears alike, 1 a sound at the side heard in one ear only.
-    pub panning: Sourced<Share>,
     pub limiter_release_s: Sourced<Positive>,
     pub click_level_db: Sourced<Finite>,
     pub engine: EngineMix,

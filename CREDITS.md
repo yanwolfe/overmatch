@@ -29,6 +29,10 @@ The woodpile in the villages is made from five scans by others, all changed, und
 | [Cutted Log Firewood](https://sketchfab.com/3d-models/cutted-log-firewood-7124028916374ad8a9840d9a03b367fb) | CL4PTRAP |
 | [Wood chopping trunk base](https://sketchfab.com/3d-models/wood-chopping-trunk-base-a8196d4889464ab7b5dfdbae60cfd708) | matousekfoto |
 
+## Hearing
+
+How a head hears a sound from each side comes from the [SADIE II database](https://www.york.ac.uk/sadie-project/database.html), subject D1, copyright 2018 University of York, changed, under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). What was changed and the licence are in `assets/sfx/head.txt`, which comes with the client.
+
 ## Photographs
 
 The period photographs in the Garage are by others and under their own terms, some of them Creative Commons. Each is named under the picture, and with its address, its licence and what was changed in `assets/photographs/cc.txt`, which comes with the client.

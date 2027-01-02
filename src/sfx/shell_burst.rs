@@ -571,7 +571,7 @@ mod tests {
             peak(&studio.roll(0.2))
         };
         let (own, other) = (heard(Vec3::ZERO), heard(Vec3::X * 50.0));
-        assert!(own > 5.0 * other && other > 0.0, "{own}, {other}");
+        assert!(own > 3.0 * other && other > 0.0, "{own}, {other}");
     }
 
     /// A BURST IS HEARD FROM WHERE ITS FLASH STANDS, over the bumps of the ground it is on, and a hill

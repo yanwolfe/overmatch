@@ -255,3 +255,16 @@ pub(super) fn peak(sound: &[[f32; EARS]]) -> f32 {
 pub(super) fn peaks(sound: &[[f32; EARS]]) -> [f32; EARS] {
     [0, 1].map(|ear| (sound.iter()).fold(0.0, |peak: f32, sample| peak.max(sample[ear].abs())))
 }
+
+/// How much earlier the right ear has a sound than the left, as a share of it: over 0 from the right,
+/// under 0 from the left. A head does that to the lowest notes too, which it makes no louder in either.
+pub(super) fn leads(sound: &[[f32; EARS]]) -> f32 {
+    // Fixture: half a millisecond, within what a head delays.
+    let then = &sound[RATE.get() as usize / 2_000..];
+    let (mut leads, mut power) = (0.0, f32::MIN_POSITIVE);
+    for ([left, right], [left_then, right_then]) in sound.iter().zip(then) {
+        leads += right * left_then - left * right_then;
+        power += left * left + right * right;
+    }
+    leads / power
+}

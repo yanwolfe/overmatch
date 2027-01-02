@@ -708,7 +708,7 @@ pub(super) mod tests {
     use super::super::ear::{Ear, peak_db};
     use super::super::hill;
     use super::super::output::{BLOCK, RATE};
-    use super::super::studio::{Studio, built, peak, peaks};
+    use super::super::studio::{Studio, built, leads, peak, peaks};
     use super::*;
     use crate::ballistics::march_tests::{FIXTURE_88, fixture_round};
     use crate::battle_mode::Lineup;
@@ -983,8 +983,8 @@ pub(super) mod tests {
             let mut studio = Studio::hearing(|clips| &mut clips.crack, 0.1);
             studio.app.insert_resource(view);
             fire(&mut studio, true, Vec3::NEG_X * 5.0, |_| {});
-            let [left, right] = peaks(&studio.roll(0.2));
-            assert!(left > 1.1 * right && right > 0.0, "{left}, {right}");
+            let leads = leads(&studio.roll(0.2));
+            assert!(leads < -1e-2, "{leads}");
         }
 
         let pieces: [(Which, f32); 2] = [

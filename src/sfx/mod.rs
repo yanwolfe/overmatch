@@ -5,8 +5,8 @@
 //! compositions only: the dedicated server is built without the sound engine.
 //!
 //! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and
-//! the player's camera wears the [`listener`]. [`hearing`] is what the two ears have of a sound, and
-//! [`places`] where on a tank each is made. [`gun`] is the law of a shot's sound, [`burst`] that
+//! the player's camera wears the [`listener`]. [`hearing`] is what the two ears have of a sound,
+//! by the [`head`] between them, and [`places`] where on a tank each is made. [`gun`] is the law of a shot's sound, [`burst`] that
 //! of a machine gun's round, [`hill`] what the ground between leaves of either, [`engine`] the law
 //! of an engine's, [`tracks`] that of a running gear's, [`turret`] that of the player's turret,
 //! [`loader`] that of the loader's work, [`breaking`] that of walls and trees as they break and
@@ -31,6 +31,7 @@ mod ear;
 mod engine;
 mod graph;
 mod gun;
+mod head;
 mod hearing;
 mod hill;
 mod loader;

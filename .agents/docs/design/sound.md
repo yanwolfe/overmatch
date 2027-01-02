@@ -135,6 +135,16 @@ Proposed. On Hreblyn about 1 spot in 200 has six trees or more within 30 m, and 
 
 Its cost: about 16 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
 
+## Two ears
+
+Chosen on a page with three ways to hear the same battle. The owner: "the directional sense is greater with binaural, but the reflections are confusing, and there's a bit of a weird effect to the sound, particularly while moving the camera around"; then, with the echoes off: "yes, into the game".
+
+- **Every sound that has a place goes through a head** (`src/sfx/head.rs`): for either ear a short filter, which is what the head and the ear's own shell do to a sound from that side, and a delay, by which it reaches the far ear later. So a player tells ahead from behind and above from below, which a balance between two loudspeakers cannot say. Distance, air and hill stay the laws they are.
+- The head is a measured one, a dummy's (subject D1 of the SADIE II database, `assets/sfx/head.txt`). What all its directions have in common is taken out, since headphones are tuned to put that in themselves, and under 250 Hz it leaves a sound alone. One ear is in the table and the other is its mirror: 155 KB.
+- **No clear copies off the ground or a wall.** Each came through the head from its own side, and against the straight sound it swung a steady tone by 28 dB in one turn of the camera; without them the tone stays level (MEASURED on the page). That was the "weird effect", and it was plainest on an idling tank. The soft tail behind a shot is no such copy: it goes past the head, in both channels as it was recorded.
+- **Not the library's own** (`hrtf`): its filters hold the delay between the ears within them, and a blend of two such filters is a comb, heard whenever anything turns; and it can hear no two sounds as one.
+- A filter and its delay change over one block of sound (10.7 ms), and a sound goes round to where it is told within about 12 ms: a flick of the mouse makes no step.
+
 ## Where a sound is made
 
 The owner: "yes, into the game - and making sure that composed sounds all originate from their correct locations?" So every part of a tank's sound is heard from the part of the tank that makes it, for the player's own and everybody else's. The places come from the tank's sheet and its model (`src/sfx/places.rs`), never from code: a sheet that lacks one is refused, naming the field. What the crew hear is heard from the head of whoever `gunner.requires` names, which turns with the camera.
