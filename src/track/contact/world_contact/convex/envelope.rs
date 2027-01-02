@@ -228,10 +228,13 @@ fn hidden(edge: Edge, depth: DVec3, other: DVec3, planes: &[DVec3]) -> Option<(f
     covered(edge, planes.iter().copied().chain([delta]))
 }
 
+/// The area between two boundaries adjacent in lateral order, `(lower, upper)`, since `start`.
 #[derive(Clone, Copy)]
 struct Band {
     key: (usize, usize),
     start: f64,
+    /// Whether the interval at hand carries it on.
+    held: bool,
 }
 
 /// Partition work, drained into the tick's counters by `super::patches`.
@@ -268,6 +271,9 @@ struct Sweep {
     lateral: Vec<(f64, f64)>,
     open: Vec<Band>,
     next: Vec<Band>,
+    /// By edge, the place in `open` of the band it bounds from below: an edge is active once, so
+    /// it bounds at most one.
+    above: Vec<Option<usize>>,
 }
 
 #[derive(Default)]
@@ -556,7 +562,7 @@ fn remove_buried(
 }
 
 fn emit(
-    Band { key, start }: Band,
+    Band { key, start, .. }: Band,
     end: f64,
     edges: &[Edge],
     base: Vec3,
@@ -661,6 +667,8 @@ pub(super) fn partition(
     cells.clear();
     sweep.open.clear();
     sweep.live.clear();
+    sweep.above.clear();
+    sweep.above.resize(edges.len(), None);
     let mut next = 0;
     for xs in sweep.events.windows(2) {
         let (x, end) = (xs[0], xs[1]);
@@ -673,6 +681,9 @@ pub(super) fn partition(
         sweep
             .active
             .sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        // Kept in lateral order, the next interval's edges come almost sorted.
+        sweep.live.clear();
+        sweep.live.extend(sweep.active.iter().map(|&(i, _)| i));
         sweep.lateral.clear();
         sweep.lateral.extend(
             edges[starting]
@@ -688,7 +699,10 @@ pub(super) fn partition(
             } // Coincident boundaries enclose no area.
             let key = (lower, upper);
             let mut start = x;
-            if let Ok(i) = sweep.open.binary_search_by_key(&key, |b| b.key) {
+            if let Some(i) = sweep.above[lower]
+                && sweep.open[i].key == key
+            {
+                sweep.open[i].held = true;
                 let band = sweep.open[i];
                 let interrupted = sweep
                     .lateral
@@ -700,20 +714,27 @@ pub(super) fn partition(
                     start = band.start;
                 }
             }
-            sweep.next.push(Band { key, start });
+            sweep.next.push(Band {
+                key,
+                start,
+                held: false,
+            });
         }
-        sweep.next.sort_unstable_by_key(|b| b.key);
         for band in &sweep.open {
-            if sweep
-                .next
-                .binary_search_by_key(&band.key, |b| b.key)
-                .is_err()
-            {
-                emit(*band, x, edges, base, regions, cells, counts);
-            }
+            sweep.above[band.key.0] = None;
+        }
+        // Bands close in key order: a region's pressure is summed in the order of its bands.
+        sweep.open.retain(|band| !band.held);
+        sweep.open.sort_unstable_by_key(|band| band.key);
+        for band in &sweep.open {
+            emit(*band, x, edges, base, regions, cells, counts);
         }
         std::mem::swap(&mut sweep.open, &mut sweep.next);
+        for (i, band) in sweep.open.iter().enumerate() {
+            sweep.above[band.key.0] = Some(i);
+        }
     }
+    sweep.open.sort_unstable_by_key(|band| band.key);
     for band in &sweep.open {
         emit(*band, b.into(), edges, base, regions, cells, counts);
     }

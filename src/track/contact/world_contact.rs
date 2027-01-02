@@ -119,7 +119,7 @@ pub(crate) fn patches<O: TerrainOracle>(
     let faces = overlaps
         .iter()
         .flat_map(|hit| hit.faces.iter().map(move |face| (hit.piece, face)));
-    let affected = convex::raised_faces(faces, strip, slab.len, pen, travel);
+    let affected = convex::raised_faces(faces, strip, slab.len, pen, travel, &mut scratch.cut);
     let field_patch = SupportPatch {
         origin: slab.origin + slab.lat * field_offset,
         len: slab.len,

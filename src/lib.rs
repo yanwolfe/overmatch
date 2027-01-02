@@ -37,6 +37,8 @@ mod battle_mode;
 mod branding;
 mod camera;
 mod checked;
+/// Uneven work handed out to the compute pool's workers as they come free.
+mod claimed;
 /// A collider moved onto another rigid body (a launched turret's) drops its contact pairs, so
 /// Avian makes them again naming its new body. Mounted by `damage::plugin`, the only launcher.
 mod collider_rehome;

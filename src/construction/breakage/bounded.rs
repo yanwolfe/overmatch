@@ -46,10 +46,10 @@ use avian3d::prelude::{
 use super::fracture::bound::{Push, Rationed, SAME_WAY, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
+use crate::claimed::claimed;
 use crate::track::contact::{Ask, FixedMatter, HullMotion, Kept};
 use bevy::tasks::ParallelSliceMut;
 use bevy::utils::Parallel;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One block a body presses on one construction ([`Standing::blocks`]), as the step priced it.
 #[derive(Debug, Clone)]
@@ -408,52 +408,6 @@ fn per_owner<T: Send, R: Send + 'static>(
 /// hosted not measured (#416).
 const PARALLEL_UNITS: usize = 11;
 
-/// `work` on each of `units`, from [`PARALLEL_UNITS`] units by as many of `pool`'s workers as it
-/// has threads, each claiming one index at a time from one cursor: a unit's cost follows the plug
-/// behind its cells, which no count taken before pricing shows, so the finest claim balances
-/// best, at one atomic increment a unit (`seam_units` counts a step's). The results come back in
-/// the units' order, whichever worker took which. A worker holds its scratch around its claims,
-/// which dispatch nothing.
-fn claimed<U: Sync, R: Send + 'static>(
-    pool: &TaskPool,
-    units: &[U],
-    scratch: &Parallel<Scratch>,
-    work: impl Fn(&U, &mut Scratch) -> R + Sync,
-) -> Vec<R> {
-    let workers = pool.thread_num().min(units.len());
-    if units.len() < PARALLEL_UNITS || workers < 2 {
-        return scratch.scope(|scratch| units.iter().map(|unit| work(unit, scratch)).collect());
-    }
-    let next = AtomicUsize::new(0);
-    let (next, work) = (&next, &work);
-    let claims = pool.scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(async move {
-                scratch.scope(|scratch| {
-                    let mut done = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= units.len() {
-                            return done;
-                        }
-                        done.push((i, work(&units[i], scratch)));
-                    }
-                })
-            });
-        }
-    });
-    let mut results: Vec<Option<R>> = std::iter::repeat_with(|| None).take(units.len()).collect();
-    for (i, result) in claims.into_iter().flatten() {
-        assert!(
-            results[i].replace(result).is_none(),
-            "the cursor hands each index to one worker"
-        );
-    }
-    (results.into_iter())
-        .map(|result| result.expect("each worker claims until the cursor passes the end"))
-        .collect()
-}
-
 /// Each owner's touches, by the body pressing them.
 type Touched = BTreeMap<Entity, BTreeMap<Entity, Vec<Touch>>>;
 
@@ -602,12 +556,15 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
         if let Some(stages) = p.stages.as_deref() {
             stages.add(Work::SeamUnits, units.len() as u64);
         }
-        claimed(
-            pool,
-            &units,
-            &p.scratch,
-            |&(standing, block, push), scratch| block.give(standing, push, dt, scratch),
-        )
+        // A unit's cost follows the plug behind its cells.
+        let give = |&(standing, block, push): &(Standing, &Unpriced, Push)| {
+            (p.scratch).scope(|scratch| block.give(standing, push, dt, scratch))
+        };
+        if units.len() < PARALLEL_UNITS {
+            units.iter().map(give).collect()
+        } else {
+            claimed(pool, &units, give)
+        }
     };
     let mut gives = gives.into_iter();
     for (root, _, bodies) in ready {

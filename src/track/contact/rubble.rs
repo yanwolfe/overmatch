@@ -29,7 +29,7 @@
 //! - **Work while held against rubble** (DERIVED from the loops): one AABB query per tank
 //!   ([`RubbleQuery::near`], [`footprint_radius`]) selects its N candidates. Each side rejects N
 //!   candidates against its slabs' union bounds. For L stations and P survivors this means
-//!   N + L × P bounds checks, with one station dispatch when P > 0. Every slab AABB pass makes
+//!   N + L × P bounds checks. Every slab AABB pass makes
 //!   six support-map queries; only a positive-volume pass prepares the boundary triangles, once
 //!   per surface in the shared snapshot. Support-map and clipping work also depend on
 //!   the shape's complexity. `forces::collect_bearings` partitions the covered faces
@@ -520,21 +520,18 @@ impl RubbleBodies<'_> {
         asks
     }
 
-    /// Each station's overlaps in gather order. One side owns the station batch; its union
-    /// bounds reject candidates before station dispatch, without changing an individual slab.
+    /// Each station's overlaps in gather order. The union of one side's stations bounds the
+    /// candidates first, without changing what an individual slab finds. Serial: the tasks are the
+    /// sides (`super::Ground::read`).
     pub(crate) fn in_slabs(&self, slabs: &[Slab]) -> Vec<Vec<SlabOverlap>> {
         if self.active.is_empty() || slabs.is_empty() {
             return vec![Vec::new(); slabs.len()];
         }
-        self.in_slabs_on_pool(slabs, ComputeTaskPool::get())
-    }
-
-    fn in_slabs_on_pool(&self, slabs: &[Slab], pool: &TaskPool) -> Vec<Vec<SlabOverlap>> {
-        let prepared: Vec<_> = slabs.iter().map(|slab| (slab, slab.aabb())).collect();
-        let (lo, hi) = prepared.iter().fold(
-            (Vec3::INFINITY, Vec3::NEG_INFINITY),
-            |(lo, hi), &(_, (a, b))| (lo.min(a), hi.max(b)),
-        );
+        let bounds: Vec<_> = slabs.iter().map(Slab::aabb).collect();
+        let (lo, hi) = (bounds.iter())
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &(a, b)| {
+                (lo.min(a), hi.max(b))
+            });
         #[cfg(test)]
         self.surface_checks
             .fetch_add(self.active.len(), Ordering::Relaxed);
@@ -550,23 +547,13 @@ impl RubbleBodies<'_> {
         if candidates.is_empty() {
             return vec![Vec::new(); slabs.len()]; // The side's entire envelope is clear.
         }
-        self.count(Work::BeltDispatches, 1);
         self.count(Work::BeltSlabChecks, slabs.len() * candidates.len());
-        // Bevy 0.20.1 ParallelSlice preserves input order across station chunks.
-        prepared
-            .par_splat_map(pool, None, |_, stations| {
-                stations
-                    .iter()
-                    .map(|&(slab, bounds)| {
-                        candidates
-                            .iter()
-                            .filter_map(|&piece| self.overlap(piece, slab, bounds))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>()
+        (slabs.iter().zip(bounds))
+            .map(|(slab, bounds)| {
+                (candidates.iter())
+                    .filter_map(|&piece| self.overlap(piece, slab, bounds))
+                    .collect()
             })
-            .into_iter()
-            .flatten()
             .collect()
     }
 
@@ -813,12 +800,9 @@ mod tests {
                         hits.len() > 1,
                         "fixture must cross candidate batch boundaries"
                     );
-                    assert_eq!(
-                        actual.in_slabs_on_pool(std::slice::from_ref(&slab), &pool),
-                        vec![hits]
-                    );
+                    assert_eq!(actual.in_slab(&slab), hits);
                     // Fixture: disjoint station envelopes and an empty station exercise the
-                    // side union and station chunk boundaries. Batching cannot change a station.
+                    // side union. Batching cannot change a station.
                     let stations = [0.0, 9.0, 18.0, 40.0, 100.0].map(|x| Slab {
                         origin: Vec3::new(x, 0.3, -0.1),
                         len: 1.0,
@@ -828,7 +812,7 @@ mod tests {
                         stations.iter().map(|s| reference.in_slab(s)).collect();
                     assert!(independent.iter().any(Vec::is_empty));
                     assert!(independent.iter().any(|hits| !hits.is_empty()));
-                    assert_eq!(actual.in_slabs_on_pool(&stations, &pool), independent);
+                    assert_eq!(actual.in_slabs(&stations), independent);
                     assert_eq!(actual.active, reference.active);
                     assert_eq!(actual.by_collider, reference.by_collider);
                     for (a, b) in actual.surfaces.iter().zip(reference.surfaces.iter()) {
