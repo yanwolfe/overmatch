@@ -17,6 +17,7 @@ pub mod rest_test;
 pub mod solid_ground;
 pub mod solver_cost;
 pub mod surface_motion;
+pub mod written;
 
 use avian3d::dynamics::solver::islands::RestTest;
 use bevy::prelude::*;

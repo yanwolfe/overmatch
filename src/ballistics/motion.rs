@@ -6,6 +6,7 @@
 //! composed physics pose seen by the walk, independently of rendering or frame count.
 
 use crate::avian_ext::child_poses::Reenabled;
+use crate::avian_ext::written::Written;
 use avian3d::prelude::{
     Collider, ColliderOf, ColliderTransform, Position, RigidBody, RigidBodyColliders, Rotation,
     SimpleCollider,
@@ -30,10 +31,9 @@ pub(super) struct Poses {
 /// table (the `Remove` observers [`forget_collider`] and [`forget_body`]).
 ///
 /// The tables are kept, not rebuilt: a boundary rewrites only the entries whose pose inputs were
-/// written since the last one, and closes the entries that moved in the last interval. An entry
-/// nothing wrote keeps the endpoints it had, which are the endpoints a full recompute would give
-/// it. Bevy's change filters still scan the matching entities; pose composition and hash-table
-/// writes are limited to the changed entries.
+/// written since the last one ([`Written`]), and closes the entries that moved in the last interval.
+/// An entry nothing wrote keeps the endpoints it had, which are the endpoints a full recompute
+/// would give it.
 #[derive(Resource, Default)]
 pub(super) struct ColliderMotion {
     pub colliders: HashMap<Entity, Poses>,
@@ -107,6 +107,20 @@ fn admitted(
     admitted
 }
 
+/// `written`, then those of `admitted` it does not name.
+fn each_once(
+    written: impl Iterator<Item = Entity>,
+    admitted: &HashSet<Entity>,
+) -> impl Iterator<Item = Entity> {
+    let mut rest = admitted.clone();
+    let written: Vec<_> = (written)
+        .inspect(|entity| {
+            rest.remove(entity);
+        })
+        .collect();
+    written.into_iter().chain(rest)
+}
+
 /// The game's damage model: a collider born at a boundary starts at its birth pose, before
 /// physics can move it. A replaced shape is new geometry at that same boundary. A body or
 /// collider born since the last run is `Added`; a replaced shape is `Changed`; a re-enabled one
@@ -114,7 +128,7 @@ fn admitted(
 pub(super) fn seed_births(
     mut history: ResMut<ColliderMotion>,
     colliders: Colliders,
-    changed: Query<Entity, Changed<Collider>>,
+    changed: Written<(Collider,), With<Collider>>,
     bodies: Query<(&Position, &Rotation)>,
     roots: Query<(Entity, &Position, &Rotation), With<RigidBody>>,
     added: Query<Entity, Added<RigidBody>>,
@@ -146,10 +160,7 @@ pub(super) fn seed_births(
             history.seeded_enabled.insert(entity);
         }
     }
-    for entity in changed
-        .iter()
-        .chain(admitted.iter().copied().filter(|&e| !changed.contains(e)))
-    {
+    for entity in each_once(changed.iter(), &admitted) {
         // An admitted entity may be no collider, despawning, or still disabled by another
         // component.
         let Ok((_, position, rotation, _, owner, local)) = colliders.get(entity) else {
@@ -207,19 +218,7 @@ pub(super) fn place_children(
 pub(super) fn snapshot(
     mut history: ResMut<ColliderMotion>,
     colliders: Colliders,
-    written: Query<
-        Entity,
-        (
-            With<Collider>,
-            Or<(
-                Changed<Position>,
-                Changed<Rotation>,
-                Changed<Collider>,
-                Changed<ColliderOf>,
-                Changed<ColliderTransform>,
-            )>,
-        ),
-    >,
+    written: Written<(Position, Rotation, Collider, ColliderOf, ColliderTransform), With<Collider>>,
     bodies: Query<(&Position, &Rotation)>,
     roots: Query<(Entity, &Position, &Rotation), With<RigidBody>>,
     written_roots: Query<
@@ -253,12 +252,10 @@ pub(super) fn snapshot(
     let mut largest_motion = 0.0f32;
     // Entries written, of other colliders and of armour- or crew-box-layer ones: a cost count.
     let mut inserts = [0u64; 2];
-    for entity in written.iter().chain(
-        enabled
-            .iter()
-            .copied()
-            .filter(|&e| !written.contains(e) && colliders.contains(e)),
-    ) {
+    // A re-enabled entity may be no collider, despawning, or still disabled by another component.
+    for entity in each_once(written.iter(), &enabled)
+        .filter(|&entity| !enabled.contains(&entity) || colliders.contains(entity))
+    {
         let (_, position, rotation, collider, owner, local) = colliders
             .get(entity)
             .expect("game's damage model: a written or re-enabled collider has its required pose");

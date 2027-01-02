@@ -6,6 +6,7 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 use crate::Layer;
+use crate::avian_ext::written::Written;
 use crate::track::terrain::FieldSurface;
 
 /// The belt uses its hull's physical response class; sensors and query-only volumes are not matter.
@@ -89,16 +90,7 @@ fn admit_inserted(
 
 /// In-place shape/layer edits and removal of observation semantics must pass the same gate.
 fn admit_changed(
-    changed: Query<
-        (
-            Entity,
-            &Collider,
-            &CollisionLayers,
-            Has<Sensor>,
-            Has<FieldSurface>,
-        ),
-        Or<(Changed<Collider>, Changed<CollisionLayers>)>,
-    >,
+    written: Written<(Collider, CollisionLayers), With<Collider>>,
     colliders: Query<(
         Entity,
         &Collider,
@@ -110,9 +102,9 @@ fn admit_changed(
     mut fields: RemovedComponents<FieldSurface>,
     sources: Sources,
 ) {
-    changed
-        .par_iter()
-        .for_each(|candidate| refuse_unsupported(candidate, &sources));
+    for candidate in colliders.iter_many(written.iter()).matched() {
+        refuse_unsupported(candidate, &sources);
+    }
     // A removed marker may outlive its collider or entity: neither still has geometry to admit.
     use bevy::ecs::query::QueryEntityError;
     colliders
