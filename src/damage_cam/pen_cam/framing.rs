@@ -119,18 +119,20 @@ fn raised(flat: Vec3, degrees: f32) -> Vec3 {
 }
 
 /// Of a body or several, the corners farthest along 13 ways and back: near enough their hull for a frame.
-fn outline<'a>(bodies: impl Iterator<Item = &'a Body<'a>> + Clone) -> Vec<Vec3> {
-    let ways = (0..27)
-        .map(|n| IVec3::new(n / 9 - 1, n / 3 % 3 - 1, n % 3 - 1).as_vec3())
-        .skip(14);
-    let corners: Vec<Vec3> = bodies
-        .flat_map(|body| body.corners().collect::<Vec<_>>())
+fn outline<'a>(bodies: impl Iterator<Item = &'a Body<'a>>) -> Vec<Vec3> {
+    let ways = (0..27).map(|n| IVec3::new(n / 9 - 1, n / 3 % 3 - 1, n % 3 - 1).as_vec3());
+    let mut farthest: Vec<(Vec3, f32, Option<Vec3>)> = (ways.filter(|way| *way != Vec3::ZERO))
+        .map(|way| (way, f32::NEG_INFINITY, None))
         .collect();
-    let farthest =
-        |way: Vec3| (corners.iter().copied()).max_by(|a, b| a.dot(way).total_cmp(&b.dot(way)));
-    ways.flat_map(|way| [way, -way])
-        .filter_map(farthest)
-        .collect()
+    for corner in bodies.flat_map(|body| body.corners()) {
+        for (way, far, at) in &mut farthest {
+            let here = corner.dot(*way);
+            if here > *far {
+                (*far, *at) = (here, Some(corner));
+            }
+        }
+    }
+    farthest.into_iter().filter_map(|(.., at)| at).collect()
 }
 
 /// About [`SAMPLES`] corners of `bodies`.
