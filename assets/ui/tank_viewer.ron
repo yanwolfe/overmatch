@@ -191,7 +191,7 @@
         tank: (
             // What wears no paint, by its name in assets/materials/materials.ron; the tracks are drawn as it is.
             bare: ("Rubber", ("#3A3F43", Taste("hit: rubber and tracks, before paint"))),
-            dims: (0.42, Taste("hit: the paint steps back by this much once the eye is near, before the hit's own light")),
+            dims: (0.42, Taste("hit: the paint steps back by this much round a cut, before its faces")),
             // What stands behind a cut.
             quiet: (
                 module: ("#232D35", Taste("hit: behind a cut machinery is a still shape, darker than any steel at the cut")),

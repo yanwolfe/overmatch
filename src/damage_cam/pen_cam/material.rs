@@ -256,7 +256,7 @@ pub(super) struct Header {
     pub(super) least_held: f32,
     /// How hot the channel's end is.
     pub(super) heat: f32,
-    /// How much the paint steps back.
+    /// How much the paint steps back round a cut.
     pub(super) dims: f32,
     /// How much of its light what is behind the tank keeps: 0 in the corner, where there is nothing.
     pub(super) keeps: f32,

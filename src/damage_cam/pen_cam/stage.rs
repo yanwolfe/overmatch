@@ -555,7 +555,6 @@ impl Scene<'_> {
         let mut header = Header {
             keeps,
             pixel,
-            dims: self.push * look.dims.0.0,
             bore: plan.calibre * look.channel_calibres.0.0,
             least_held: look.least_held_px.0.0 * moment.px,
             ..default()
@@ -576,6 +575,7 @@ impl Scene<'_> {
         };
         header.cut = Some(cut.plane.out.extend(cut.plane.at + self.cut_off()));
         (header.stop, header.along, header.left) = (cut.stop, cut.along, cut.left);
+        header.dims = self.push * look.dims.0.0;
         let line = &plan.line;
         let since = c - moment.pace.corner(line.time_at(line.length()));
         let Vec2 { x: after, y: over } = look.held_s.0.0;
