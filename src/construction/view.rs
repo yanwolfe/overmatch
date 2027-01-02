@@ -80,11 +80,11 @@ use serde::Deserialize;
 
 use super::ConstructionKind;
 use super::breakage::{
-    Breakage, Event, HOLES_PER_CHUNK, Hole, Layout, Piece, Record, Recorded, ReplicaSet, Shape,
-    on_face, open_ends,
+    Breakage, Event, HOLES_PER_CHUNK, Layout, Piece, Record, Recorded, ReplicaSet, Shape,
 };
 use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
+use super::hole::{self, Hole, Made, PAST_M, Solid};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
@@ -109,6 +109,7 @@ pub(crate) mod joinery;
 pub(crate) mod pressed;
 mod relief;
 /// The wires along a line of poles.
+mod thrown;
 pub(crate) mod wires;
 mod wood;
 pub(crate) use halves::Halves;
@@ -1464,12 +1465,17 @@ pub(crate) fn piece_hole_table(
 
 /// A hole table (the layout is `assets/shaders/construction_holes.wesl`'s), mesh-local metres: one
 /// header per slot, a slot being a face tag − 1 that names the law chunk it draws, or none; then
-/// each named chunk's holes, [`HOLES_PER_CHUNK`] at most, and its hull's planes, all drawn
+/// each named chunk's [`laid`], its holes, [`HOLES_PER_CHUNK`] at most, and its hull's planes, all drawn
 /// `offset` back from the asset frame. `None` when no named chunk shows a hole.
+///
+/// A chunk is drawn open where it is cut itself, as rounds and sight meet it. But what coats a wall comes off
+/// farther than the hole ([`coat_off_m`]), so the holes of every chunk about it, standing or gone, take off its coat
+/// ([`COAT_ONLY`]): one that came off stays off when the chunk with the hole falls. Its own come first, and one that
+/// several chunks hold counts once.
 ///
 /// A tree's bark stands off its chunk's hull, to either side of it. There each plane lies where the
 /// chunk's drawn wood ends that way, and a hole that opens on the hull opens on the bark
-/// ([`through_bark`]). A chunk that draws no wood of its own there shows no hole ([`wood`]). Nor does a
+/// ([`Solid::through`]). A chunk that draws no wood of its own there shows no hole ([`wood`]). Nor does a
 /// tree draw the wall between two chunks drawn together, and what lies behind it is the inside of its
 /// bark: the plane there is left out, and the other's holes follow its own, so a round's channel runs on
 /// into the dark. One through both is then seen through from neither side.
@@ -1479,7 +1485,7 @@ fn table(
     holes: &[Vec<Hole>],
     offset: Vec3,
 ) -> Option<Vec<Vec4>> {
-    let (asset, layout) = (&kind.asset, &kind.layout);
+    let layout = &kind.layout;
     let cut = kind.dressing().limbs().map(|limbs| &limbs.wood.cut);
     let slots: Vec<Option<usize>> = slots.collect();
     let headers = slots.len();
@@ -1495,27 +1501,27 @@ fn table(
             .map(|p| p - offset)
             .collect()
     };
-    let channels = |c: usize, planes: &[(Vec3, f32)], drawn: &[Vec3]| -> Vec<[Vec4; 2]> {
-        let centroid = Vec3::from_array(asset.chunks[layout.chunks[c] as usize].centroid) - offset;
-        let at = |mm: [i16; 3]| centroid + Vec3::from_array(mm.map(f32::from)) / 1000.0;
-        (holes.get(c).into_iter().flatten())
-            .map(|hole| {
-                let mut ends = (at(hole.from), at(hole.to));
-                if !drawn.is_empty() {
-                    ends = through_bark(planes, drawn, ends);
-                }
-                [
-                    ends.0.extend(f32::from(hole.radius) / 1000.0),
-                    ends.1.extend(0.0),
-                ]
-            })
-            .collect()
-    };
+    let all: Vec<(usize, Hole, Solid)> = (holes.iter().enumerate())
+        .flat_map(|(c, holes)| holes.iter().map(move |hole| (c, *hole)))
+        .map(|(c, hole)| (c, hole, hole.solid(kind.baked_centroid(c) - offset)))
+        .collect();
     for (slot, &c) in slots.iter().enumerate() {
-        let Some(c) = c.filter(|&c| holes.get(c).is_some_and(|holes| !holes.is_empty())) else {
+        let Some(c) = c else {
             continue;
         };
-        let (planes, drawn) = (hull(c), wood(c));
+        let (planes, laid) = (hull(c), laid(kind, c, offset));
+        let grained = laid[3] == Vec4::ZERO;
+        // Its own first.
+        let mut about: Vec<&(usize, Hole, Solid)> = (all.iter())
+            .filter(|(of, _, solid)| {
+                *of == c || solid.near(&planes, coat_off_m(solid.back as f32, grained))
+            })
+            .collect();
+        about.sort_by_key(|(of, ..)| *of != c);
+        if about.is_empty() {
+            continue;
+        }
+        let drawn = wood(c);
         if cut.is_some() && drawn.is_empty() {
             continue;
         }
@@ -1539,18 +1545,36 @@ fn table(
             })
             .map(|&(n, o)| n.extend(farthest(&drawn, n).unwrap_or(o)))
             .collect();
-        let mut cut_here = channels(c, &planes, &drawn);
-        for &(b, _) in &beside {
-            cut_here.extend(channels(b, &hull(b), &wood(b)));
+        let mut shown: Vec<(usize, Hole, [Vec4; 3])> = Vec::new();
+        for &(of, hole, solid) in about {
+            if shown.len() == HOLES_PER_CHUNK {
+                break;
+            }
+            let (solid, opens) = if beside.iter().any(|&(b, _)| b == of) {
+                (solid.through(&wood(of)), true)
+            } else if of == c || cut.is_none() {
+                (solid.through(&drawn), of == c)
+            } else {
+                continue; // A tree's wood shows no hole across a wall that is drawn.
+            };
+            let centroid = kind.baked_centroid(of);
+            if !(shown.iter())
+                .any(|(b, other, _)| hole.same(centroid, other, kind.baked_centroid(*b)))
+            {
+                shown.push((of, hole, records(solid, opens)));
+            }
         }
-        cut_here.truncate(HOLES_PER_CHUNK);
+        if shown.is_empty() {
+            continue;
+        }
         table[slot] = Vec4::new(
             table.len() as f32,
-            cut_here.len() as f32,
+            shown.len() as f32,
             open.len() as f32,
             0.0,
         );
-        table.extend(cut_here.into_iter().flatten());
+        table.extend(laid);
+        table.extend(shown.into_iter().flat_map(|(.., records)| records));
         table.extend(open);
     }
     (table.len() > headers).then_some(table)
@@ -1561,17 +1585,80 @@ fn farthest(drawn: &[Vec3], n: Vec3) -> Option<f32> {
     drawn.iter().map(|p| n.dot(*p)).reduce(f32::max)
 }
 
-/// The ends of a hole cut in the hull of `planes`, moved out to where the wood `drawn` on it ends: a
-/// round's channel along its line ([`open_ends`]), a dish, whose ends are one, along the face it lies on.
-fn through_bark(planes: &[(Vec3, f32)], drawn: &[Vec3], (from, to): (Vec3, Vec3)) -> (Vec3, Vec3) {
-    if from != to {
-        return open_ends(planes, drawn, from, to);
+/// How far past the edge of a hole `radius` wide its wall's coat is off at most (`construction_coat.wesl`), farther
+/// along the grain of what has one (`construction_holes.wesl`).
+fn coat_off_m(radius: f32, grained: bool) -> f32 {
+    let look = crate::vfx::construction_coat();
+    // Its noise, in [-1, 1], counts twice: as it wears, and finer.
+    let off = look.struck * radius.powf(2.0 / 3.0) * (1.0 + 2.0 * look.ragged);
+    if grained {
+        (radius + off) * crate::vfx::construction_holes().splinter_long - radius
+    } else {
+        off
     }
-    let bark_m = (on_face(planes, from)).and_then(|(n, o)| Some((n, farthest(drawn, n)? - o)));
-    match bark_m {
-        Some((n, out)) if out > 0.0 => (from, to + n * out),
-        _ => (from, to), // It lies inside the chunk, or on a face the bark does not stand off.
-    }
+}
+
+/// What chunk `c` is laid of, its places `offset` back from the asset frame, as `Laid` in
+/// `construction_torn.wesl` states it: brickwork in the units of its visual, all else along its grain.
+fn laid(kind: &ConstructionKind, c: usize, offset: Vec3) -> [Vec4; 5] {
+    let e = usize::from(kind.layout.element_of[c]);
+    let look = ElementLook::of(kind, e);
+    let (depth, face) = look.depth;
+    let material = &kind.asset.materials[usize::from(kind.asset.elements[e].material)];
+    let units = crate::substances::SubstanceRegistry::shipped_static()
+        .visual(material)
+        .and_then(relief::units);
+    let (run, phase, cell, headers) = match (units, look.frame) {
+        (Some(units), _) => {
+            let [course, head, leaf] = [&units.course_m, &units.head_m, &units.leaf_m].map(|m| m.0);
+            let cell = Vec4::new(head, course, leaf, units.stagger.0);
+            (
+                look.run,
+                units.course_phase_m.0,
+                cell,
+                units.headers_every.0,
+            )
+        }
+        (None, SurfaceFrame::Grain(grain)) => (Vec3::from_array(grain), 0.0, Vec4::ZERO, 0),
+        (None, SurfaceFrame::Upright) => (look.run, 0.0, Vec4::ZERO, 0),
+    };
+    let run = run.normalize();
+    let into = (depth - run * depth.dot(run))
+        .try_normalize()
+        .unwrap_or_else(|| run.any_orthonormal_vector());
+    let up = into.cross(run);
+    [
+        run.extend(run.dot(offset)),
+        up.extend(up.dot(offset) - phase),
+        into.extend(into.dot(offset) - face),
+        cell,
+        Vec3::from_array(look.core).extend(headers as f32),
+    ]
+}
+
+/// Added in the table to how a hole was made, where it is cut in a chunk beside the one it is written for and takes
+/// off that one's coat alone.
+const COAT_ONLY: usize = 3;
+
+/// A hole as the table holds it: `(start, front)`, `(axis, length)`, `(flares, slope, back, how it was made)`; and
+/// whether it `opens` the chunk it is written for, or is [`COAT_ONLY`] there.
+fn records(hole: Solid, opens: bool) -> [Vec4; 3] {
+    let start = hole.from + hole.axis * hole.opens;
+    let made = match hole.made {
+        Made::Bored => 0.0,
+        Made::Blind => 1.0,
+        Made::Thrown => 2.0,
+    };
+    [
+        start.as_vec3().extend(hole.front as f32),
+        (hole.axis.as_vec3()).extend((hole.ends - hole.opens) as f32),
+        Vec4::new(
+            (hole.flares - hole.opens) as f32,
+            hole.slope as f32,
+            hole.back as f32,
+            if opens { made } else { made + COAT_ONLY as f32 },
+        ),
+    ]
 }
 
 /// Resolution: skip numerically unresolved contact edges (m) before normalizing their direction.
@@ -1615,10 +1702,12 @@ impl Strips {
 /// two standing chunks, a dark strip along each edge of their shared face that lies on a bounding
 /// plane of the first chunk's element, where the crack opens to the element's surface, drawn
 /// where [`broken_mesh`] draws that edge ([`relief`]), and in a kind drawn in limbs along each edge
-/// where the wall between the two meets the bark. `None` when no crack shows.
+/// where the wall between the two meets the bark; and only where the `holes` of the two leave matter to
+/// part. `None` when no crack shows.
 pub(crate) fn crack_mesh(
     kind: &ConstructionKind,
     shape: &Shape,
+    holes: &[Vec<Hole>],
     look: &crate::vfx::ConstructionCracks,
 ) -> Option<Mesh> {
     let layout = &kind.layout;
@@ -1636,9 +1725,26 @@ pub(crate) fn crack_mesh(
         {
             continue;
         }
+        let mut gone = Vec::new();
+        for c in [joint.a, b] {
+            let Some(holes) = holes.get(c).filter(|holes| !holes.is_empty()) else {
+                continue;
+            };
+            let drawn: Vec<Vec3> = (cut.into_iter().flat_map(|cut| cut.drawn(c))).collect();
+            let solid = |hole: &Hole| hole.solid(kind.baked_centroid(c)).through(&drawn);
+            gone.extend(holes.iter().map(solid));
+        }
+        let mut add = |(p, q): (Vec3, Vec3), out: Vec3| {
+            let long = p.distance(q);
+            let way = (q - p) / long;
+            for left in hole::left(&gone, p, way, (0.0, f64::from(long))) {
+                let at = |end: hole::End| p + way * end.at as f32;
+                strips.add((at(left.enters), at(left.leaves)), out, look);
+            }
+        };
         if let Some(cut) = cut {
             for (edge, out) in cut.rims(joint.a, b) {
-                strips.add(edge, out, look);
+                add(edge, out);
             }
             continue;
         }
@@ -1665,7 +1771,7 @@ pub(crate) fn crack_mesh(
                     None => vec![p, q],
                 };
                 for pair in line.windows(2) {
-                    strips.add((pair[0], pair[1]), out, look);
+                    add((pair[0], pair[1]), out);
                 }
             }
         }
@@ -1876,13 +1982,14 @@ fn present_record(
         for (event, tick) in events {
             let gives = gives(&shape, event, &breakage.kind.layout);
             shape.apply(event, &breakage.kind.layout);
+            let age_ticks = clock
+                .since(tick)
+                .expect("an entry is due only once the clock has passed its tick");
             let mut tell = |broke| {
                 breaks.write(crumbs::BreakShown {
                     construction: root,
                     broke,
-                    age_ticks: clock
-                        .since(tick)
-                        .expect("an entry is due only once the clock has passed its tick"),
+                    age_ticks,
                 });
             };
             (gives.into_iter())
@@ -1894,13 +2001,25 @@ fn present_record(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
                     let c = usize::from(c);
-                    let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
-                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
+                    let rises = rubble.raise(&breakage.crush(c, lay), level, tick);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), rises));
                 }
-                Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
+                Event::Dust(c, left) => tell(crumbs::Broke::Dust(
+                    usize::from(c),
+                    Vec3::from(left.map(f32::from)),
+                )),
                 Event::Hole(c, hole) => {
-                    holes.0[usize::from(c)].push(hole);
-                    tell(crumbs::Broke::Hole(usize::from(c), hole));
+                    let c = usize::from(c);
+                    if !crumbs::long_ago(age_ticks) {
+                        let (kind, centroid) = (&breakage.kind, breakage.kind.baked_centroid(c));
+                        let solid = |hole: &Hole| hole.solid(centroid);
+                        let before: Vec<Solid> = holes.0[c].iter().map(solid).collect();
+                        let took = solid(&hole).takes(&kind.layout.blocks[c], &before);
+                        if let Some(took) = took {
+                            tell(crumbs::Broke::Hole(c, hole, took));
+                        }
+                    }
+                    holes.0[c].push(hole);
                 }
                 Event::Wear(_) | Event::Crack(_) | Event::Separate(_) => {}
             }
@@ -1955,7 +2074,7 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
                 false => (j, Gave::PartedLater),
             })
             .collect(),
-        Event::Dust(c) | Event::Crushed(c, ..) => {
+        Event::Dust(c, _) | Event::Crushed(c, ..) => {
             let c = usize::from(c);
             let of = |&j: &usize| {
                 let joint = &layout.joints[j];
@@ -2096,7 +2215,8 @@ fn redraw(
                 sections: fresh,
             });
         }
-        let child = crack_mesh(kind, &shape, crate::vfx::construction_cracks())
+        let holes = holes.map_or(&[][..], |holes| &holes.0);
+        let child = crack_mesh(kind, &shape, holes, crate::vfx::construction_cracks())
             .zip(surfaces.look.as_ref())
             .map(|(cracks, look)| {
                 commands
@@ -2243,6 +2363,21 @@ pub(crate) struct DrawnPieces<'w, 's> {
 }
 
 impl DrawnPieces<'_, '_> {
+    /// The frame that chunk `c` of the construction `root` is drawn in as part of a piece, the last one to
+    /// have it; `None` while it stands.
+    fn frame(&self, root: Entity, c: usize) -> Option<Isometry3d> {
+        (self.pieces.iter())
+            .filter(|(_, piece, dressed, visibility)| {
+                dressed.construction == root
+                    && **visibility != Visibility::Hidden
+                    && piece.chunks.binary_search(&(c as u16)).is_ok()
+            })
+            .max_by_key(|(_, piece, ..)| piece.born)
+            .map(|(pose, _, dressed, _)| {
+                pose.to_isometry() * Isometry3d::from_translation(-dressed.origin)
+            })
+    }
+
     /// Push the chunk hulls of every shown piece reaching within `radius` of `centre` (world, m)
     /// onto `hulls`.
     pub(crate) fn near(&self, centre: Vec3, radius: f32, hulls: &mut HullField) {
@@ -2548,6 +2683,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<ShownFill>()
         .init_resource::<Runs>()
         .add_message::<crumbs::BreakShown>()
+        .add_message::<crumbs::CameLoose>()
         .add_message::<pressed::SoleLaid>()
         .add_message::<StepShown>()
         .add_observer(show_specimens)
@@ -2570,6 +2706,7 @@ pub(crate) fn plugin(app: &mut App) {
                 run_out,
                 dress_pieces,
                 show_pieces,
+                thrown::throw,
                 pressed::press,
                 redraw,
                 joinery::rehang,
@@ -2727,11 +2864,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The game's construction destruction view reads crack dimensions from their presentation
-    /// owner. Fixture: two unit cubes meet inside one element; scaling the owner's dimensions
-    /// must scale each strip's width and lift. A fixed width or standoff fails either choice.
-    #[test]
-    fn crack_geometry_reads_its_presentation_owner() {
+    /// Fixture: two unit cubes that met inside one element, the joint between them cracked.
+    fn parted_cubes() -> (ConstructionKind, Shape) {
         let mut kind = (*shipped_house()).clone();
         let layout = &mut kind.layout;
         layout.chunks = vec![0, 1];
@@ -2752,6 +2886,42 @@ pub(crate) mod tests {
         kind.dressing = Dressing::bare(&kind.layout).into();
         let mut shape = Shape::intact(&kind.layout);
         shape.cracked[0] = true;
+        (kind, shape)
+    }
+
+    /// A CRACK RUNS ONLY WHERE THERE IS WALL TO PART: none hangs in the opening a shell made across it.
+    /// Mutant: the strips drawn whole.
+    /// Fixture: an opening 40 cm wide through [`parted_cubes`], over the middle of their joint.
+    #[test]
+    fn no_crack_hangs_in_an_opening() {
+        let (kind, shape) = parted_cubes();
+        let opening = hole::Cut {
+            from: Vec3::new(1.0, 0.5, 0.0),
+            to: Vec3::new(1.0, 0.5, 1.0),
+            front: 0.2,
+            back: 0.2,
+            speed: 0.0,
+            burst: true,
+        };
+        let holes = [0, 1].map(|c| Vec::from_iter(opening.hole(kind.baked_centroid(c))));
+        let long = |holes: &[Vec<Hole>]| -> f32 {
+            let look = crate::vfx::construction_cracks();
+            let mesh = crack_mesh(&kind, &shape, holes, look).expect("the joint is cracked");
+            let positions = float3(&mesh, Mesh::ATTRIBUTE_POSITION);
+            let along = |strip: &[[f32; 3]]| Vec3::from(strip[0]).distance(strip[1].into());
+            positions.chunks(4).map(along).sum()
+        };
+        // DERIVED: the joint's edge is open 40 cm on each of the two faces the opening crosses.
+        let lost = long(&[]) - long(&holes);
+        assert!((lost - 0.8).abs() < 0.01, "{lost} m");
+    }
+
+    /// The game's construction destruction view reads crack dimensions from their presentation
+    /// owner: scaling the owner's dimensions must scale each strip's width and lift. A fixed width or
+    /// standoff fails either choice.
+    #[test]
+    fn crack_geometry_reads_its_presentation_owner() {
+        let (kind, shape) = parted_cubes();
         let owner = crate::vfx::construction_cracks();
         for scale in [0.5, 2.0] {
             let look = crate::vfx::ConstructionCracks {
@@ -2759,7 +2929,8 @@ pub(crate) mod tests {
                 standoff_m: owner.standoff_m * scale,
                 color_srgb: owner.color_srgb,
             };
-            let mesh = crack_mesh(&kind, &shape, &look).expect("the fixture opens surface cracks");
+            let mesh =
+                crack_mesh(&kind, &shape, &[], &look).expect("the fixture opens surface cracks");
             let positions = float3(&mesh, Mesh::ATTRIBUTE_POSITION);
             let normals = float3(&mesh, Mesh::ATTRIBUTE_NORMAL);
             let (quads, remainder) = positions.as_chunks::<4>();
@@ -3313,16 +3484,17 @@ pub(crate) mod tests {
     }
 
     /// THE TABLE IS WHAT THE SHADER WALKS (`construction_holes.wesl`): chunk `c`'s header at record `c`
-    /// names where its records start, how many holes and how many planes follow; each hole is its
-    /// capsule in mesh-local metres (the chunk's centroid plus the record's millimetres), and its
-    /// hull's planes follow. A chunk no longer standing, or holding no hole, has an empty header.
-    /// At most [`HOLES_PER_CHUNK`] holes are written and the header counts exactly those, or the
-    /// shader reads its planes from the wrong records. The holes are ASSUMED fixture data, set
-    /// directly rather than cut by law.
+    /// names where its records start, how many holes and how many planes follow: what it is laid of, then each
+    /// hole, its [`Solid`] in mesh-local metres (the chunk's centroid plus the record's millimetres), and its
+    /// hull's planes. Its own holes come first, then those of the chunks about it, each once and for the coat alone,
+    /// so a coat comes off across a chunk's border and stays off when the chunk with the hole is gone. A chunk no
+    /// longer standing, or far from every hole, has an empty header. At most [`HOLES_PER_CHUNK`] holes are written
+    /// and the header counts exactly those, or the shader reads its planes from the wrong records. The holes are
+    /// ASSUMED fixture data, set directly rather than cut by law.
     #[test]
     fn the_hole_table_carries_each_standing_chunk_s_holes_and_hull() {
         let kind = bare_house();
-        let (asset, layout) = (&kind.asset, &kind.layout);
+        let layout = &kind.layout;
         let (e, chunks) = chunked_element(&kind);
         let (c, dust) = (chunks.start, chunks.start + 1);
         let mut shape = Shape::intact(layout);
@@ -3330,69 +3502,204 @@ pub(crate) mod tests {
         let mut holes = vec![Vec::new(); layout.chunks.len()];
         assert_eq!(hole_table(&kind, &shape, &holes), None, "no hole");
 
-        let channel = Hole {
+        let round = Hole {
             from: [-120, 40, 0],
-            to: [-120, 40, 250],
-            radius: 60,
+            way: [0, 0, i16::MAX],
+            long: 250,
+            front: 60,
+            back: 160,
+            speed: 12,
+            burst: false,
         };
-        let dish = Hole {
+        let burst = Hole {
             from: [300, -5, 125],
-            to: [300, -5, 125],
-            radius: 210,
+            way: [0, 0, -i16::MAX],
+            long: 250,
+            front: 210,
+            back: 210,
+            speed: 9,
+            burst: true,
         };
-        holes[c] = vec![channel, dish];
-        holes[dust] = vec![channel];
+        // In the chunk that is gone: the first once more, another 30 cm beside the one that stands, and one 5 m off.
+        let planes = &layout.blocks[c].planes;
+        let centroid = kind.baked_centroid(c);
+        let side = (planes.iter().map(|&(n, o)| (o - n.dot(centroid)) / n.x))
+            .filter(|&x| x > 0.0)
+            .fold(f32::INFINITY, f32::min);
+        let held_by_dust = |off_mm: Vec3| {
+            let from = off_mm + (centroid - kind.baked_centroid(dust)) * 1000.0;
+            let from = from.round().to_array().map(|mm| mm as i16);
+            Hole { from, ..round }
+        };
+        let [beside, far] = [0.3, 5.0].map(|m| Vec3::X * (side + m) * 1000.0);
+        holes[c] = vec![round, burst];
+        holes[dust] = vec![
+            held_by_dust(Vec3::from(round.from.map(f32::from))),
+            held_by_dust(beside),
+            held_by_dust(far),
+        ];
         shape.fate[dust] = Fate::Dust;
         let table = hole_table(&kind, &shape, &holes).expect("a standing hole");
-        let planes = &layout.blocks[c].planes;
         let n = layout.chunks.len();
-        assert_eq!(table[c], Vec4::new(n as f32, 2.0, planes.len() as f32, 0.0));
+        let header = table[c];
+        assert!(header.x as usize >= n, "its records follow the headers");
+        assert_eq!(
+            header.y, 3.0,
+            "its own two and the one beside it, once each"
+        );
+        assert_eq!(header.z, planes.len() as f32);
         assert_eq!(
             table[dust],
             Vec4::ZERO,
             "a chunk turned to dust shows no hole"
         );
-        assert_eq!(
-            table[..n]
-                .iter()
-                .filter(|header| **header != Vec4::ZERO)
-                .count(),
-            1
-        );
-        let centroid = Vec3::from_array(asset.chunks[layout.chunks[c] as usize].centroid);
-        let metres = |mm: [i16; 3]| centroid + Vec3::from_array(mm.map(f32::from)) / 1000.0;
-        for (k, hole) in [channel, dish].iter().enumerate() {
-            let (start, end) = (table[n + 2 * k], table[n + 2 * k + 1]);
-            assert!((start.truncate() - metres(hole.from)).length() < 1e-6);
-            assert!((end.truncate() - metres(hole.to)).length() < 1e-6);
-            assert_eq!(start.w, f32::from(hole.radius) / 1000.0);
+        // The round's opens its own radius before the face and 16 cm past the back, and widens at 45°
+        // over its last 10 cm; the burst's only 5 mm past either, and never widens.
+        let cut = &table[header.x as usize + laid(&kind, c, Vec3::ZERO).len()..];
+        for (k, (start, axis, rest)) in [
+            (
+                Vec3::new(-0.12, 0.04, -0.06).extend(0.06),
+                Vec3::Z.extend(0.25 + 0.06 + 0.16),
+                Vec4::new(0.06 + 0.15, 1.0, 0.16, 0.0),
+            ),
+            (
+                Vec3::new(0.3, -0.005, 0.13).extend(0.21),
+                Vec3::NEG_Z.extend(0.26),
+                Vec4::new(0.255, 0.0, 0.21, 2.0),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let records = &cut[3 * k..][..3];
+            let start = start + centroid.extend(0.0);
+            for (got, want) in records.iter().zip([start, axis, rest]) {
+                assert!(got.abs_diff_eq(want, 1e-5), "hole {k}: {got}, not {want}");
+            }
         }
+        assert_eq!(cut[8].w, COAT_ONLY as f32, "a round's, in another chunk");
         let hull: Vec<Vec4> = planes.iter().map(|(n, o)| n.extend(*o)).collect();
         assert_eq!(
-            table[n + 4..],
+            cut[9..][..planes.len()],
             hull[..],
             "the hull's planes follow the holes"
         );
 
-        holes[c] = vec![channel; HOLES_PER_CHUNK + 1];
+        let pocks = (0..=HOLES_PER_CHUNK as i16).map(|k| {
+            let [x, y, z] = round.from;
+            let from = [x, y + 5 * k, z];
+            Hole { from, ..round }
+        });
+        holes[c] = pocks.collect();
         let table = hole_table(&kind, &shape, &holes).expect("a standing hole");
         assert_eq!(table[c].y, HOLES_PER_CHUNK as f32);
-        assert_eq!(table.len(), n + 2 * HOLES_PER_CHUNK + planes.len());
     }
 
-    /// THE SHADER'S BOUND IS THE RECORD'S: `construction_holes.wesl` sizes its per-fragment spans by
-    /// its own `HOLES_PER_CHUNK`, so a record cap above it would leave holes undrawn.
+    /// A CHUNK IS DRAWN OPEN WHERE IT IS CUT ITSELF, AND NOWHERE ELSE: rounds and sight meet it by its own holes, and a
+    /// joist's end that the breach in its wall overlaps stands whole for them. Drawn bitten, it would stop what seems to
+    /// pass. Mutant: every hole of the table cut. Fixture: an opening 30 cm wide through the middle of every other
+    /// chunk of the shipped house, each cut in that one alone.
     #[test]
-    fn the_shader_s_hole_cap_is_the_record_s() {
-        let shader = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("assets/shaders/construction_holes.wesl"),
-        )
-        .expect("the hole shader");
-        assert!(
-            shader.contains(&format!("const HOLES_PER_CHUNK: u32 = {HOLES_PER_CHUNK}u;")),
-            "the shader's cap is breakage::HOLES_PER_CHUNK"
-        );
+    fn a_chunk_is_drawn_open_where_it_is_cut_itself() {
+        let kind = shipped_house();
+        let layout = &kind.layout;
+        let through = Hole {
+            from: [0, 0, -500],
+            way: [0, 0, i16::MAX],
+            long: 1000,
+            front: 150,
+            back: 150,
+            speed: 0,
+            burst: true,
+        };
+        let holes: Vec<Vec<Hole>> = (0..layout.blocks.len())
+            .map(|c| {
+                if c % 2 == 0 {
+                    vec![through]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        let table = hole_table(&kind, &Shape::intact(layout), &holes).expect("holes");
+        let mut coats = 0;
+        for (c, own) in holes.iter().enumerate() {
+            let [first, count] = [table[c].x, table[c].y].map(|n| n as usize);
+            let held: Vec<[Vec4; 3]> = (own.iter())
+                .map(|hole| records(hole.solid(kind.baked_centroid(c)), true))
+                .collect();
+            let cut: &[Vec4] = match count {
+                0 => &[],
+                _ => &table[first + laid(&kind, c, Vec3::ZERO).len()..][..3 * count],
+            };
+            let (open, coat): (Vec<&[Vec4]>, Vec<&[Vec4]>) =
+                (cut.chunks(3)).partition(|hole| hole[2].w < COAT_ONLY as f32);
+            assert_eq!(open, held, "chunk {c}");
+            coats += coat.len();
+        }
+        assert!(coats > 0, "the fixture's holes reach the chunks beside");
+    }
+
+    /// THE SHADER READS THE TABLE AS IT IS WRITTEN: its cap on a chunk's holes, by which it sizes its arrays, how
+    /// many records what a chunk is laid of takes, what says that a hole takes the coat alone, and how far before the
+    /// struck face a hole begins. Another of the first two reads holes and planes from the wrong records, of the third
+    /// cuts chunks that stand whole, of the last draws the struck face wider open than it is.
+    #[test]
+    fn the_shader_reads_as_many_records_as_are_written() {
+        let kind = bare_house();
+        for (file, what, value) in [
+            (
+                "construction_holes",
+                "HOLES_PER_CHUNK",
+                format!("u32 = {HOLES_PER_CHUNK}u"),
+            ),
+            (
+                "construction_holes",
+                "COAT_ONLY",
+                format!("u32 = {COAT_ONLY}u"),
+            ),
+            ("construction_holes", "PAST_M", format!("f32 = {PAST_M}")),
+            (
+                "construction_torn",
+                "LAID_RECORDS",
+                format!("u32 = {}u", laid(&kind, 0, Vec3::ZERO).len()),
+            ),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("assets/shaders/{file}.wesl"));
+            let shader = std::fs::read_to_string(path).expect("the shader");
+            assert!(
+                shader.contains(&format!("const {what}: {value};")),
+                "{file}: {what} is not {value}"
+            );
+        }
+    }
+
+    /// A HOLE'S EDGE FOLLOWS THE BRICKS THE FACE SHOWS: a place on a wall, seen in what it is laid of, lies along its
+    /// run and up its courses as its picture has it, and as deep as its face is far, on a standing wall and on a piece
+    /// drawn about another origin. Mutant: an offset left out, and a fallen wall's holes cut through its bricks.
+    #[test]
+    fn a_wall_s_units_lie_where_its_faces_show_them() {
+        let kind = shipped_house();
+        let c = (0..kind.layout.blocks.len())
+            .find(|&c| kind.layout.laid_of_units(c))
+            .expect("the shipped house is of brick");
+        let look = ElementLook::of(&kind, usize::from(kind.layout.element_of[c]));
+        let p = kind.baked_centroid(c);
+        for origin in [Vec3::ZERO, Vec3::new(0.7, 1.1, -0.4)] {
+            let [run, up, into, cell, _] = laid(&kind, c, origin);
+            let place = [run, up, into].map(|axis| axis.truncate().dot(p - origin) + axis.w);
+            let units = relief::units("brick").expect("brick is laid in units");
+            let want = [
+                p.dot(look.run),
+                p.y - units.course_phase_m.0,
+                p.dot(look.depth.0) - look.depth.1,
+            ];
+            for (got, want) in place.into_iter().zip(want) {
+                assert!((got - want).abs() < 1e-5, "{got}, not {want}");
+            }
+            assert_eq!(cell.y, units.course_m.0);
+        }
     }
 
     /// Fixture: what every kind [`crowned`] with twigs brings; no file is read of it here.
@@ -3558,9 +3865,13 @@ pub(crate) mod tests {
         shape.swapped[e] = true;
         let mut holes = ShownHoles(vec![Vec::new(); kind.layout.chunks.len()]);
         holes.0[chunks.start].push(Hole {
-            from: [0, 0, 0],
-            to: [0, 0, 0],
-            radius: 100,
+            from: [0, -60, 0],
+            way: [0, i16::MAX, 0],
+            long: 120,
+            front: 100,
+            back: 100,
+            speed: 0,
+            burst: false,
         });
         let root = world
             .spawn((Breakage::new(kind.clone(), 3), ShownShape(shape), holes))
@@ -3640,7 +3951,7 @@ pub(crate) mod tests {
 
     /// A FALLEN PIECE KEEPS ITS CHUNKS' HOLES (a hole is matter missing from its chunk): once its
     /// chunks show fallen, a piece one of whose chunks holds a hole wears its own masked material
-    /// binding its [`piece_hole_table`], the capsule and the hull's planes drawn about the piece's
+    /// binding its [`piece_hole_table`], the hole and the hull's planes drawn about the piece's
     /// origin as its mesh is, so every vertex of the mesh lies on the hull the shader tests; a
     /// piece of hole-free chunks keeps the shared material. A view that dropped a falling chunk's
     /// holes, or drew them about the construction's frame instead of the piece's, fails here. The
@@ -3648,7 +3959,7 @@ pub(crate) mod tests {
     #[test]
     fn a_fallen_piece_wears_its_chunks_holes() {
         let kind = bare_house();
-        let (asset, layout) = (&kind.asset, &kind.layout);
+        let layout = &kind.layout;
         let mut world = World::new();
         let shared = shared_look(&mut world);
         let (_, chunks) = chunked_element(&kind);
@@ -3658,8 +3969,12 @@ pub(crate) mod tests {
         shape.fate[plain] = Fate::Fallen;
         let hole = Hole {
             from: [0, -60, 0],
-            to: [0, 60, 0],
-            radius: 40,
+            way: [0, i16::MAX, 0],
+            long: 120,
+            front: 40,
+            back: 40,
+            speed: 0,
+            burst: false,
         };
         let mut holes = ShownHoles(vec![Vec::new(); layout.chunks.len()]);
         holes.0[holed].push(hole);
@@ -3716,16 +4031,17 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(bound.cast_slice::<Vec4>().unwrap(), table.as_slice());
 
-        let centroid = Vec3::from_array(asset.chunks[layout.chunks[holed] as usize].centroid);
+        let centroid = kind.baked_centroid(holed);
         assert_eq!(
             table[0],
             Vec4::new(1.0, 1.0, layout.blocks[holed].planes.len() as f32, 0.0)
         );
+        let cut = &table[1 + laid(&kind, holed, origin).len()..];
         assert!(
-            (table[1] - (centroid - origin + Vec3::new(0.0, -0.06, 0.0)).extend(0.04)).length()
-                < 1e-6
+            // It opens its own radius before the face.
+            (cut[0] - (centroid - origin + Vec3::new(0.0, -0.1, 0.0)).extend(0.04)).length() < 1e-6
         );
-        let planes = &table[3..];
+        let planes = &cut[3..];
         let mesh = world.resource::<Assets<Mesh>>().get(&mesh).unwrap();
         let positions = float3(mesh, Mesh::ATTRIBUTE_POSITION);
         for p in positions.iter().map(|p| Vec3::from_array(*p)) {
@@ -3810,8 +4126,12 @@ pub(crate) mod tests {
         let mut holes = ShownHoles(vec![Vec::new(); kind.layout.chunks.len()]);
         holes.0[holed].push(Hole {
             from: [0, -60, 0],
-            to: [0, 60, 0],
-            radius: 40,
+            way: [0, i16::MAX, 0],
+            long: 120,
+            front: 40,
+            back: 40,
+            speed: 0,
+            burst: false,
         });
         world.entity_mut(root).insert((ShownShape(shape), holes));
         world.spawn((
@@ -4311,7 +4631,7 @@ pub(crate) mod tests {
         world.insert_resource(Record {
             entries: causes
                 .map(|event| (event, 10))
-                .chain([(Event::Dust(dusted as u16), 12)])
+                .chain([(Event::Dust(dusted as u16, [0; 3]), 12)])
                 .map(|(event, tick)| crate::construction::breakage::Entry {
                     construction: 3,
                     event,

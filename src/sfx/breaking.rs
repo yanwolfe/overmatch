@@ -397,9 +397,9 @@ impl Drawn<'_, '_> {
                 let mut since = (self.record.entries.iter().rev())
                     .take_while(|entry| !before(entry.tick))
                     .filter(|entry| entry.construction == construction);
-                since
-                    .any(|entry| matches!(entry.event, Cause::Dust(gone) if usize::from(gone) == c))
-                    && !births.any(before)
+                since.any(
+                    |entry| matches!(entry.event, Cause::Dust(gone, _) if usize::from(gone) == c),
+                ) && !births.any(before)
             }
         }
     }
@@ -516,19 +516,30 @@ impl Heard {
                     });
                     (What::Opened(stuff), at, crushing_j(breakage, c))
                 }
-                Broke::Dust(c) => {
+                Broke::Dust(c, _) => {
                     let at = frame(c) * structure.chunks[c].centroid;
                     let what = What::Opened(stuff_of(kind, c));
                     (what, at, crushing_j(breakage, c))
                 }
-                Broke::Hole(c, hole) => {
-                    let baked = kind.layout.chunks[c] as usize;
-                    let centroid = Vec3::from(kind.asset.chunks[baked].centroid);
-                    let Some((middle, m3)) = hole.crushed(centroid, &kind.layout.blocks[c]) else {
-                        continue; // What a burst throws off a wall's far side is not heard.
-                    };
-                    let joules = m3 * structure.chunks[c].material.crush;
-                    (What::Pierced(stuff_of(kind, c)), frame(c) * middle, joules)
+                Broke::Hole(c, hole, (_, took)) => {
+                    let (stuff, centroid) = (stuff_of(kind, c), kind.baked_centroid(c));
+                    let (chunk, block) = (&structure.chunks[c], &kind.layout.blocks[c]);
+                    let solid = hole.solid(centroid);
+                    let mut crushed = 0.0;
+                    if let Some((middle, m3)) = hole.crushed(centroid, block) {
+                        crushed = m3;
+                        self.happened.push(Happened {
+                            what: What::Pierced(stuff),
+                            to: of,
+                            at: frame(c) * middle,
+                            joules: m3 * chunk.material.crush,
+                        });
+                    }
+                    // What was not crushed came out of its beds.
+                    let share = (took - crushed).max(0.0) / chunk.volume;
+                    let back = solid.from + solid.axis * f64::from(hole.long());
+                    let joules = share * crushing_j(breakage, c);
+                    (What::Opened(stuff), frame(c) * back.as_vec3(), joules)
                 }
             };
             if !shown.late() {
@@ -1414,7 +1425,7 @@ mod tests {
                 let piece = yard.piece(&[0]);
                 yard.world.get_mut::<Piece>(piece).unwrap().born = gone;
             } else {
-                let (construction, event) = (0, Cause::Dust(0));
+                let (construction, event) = (0, Cause::Dust(0, [0; 3]));
                 yard.world.resource_mut::<Record>().entries.push(Entry {
                     construction,
                     event,

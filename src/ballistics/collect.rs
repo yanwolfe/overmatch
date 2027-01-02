@@ -29,6 +29,7 @@
 //!   (`Collider::cuboid`). A convex solid presents exactly one interval to a ray, read by
 //!   clipping the ray against every face's half-space in f64: the latest face entered is the
 //!   entry, the earliest left is the exit, and an entry not strictly before its exit is a miss.
+//!   The holes cut in a chunk ([`Bored`]) then take their stretches out of it.
 //!
 //! # Never a partial list
 //!
@@ -41,9 +42,11 @@ use avian3d::parry::shape::TypedShape;
 use avian3d::prelude::{Collider, ColliderAabb, Position, Rotation, SimpleCollider};
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use smallvec::{SmallVec, smallvec};
 
 use super::BallisticSurfaces;
 use super::walk::{Contact, FaceHit, ShellKey, WalkError, WalkLaws};
+use crate::construction::hole::{Bored, End};
 use crate::exact::Int;
 
 /// Bound on the f64 evaluation of the crossing determinant `−axis · ((b − a) × (c − a))`, as a
@@ -89,6 +92,15 @@ const CLIP_SLACK: f64 = 4.0 * f64::EPSILON;
 /// ray is sitting on. The march's own boundary nudge, so the two agree about what "just behind"
 /// means.
 const BOUNDARY_PROBE: f32 = 1.0e-3;
+
+/// What a candidate is made of, in its collider's frame.
+#[derive(Clone, Copy)]
+pub(crate) struct Matter<'a> {
+    pub collider: &'a Collider,
+    pub surfaces: Option<&'a BallisticSurfaces>,
+    /// The holes cut in it, which a convex collider alone holds.
+    pub bored: Bored<'a>,
+}
 
 /// Resolution: how far past its collider's bounds a convex solid's faces are read, m. It exceeds the
 /// bounds' own world-f32 rounding (`resolve::BOUNDS_SPACINGS`), so a true face is never moved, and lies
@@ -149,13 +161,12 @@ pub(super) fn collect(
 ) -> Result<usize, WalkError> {
     let mut tested = 0;
     for &(node, primitive) in candidates {
-        let (pose, collider, surfaces) = world.geometry(primitive);
+        let (pose, matter) = world.geometry(primitive);
         tested += collect_collider(
             corridor,
             node,
             primitive,
-            collider,
-            surfaces,
+            matter,
             Position(pose.position),
             Rotation(pose.rotation),
             out,
@@ -164,16 +175,11 @@ pub(super) fn collect(
     Ok(tested)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one candidate's geometry and resolved pose"
-)]
 pub(super) fn collect_collider(
     corridor: &Corridor<'_>,
     node: Entity,
     primitive: Entity,
-    collider: &Collider,
-    surfaces: Option<&BallisticSurfaces>,
+    matter: Matter<'_>,
     position: Position,
     rotation: Rotation,
     out: &mut Vec<FaceHit>,
@@ -203,6 +209,7 @@ pub(super) fn collect_collider(
         })
     };
 
+    let collider = matter.collider;
     let shape = collider.shape_scaled().as_typed_shape();
     Ok(match shape {
         TypedShape::TriMesh(mesh) => {
@@ -210,7 +217,7 @@ pub(super) fn collect_collider(
             // shells closing at one `t` from one shell claimed twice, and it must not guess —
             // so a trimesh whose surface names are missing or the wrong length is an unprobed
             // candidate, which is the same silence as an absent one.
-            let surfaces = surfaces
+            let surfaces = (matter.surfaces)
                 .filter(|surfaces| {
                     surfaces.shells.len() == mesh.num_triangles()
                         && surfaces.corners.len() == mesh.num_triangles()
@@ -258,7 +265,8 @@ pub(super) fn collect_collider(
         // A convex solid is one closed surface, so its shell id is `0`.
         _ => {
             collect_convex(
-                collider,
+                matter.collider,
+                matter.bored,
                 local_origin,
                 local_axis,
                 (position, rotation),
@@ -509,7 +517,8 @@ fn collect_trimesh(
     Ok(tested)
 }
 
-/// The one interval a convex solid presents, read exactly.
+/// The one interval a convex solid presents, read exactly, or the stretches of it that the holes in it
+/// leave ([`Bored::left`]), which the walk meets as one shell entered and left more than once.
 ///
 /// [`clip_convex`] reads the solid's entry and exit off its own faces: the latest face the ray
 /// enters and the earliest it leaves, each at the f64 plane parameter of the stored face. So the
@@ -547,8 +556,8 @@ fn collect_trimesh(
 ///
 /// The trimesh phase cannot make this check — there is no cheap containment test on a mesh, and
 /// "no faces in reach" is the NORMAL reading of a corridor crossing the hollow interior of a hull.
-/// Its protection is the seed contract alone. A convex collider is one solid, so the one entry/exit
-/// interval this collector reads is its complete occupied material; loud rather than
+/// Its protection is the seed contract alone. A convex collider is one solid, so the entry/exit
+/// interval this collector reads, less its holes, is its complete occupied material; loud rather than
 /// permissive, because a corridor lost inside one of them is a sample the caller mislaid, not a
 /// hollow.
 #[expect(
@@ -557,6 +566,7 @@ fn collect_trimesh(
 )]
 fn collect_convex(
     collider: &Collider,
+    bored: Bored<'_>,
     // Collider-local corridor origin and unit axis, as `collect` formed them.
     origin: Vec3,
     axis: Vec3,
@@ -586,7 +596,6 @@ fn collect_convex(
     }) else {
         return Ok(());
     };
-    let (entry, exit) = (crossing.entry, crossing.exit);
 
     // Each boundary at its RAW `t`; the seed contract is applied once both are in.
     let mut found: Vec<(Boundary, FaceHit)> = Vec::with_capacity(2);
@@ -610,45 +619,47 @@ fn collect_convex(
         ));
     };
 
-    if corridor.behind > 0.0 {
-        let behind = f64::from(corridor.behind);
-        let ahead = f64::from(corridor.length - corridor.behind);
-        // The probe spans every candidate: an origin inside the solid whose boundary lies past
-        // either end is a probe that does not reach it, never an interval declared from one side.
-        if entry.t <= 0.0 && exit.t >= 0.0 && (-entry.t > behind || exit.t > ahead) {
-            return Err(failed(
-                "a probe through a convex volume does not reach its boundary",
-            ));
-        }
-        push(behind + entry.t, entry, true);
-        push(behind + exit.t, exit, false);
-    } else {
-        if entry.t <= 0.0 && exit.t > 0.0 {
-            // The corridor BEGINS inside. The entry is behind the origin, and only within the
-            // boundary probe is it the face the ray is sitting on: that one is reported at `t = 0`
-            // deliberately, NOT at its own parameter, because this phase has made the "sitting on
-            // the face" judgement itself and BOUNDED it. Anything deeper should have been seeded,
-            // and if it was not, the walk says so rather than this papering over it. `admit`'s
-            // clamp is the trimesh phase's bound, where no such probe limits how far back a sloped
-            // face may be found. An exit within the sitting reach ahead is the face the sample
-            // is leaving, already left: the unseeded drop discards it below.
-            if !seeded {
-                if -entry.t <= f64::from(BOUNDARY_PROBE) {
-                    push(0.0, entry, true);
-                } else if exit.t > f64::from(reach) {
-                    return Err(failed(
-                        "a sample begins inside a convex volume it was not seeded for, with no \
-                         entry face within the boundary probe",
-                    ));
-                }
+    for ConvexCrossing { entry, exit } in crossing.less(bored, origin, axis) {
+        if corridor.behind > 0.0 {
+            let behind = f64::from(corridor.behind);
+            let ahead = f64::from(corridor.length - corridor.behind);
+            // The probe spans every candidate: an origin inside the solid whose boundary lies past
+            // either end is a probe that does not reach it, never an interval declared from one side.
+            if entry.t <= 0.0 && exit.t >= 0.0 && (-entry.t > behind || exit.t > ahead) {
+                return Err(failed(
+                    "a probe through a convex volume does not reach its boundary",
+                ));
             }
-        } else if entry.t > 0.0 {
-            push(entry.t, entry, true);
+            push(behind + entry.t, entry, true);
+            push(behind + exit.t, exit, false);
+        } else {
+            if entry.t <= 0.0 && exit.t > 0.0 {
+                // The corridor BEGINS inside. The entry is behind the origin, and only within the
+                // boundary probe is it the face the ray is sitting on: that one is reported at `t = 0`
+                // deliberately, NOT at its own parameter, because this phase has made the "sitting on
+                // the face" judgement itself and BOUNDED it. Anything deeper should have been seeded,
+                // and if it was not, the walk says so rather than this papering over it. `admit`'s
+                // clamp is the trimesh phase's bound, where no such probe limits how far back a sloped
+                // face may be found. An exit within the sitting reach ahead is the face the sample
+                // is leaving, already left: the unseeded drop discards it below.
+                if !seeded {
+                    if -entry.t <= f64::from(BOUNDARY_PROBE) {
+                        push(0.0, entry, true);
+                    } else if exit.t > f64::from(reach) {
+                        return Err(failed(
+                            "a sample begins inside a convex volume it was not seeded for, with no \
+                             entry face within the boundary probe",
+                        ));
+                    }
+                }
+            } else if entry.t > 0.0 {
+                push(entry.t, entry, true);
+            }
+            // The exit at its raw parameter, for `admit` to place: ahead it is the corridor's, a hair
+            // behind the origin it is the seed's shell closing at `t = 0`, and farther behind it is
+            // already traversed. A solid wholly behind the origin presents no entry here.
+            push(exit.t, exit, false);
         }
-        // The exit at its raw parameter, for `admit` to place: ahead it is the corridor's, a hair
-        // behind the origin it is the seed's shell closing at `t = 0`, and farther behind it is
-        // already traversed. A solid wholly behind the origin presents no entry here.
-        push(exit.t, exit, false);
     }
     found.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
     let boundaries: Vec<Boundary> = found.iter().map(|(boundary, _)| *boundary).collect();
@@ -715,6 +726,31 @@ impl ConvexCrossing {
         self.entry.t = self.entry.t.max(f64::from(enter));
         self.exit.t = self.exit.t.min(f64::from(leave));
         (self.entry.t < self.exit.t).then_some(self)
+    }
+
+    /// The stretches of it that `bored` leaves on the ray from `origin` along `axis`, in order. A hole's
+    /// wall is a face of its own at each end it makes, numbered down from the last a shape can store.
+    fn less(self, bored: Bored<'_>, origin: Vec3, axis: Vec3) -> SmallVec<[Self; 2]> {
+        if bored.is_whole() {
+            return smallvec![self];
+        }
+        let mut rims = (0..=u32::MAX).rev();
+        let mut end = |end: End, own: ConvexFace| match end.rim {
+            None => own,
+            Some(normal) => ConvexFace {
+                t: end.at,
+                face: rims.next().expect("a chunk keeps a few holes"),
+                normal,
+            },
+        };
+        let Self { entry, exit } = self;
+        let left = bored.left(origin, axis, (entry.t, exit.t));
+        left.into_iter()
+            .map(|left| Self {
+                entry: end(left.enters, entry),
+                exit: end(left.leaves, exit),
+            })
+            .collect()
     }
 }
 
@@ -3588,6 +3624,67 @@ mod tests {
                 "the probe along {axis} names the faces it enters and leaves"
             );
         }
+    }
+
+    /// A LINE ACROSS A HOLE MEETS ITS SOLID TWICE: in at the chunk's own face, out at the hole's wall, in
+    /// at its far wall and out at the chunk's own, each crossing a contact of its own with the matter's
+    /// normal. The walk pairs crossings by contact and bounces off the normal, so two walls under one
+    /// name, or a hole's wall facing into the matter, would stop a round on air. Fixture: a slab 2 m wide
+    /// and 0.5 m thick, a bore of 20 cm radius through its middle, and a round across it.
+    #[test]
+    fn a_line_across_a_hole_meets_its_chunk_twice() {
+        let slab = Collider::cuboid(2.0, 2.0, 0.5);
+        let hole = crate::construction::hole::Hole {
+            from: [0, 0, -250],
+            way: [0, 0, i16::MAX],
+            long: 500,
+            front: 200,
+            back: 200,
+            speed: 0,
+            burst: false,
+        };
+        let holes = [hole];
+        let matter = Matter {
+            collider: &slab,
+            surfaces: None,
+            bored: Bored::new(&holes, Vec3::ZERO),
+        };
+        let walls = |origin, axis| {
+            let (laws, mut out) = (WalkLaws::default(), Vec::new());
+            let corridor = Corridor {
+                anchor: Vec3::ZERO,
+                origin,
+                axis,
+                length: 6.0,
+                behind: 0.0,
+                seeded: &[],
+                handoff: None,
+                laws: &laws,
+            };
+            let node = Entity::PLACEHOLDER;
+            let (at, turned) = (Position(Vec3::ZERO), Rotation::IDENTITY);
+            collect_collider(&corridor, node, node, matter, at, turned, &mut out)
+                .expect("a whole crossing");
+            out
+        };
+        let across = walls(Vec3::NEG_X * 3.0, Vec3::X);
+        let met: Vec<_> = (across.iter())
+            .map(|hit| (hit.t as f32, hit.entering, hit.true_normal))
+            .collect();
+        for ((t, entering, normal), (at, enters, out)) in met.iter().zip([
+            (2.0, true, Vec3::NEG_X),
+            (2.8, false, Vec3::X),
+            (3.2, true, Vec3::NEG_X),
+            (4.0, false, Vec3::X),
+        ]) {
+            assert!((t - at).abs() < 1e-5 && *entering == enters, "{met:?}");
+            assert!(normal.abs_diff_eq(out, 1e-5), "{met:?}");
+        }
+        let mut contacts: Vec<_> = across.iter().map(|hit| hit.contact).collect();
+        contacts.sort_unstable();
+        contacts.dedup();
+        assert_eq!(contacts.len(), 4, "{met:?}");
+        assert!(walls(Vec3::new(0.1, 0.0, -3.0), Vec3::Z).is_empty());
     }
 
     /// EVERY FACE OF THE 12-GON FRUSTUM IS ENUMERATED AND ORIENTED: the stored hull holds

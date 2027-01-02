@@ -53,7 +53,7 @@ pub(super) fn nonnegative(value: &f32) -> Result<(), &'static str> {
         Err("nonnegative")
     }
 }
-pub(super) fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
+pub(crate) fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
     positive(&value.x)?;
     positive(&value.y)?;
     positive(&value.z)
@@ -93,7 +93,7 @@ pub(super) fn positive_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive(&value.0)?;
     positive(&value.1)
 }
-pub(super) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
+pub(crate) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive_pair(value)?;
     if value.0 <= value.1 {
         Ok(())
@@ -108,7 +108,7 @@ fn count(value: &u32) -> Result<(), &'static str> {
         Err("a positive count")
     }
 }
-fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
+pub(crate) fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
     if value.0 > 0 && value.0 <= value.1 {
         Ok(())
     } else {
@@ -322,12 +322,34 @@ look_table! { pub(crate) ConstructionCoat {
     drop_m: f32 => positive,
     drops: f32 => nonnegative,
     clumps: f32 => nonnegative,
+    struck: f32 => positive,
     soil_linear: Vec3 => fraction_vec3,
     damp_linear: Vec3 => fraction_vec3,
     splash_linear: Vec3 => fraction_vec3,
 }}
 pub(crate) fn construction_coat() -> &'static ConstructionCoat {
     &load().construction_coat
+}
+
+look_table! { pub(crate) ConstructionHoles {
+    broken_share: f32 => fraction,
+    broken_m: f32 => positive,
+    chipped_m: f32 => nonnegative,
+    bedded_share: f32 => fraction,
+    bed_steep: f32 => fraction,
+    unit_apart: f32 => fraction,
+    chips: f32 => fraction,
+    chip_m: f32 => positive,
+    splinter_wide_m: f32 => positive,
+    splinter_deep_m: f32 => positive,
+    splinter_long: f32 => positive,
+    splinter_longer_m: f32 => nonnegative,
+    stripped: f32 => fraction,
+    splinter_strays: f32 => fraction,
+    splinter_strays_m: f32 => nonnegative,
+}}
+pub(crate) fn construction_holes() -> &'static ConstructionHoles {
+    &load().construction_holes
 }
 
 look_table! { pub(crate) ConstructionMends {
@@ -407,6 +429,7 @@ pub(super) struct VfxLook {
     construction_wood: ConstructionWood,
     construction_pressed: ConstructionPressed,
     construction_coat: ConstructionCoat,
+    construction_holes: ConstructionHoles,
     construction_mends: ConstructionMends,
     construction_joinery: ConstructionJoinery,
     wires: WiresLook,

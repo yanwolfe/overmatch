@@ -29,6 +29,10 @@ look_table! { pub(super) EarthLook {
     own_share: f32 => positive,
 }}
 
+look_table! { pub(super) BreachLook {
+    powder: f32 => positive_fraction,
+}}
+
 look_table! { pub(super) WallLook {
     leans_rad: f32 => nonnegative,
 }}
@@ -208,6 +212,7 @@ pub(super) struct BlastLook {
     pub(super) burst: BurstLook,
     pub(super) earth: EarthLook,
     pub(super) wall: WallLook,
+    pub(super) breach: BreachLook,
     pub(super) earth_life: LifeLook,
     pub(super) wall_life: LifeLook,
     pub(super) gas_life: LifeLook,

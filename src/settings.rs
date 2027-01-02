@@ -27,6 +27,9 @@
 //!   If the shape cannot hold the type, use a new key and a read-only legacy field
 //!   ([`VsyncMode`] documents the bool-to-three-rung case).
 //! * Change its meaning under the same name: bump the version.
+//! * Add a row a graphics preset drives: bump the version, and let an older file take the row from the
+//!   preset it stands nearest ([`preset::Preset::fitting`]). Left at its default, the cheap presets' players
+//!   would get the dear one's row, and read CUSTOM.
 //!
 //! Future files are refused and moved aside so a downgrade cannot overwrite them. See `store` and
 //! `.agents/docs/design/display/persistence-brief-2026-07.md` for the mechanism and evidence.
@@ -74,8 +77,8 @@ pub(crate) use store::{location, save};
 pub(crate) use ui::SettingsCard;
 pub(crate) use ui::scroll;
 
-/// Bump only when a field changes meaning under the same name; see the module compatibility policy.
-const SETTINGS_VERSION: u32 = 1;
+/// See the module's compatibility policy for what bumps it.
+const SETTINGS_VERSION: u32 = 2;
 
 /// Exact count for `ShadowCascades::Three`; defaults live in `assets/ui/settings.ron`.
 ///
@@ -440,6 +443,36 @@ impl SmokeDetail {
     }
 
     pub(crate) const ORDER: [SmokeDetail; 2] = [SmokeDetail::Low, SmokeDetail::High];
+}
+
+/// How many loose bricks are drawn, and how finely (`construction::view::crumbs`, whose `crumbs.ron` owns
+/// what a level may cost). What can hide a tank is the same at every level: the mound a broken wall leaves,
+/// and the lumps on it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) enum RubbleDetail {
+    Low,
+    Medium,
+    /// **The shipped default.**
+    High,
+}
+
+impl Default for RubbleDetail {
+    fn default() -> Self {
+        look::get().defaults.rubble.0
+    }
+}
+
+impl RubbleDetail {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            RubbleDetail::Low => "LOW",
+            RubbleDetail::Medium => "MEDIUM",
+            RubbleDetail::High => "HIGH",
+        }
+    }
+
+    pub(crate) const ORDER: [RubbleDetail; 3] =
+        [RubbleDetail::Low, RubbleDetail::Medium, RubbleDetail::High];
 }
 
 /// The fraction of the window the 3D world is rendered at, before being upscaled to fill it. See
@@ -1534,6 +1567,9 @@ pub(crate) struct Settings {
     /// See [`SmokeDetail`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) smoke: SmokeDetail,
+    /// See [`RubbleDetail`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) rubble: RubbleDetail,
     /// See [`VsyncMode`] for why the persisted key differs from the legacy bool key.
     #[serde(rename = "vsync_mode", skip_serializing_if = "is_default")]
     pub(crate) vsync: VsyncMode,
@@ -1616,6 +1652,7 @@ impl Default for Settings {
             msaa: MsaaLevel::default(),
             bloom: BloomLevel::default(),
             smoke: SmokeDetail::default(),
+            rubble: RubbleDetail::default(),
             vsync: VsyncMode::default(),
             legacy_vsync: None,
             render_scale: RenderScaleLevel::default(),
@@ -3905,6 +3942,7 @@ mod tests {
         assert!(is_default(&settings.msaa));
         assert!(is_default(&settings.bloom));
         assert!(is_default(&settings.smoke));
+        assert!(is_default(&settings.rubble));
         assert!(is_default(&settings.vsync));
         assert!(is_default(&settings.render_scale));
         assert!(is_default(&settings.window_mode));

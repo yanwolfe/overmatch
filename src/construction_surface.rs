@@ -457,6 +457,24 @@ pub(crate) struct SurfaceParams {
     pub coat_drop_m: f32,
     pub coat_drops: f32,
     pub coat_clumps: f32,
+    pub coat_struck: f32,
+    /// How matter gives about a hole ([`crate::vfx::construction_holes`]).
+    pub broken_share: f32,
+    pub broken_m: f32,
+    pub chipped_m: f32,
+    pub bedded_share: f32,
+    pub unit_apart: f32,
+    pub chips: f32,
+    pub chip_m: f32,
+    pub splinter_long: f32,
+    pub splinter_longer_m: f32,
+    pub splinter_m: Vec2,
+    pub stripped: f32,
+    pub splinter_strays: f32,
+    pub splinter_strays_m: f32,
+    pub bed_steep: f32,
+    pub grains_per_m: Vec3,
+    pub grains: Vec3,
     pub coat_soil: Vec3,
     pub coat_damp: Vec3,
     pub coat_splash: Vec3,
@@ -479,7 +497,9 @@ impl SurfaceParams {
         let twig_look = crate::vfx::construction_twigs();
         let wood_look = crate::vfx::construction_wood();
         let coat_look = crate::vfx::construction_coat();
+        let hole_look = crate::vfx::construction_holes();
         let mend_look = crate::vfx::construction_mends();
+        let (grains_per_m, grains) = crate::construction::view::crumbs::grains();
         let (layers, washes) = laid_out(palette());
         Self {
             twig_cutoff: 0.0,
@@ -526,6 +546,23 @@ impl SurfaceParams {
             coat_drop_m: coat_look.drop_m,
             coat_drops: coat_look.drops,
             coat_clumps: coat_look.clumps,
+            coat_struck: coat_look.struck,
+            broken_share: hole_look.broken_share,
+            broken_m: hole_look.broken_m,
+            chipped_m: hole_look.chipped_m,
+            bedded_share: hole_look.bedded_share,
+            unit_apart: hole_look.unit_apart,
+            chips: hole_look.chips,
+            chip_m: hole_look.chip_m,
+            splinter_long: hole_look.splinter_long,
+            splinter_longer_m: hole_look.splinter_longer_m,
+            splinter_m: Vec2::new(hole_look.splinter_wide_m, hole_look.splinter_deep_m),
+            stripped: hole_look.stripped,
+            splinter_strays: hole_look.splinter_strays,
+            splinter_strays_m: hole_look.splinter_strays_m,
+            bed_steep: hole_look.bed_steep,
+            grains_per_m,
+            grains,
             coat_soil: coat_look.soil_linear,
             coat_damp: coat_look.damp_linear,
             coat_splash: coat_look.splash_linear,

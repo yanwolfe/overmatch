@@ -594,8 +594,8 @@ pub(crate) fn certified_samples(
     let mut near = Vec::new();
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for (node, primitive) in candidates(context, not_own, at + origin, axis, 0.0, reach) {
-        let (pose, collider, _) = context.world.geometry(primitive);
-        let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+        let (pose, matter) = context.world.geometry(primitive);
+        let bounds = (matter.collider).aabb(pose.position, pose.rotation, 0.0);
         let (min, max) = (bounds.min - at, bounds.max - at);
         let margin = Vec3::splat(PROBE_MARGIN);
         if !offsets
@@ -604,7 +604,7 @@ pub(crate) fn certified_samples(
         {
             continue;
         }
-        let shape = collider.shape_scaled();
+        let shape = matter.collider.shape_scaled();
         assert!(
             matches!(shape.as_typed_shape(), TypedShape::TriMesh(_)) || shape.is_convex(),
             "game's damage model: spawn constructs certified trimesh or convex ballistic geometry: {node:?}"
@@ -774,8 +774,8 @@ struct Reached {
 impl Reached {
     fn bounds(&self, context: &ResolveContext<'_, '_, '_>) -> ColliderAabb {
         *self.bounds.get_or_init(|| {
-            let (pose, collider, _) = context.world.geometry(self.primitive);
-            collider.aabb(pose.position, pose.rotation, 0.0)
+            let (pose, matter) = context.world.geometry(self.primitive);
+            (matter.collider).aabb(pose.position, pose.rotation, 0.0)
         })
     }
 }
@@ -1865,6 +1865,8 @@ pub(crate) enum BiteEnd {
     Perforated {
         /// The aggregate exit face — what the crossing's marks record.
         exit: Vec3,
+        /// Its mean outward normal; the way the round leaves, where the faces under its disc cancel.
+        exit_normal: Dir3,
         /// Where the flight resumes: the axis one [`MARCH_EPS`] past the exit, the point the
         /// continuation's seeds were read at — WORLD, for the cast; the corridor resumes from the
         /// continuation's own anchor-relative origin.
@@ -2270,6 +2272,7 @@ fn bite(
             (
                 BiteEnd::Perforated {
                     exit: world(exit),
+                    exit_normal: Dir3::new(plan.crossing.exit_normal).unwrap_or(incoming),
                     resume: world(origin),
                     direction: incoming,
                     speed: residual,
@@ -2613,8 +2616,8 @@ pub(crate) fn body_completion(
         .iter()
         .filter(|&&(_, primitive)| admit(primitive))
         .map(|&(_, primitive)| {
-            let (pose, collider, _) = context.world.geometry(primitive);
-            let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+            let (pose, matter) = context.world.geometry(primitive);
+            let bounds = (matter.collider).aabb(pose.position, pose.rotation, 0.0);
             let a =
                 ((bounds.min.as_dvec3() - anchor.as_dvec3()) - origin.as_dvec3()) * axis.as_dvec3();
             let b =

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
+use super::preset::{Look, Preset};
 use super::{SETTINGS_VERSION, Settings};
 
 /// Directory name under the platform config root.
@@ -48,6 +49,9 @@ const RENAME_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_milli
 /// handle: `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`. Transient — the
 /// scanner lets go within milliseconds. Never produced by the platforms where they'd be permanent.
 const WINDOWS_TRANSIENT_RENAME_ERRORS: [i32; 3] = [5, 32, 33];
+
+/// The first version whose files know the row `rubble`.
+const KNOWS_RUBBLE: u32 = 2;
 
 /// Probe version before schema: missing means 0, other keys are ignored. A future file with
 /// restructured fields must report FutureVersion, not Corrupt. Godot's streaming config_version
@@ -314,18 +318,26 @@ enum Parsed {
 fn parse(text: &str) -> Parsed {
     // The probe cannot fail on shape, only on syntax — so a future file that restructured a field
     // is still correctly identified as "from the future" rather than "corrupt".
-    if let Ok(probe) = ron::de::from_str::<VersionProbe>(text)
+    let probe = ron::de::from_str::<VersionProbe>(text);
+    if let Ok(probe) = &probe
         && probe.version > SETTINGS_VERSION
     {
         return Parsed::FromTheFuture(probe.version);
     }
-    match ron::de::from_str::<Settings>(text) {
+    // The schema's error before the probe's: it names the field.
+    let read = ron::de::from_str::<Settings>(text);
+    match read.and_then(|settings| Ok((settings, probe?.version))) {
         // Stamp the current version so the next save records the shape actually written, and fold
         // the retired v1 `vsync: bool` key into the live ladder HERE — the legacy shadow field
         // never escapes the persistence seam.
-        Ok(settings) => Parsed::Ok(
+        Ok((settings, version)) => Parsed::Ok(
             Settings {
                 version: SETTINGS_VERSION,
+                rubble: if version < KNOWS_RUBBLE {
+                    Preset::fitting(Look::of(&settings)).look().rubble
+                } else {
+                    settings.rubble
+                },
                 ..settings
             }
             .absorb_legacy_vsync(),
@@ -420,8 +432,9 @@ pub(crate) mod tests {
     use crate::settings::{
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, MsaaLevel,
         PenCamCorner, PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent,
-        ShadowCascades, ShadowDistance, ShadowResolution, SmokeDetail, TrackPrintRange,
-        TrackPrintRelief, UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
+        RubbleDetail, ShadowCascades, ShadowDistance, ShadowResolution, SmokeDetail,
+        TrackPrintRange, TrackPrintRelief, UiScalePercent, VolumePercent, VsyncMode,
+        WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -627,6 +640,7 @@ pub(crate) mod tests {
                 msaa: MsaaLevel::Off,
                 bloom: BloomLevel::Low,
                 smoke: SmokeDetail::Low,
+                rubble: RubbleDetail::Low,
                 vsync: VsyncMode::Off,
                 legacy_vsync: None,
                 render_scale: RenderScaleLevel::Percent67,
@@ -750,6 +764,33 @@ pub(crate) mod tests {
         assert_eq!(settings.shadow_resolution, ShadowResolution::default());
     }
 
+    /// A PRESET CHOSEN BEFORE THERE WAS A ROW FOR RUBBLE IS STILL THAT PRESET, its rubble with it: on the
+    /// default the slowest machines would draw the most of it, and read CUSTOM. A file that knows the row
+    /// and leaves it out means the default. Mutants: the version not asked; the tier told with the
+    /// default rubble in it.
+    #[test]
+    fn a_file_older_than_rubble_keeps_its_preset() {
+        for tier in Preset::ORDER {
+            let mut chosen = Settings::default();
+            tier.apply(&mut chosen);
+            // Fixture: written sparsely, the default is the row left out.
+            let unknown = Settings {
+                rubble: RubbleDetail::default(),
+                ..chosen
+            };
+            let written = |version: u32| {
+                ron::ser::to_string(&Settings { version, ..unknown }).expect("settings serialize")
+            };
+            assert!(!written(1).contains("rubble"), "{}", written(1));
+            let Parsed::Ok(older) = parse(&written(KNOWS_RUBBLE - 1)) else {
+                panic!("{} must load", written(1));
+            };
+            assert_eq!(Preset::of(&older), Some(tier));
+            let known = parse(&written(KNOWS_RUBBLE));
+            assert_eq!(known, Parsed::Ok(unknown), "{tier:?}");
+        }
+    }
+
     /// The vsync key migration THROUGH the real parse path: old key alone, new key alone, and the
     /// hand-edited both-keys file. The write side moves too: a rung is written under `vsync_mode`,
     /// never under the retired `vsync`.
@@ -799,8 +840,10 @@ pub(crate) mod tests {
             Parsed::FromTheFuture(9999)
         );
         assert_eq!(
-            parse("(version: 2, shadow_distance: (kind: Volumetric, steps: 8), new_thing: [1, 2])"),
-            Parsed::FromTheFuture(2),
+            parse(
+                "(version: 9999, shadow_distance: (kind: Volumetric, steps: 8), new_thing: [1, 2])"
+            ),
+            Parsed::FromTheFuture(9999),
             "a restructured future file must read as FROM THE FUTURE, not as corrupt",
         );
         // A missing version is 0 — an ancient file, not an error.
@@ -861,6 +904,7 @@ pub(crate) mod tests {
             msaa: MsaaLevel::X2,
             bloom: BloomLevel::Low,
             smoke: SmokeDetail::Low,
+            rubble: RubbleDetail::Low,
             vsync: VsyncMode::Fast,
             legacy_vsync: None,
             render_scale: RenderScaleLevel::Percent75,

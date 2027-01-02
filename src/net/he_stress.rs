@@ -366,7 +366,8 @@ mod tests {
             record
                 .entries
                 .iter()
-                .any(|entry| entry.construction == ordinal && entry.event == Event::Dust(0))
+                .any(|entry| entry.construction == ordinal
+                    && matches!(entry.event, Event::Dust(0, _)))
         );
         let fixture = crate::construction::breakage::Breakage::new(kind.clone(), ordinal);
         let mut derived = crate::construction::breakage::Shape::intact(&kind.layout);

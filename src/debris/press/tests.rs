@@ -582,7 +582,7 @@ fn a_crushed_chunk_below_the_floor_leaves_once_by_the_floor() {
     let recorded: Vec<Event> = (rig.app.world().resource::<Record>().entries.iter())
         .map(|&Entry { event, .. }| event)
         .collect();
-    assert_eq!(recorded, [Event::Dust(SLAB)]);
+    assert_eq!(recorded, [Event::Dust(SLAB, [0; 3])]);
 }
 
 /// IN THE SHIPPED GAME A BODY ON SEVERAL LOOSE CHUNKS THAT CANNOT CARRY IT BETWEEN THEM COMES DOWN: a
