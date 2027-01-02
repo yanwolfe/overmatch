@@ -613,7 +613,8 @@ on a plate ends its pieces within millimetres, drawn as short lines along the pl
 where, is worked out once, off the frame (`src/damage_cam/pen_cam/telling.rs`).
 
 **How a tank is drawn of a hit** follows from what the shot did (`pen_cam::plan::Way`). A round that the armour held, with
-nothing out of action: the tank cut in half along its path, the steel that held it lit. A bounce, or a round that took
+nothing out of action: the tank cut in half along its path, the steel that held it lit, and in the verdict's colour what
+of it the round still had before it, the mean over the lines of its disc (§13.5). A bounce, or a round that took
 nothing that lies in the tank: the tank from outside. Any other, and every record over a live tank: the armour as glass,
 what the shot put out of action solid in it. The corner and the lesson draw the tank posed as the record says, its tracks at
 rest; the x-ray is the tank viewer's damage model (`tank_viewer::DrawnAsMet`) of the live one.
