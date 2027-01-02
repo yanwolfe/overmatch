@@ -1,0 +1,446 @@
+name: Probe (never merged)
+on:
+  push:
+    branches: [try/probe-binaural-n]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [tests]
+    name: check (${{ matrix.task }})
+    steps:
+      # LFS on R2 via committed `.lfsconfig` (RO). checkout `lfs: true` ignores
+      # `.lfsconfig` and still hits GitHub — so pull after checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers
+
+      # One entry, read by every job that compiles on this OS: `shared-key` replaces the job id
+      # rust-cache otherwise puts in the key. The clippy lane alone saves it, because it alone holds
+      # both halves: what clippy checks (.rmeta) and what the asset tools' tests link (codegen). An
+      # entry with one half leaves the other to be compiled in every run. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ matrix.task == 'clippy' && github.ref == 'refs/heads/main' }}
+
+      # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
+      # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
+      # against the committed Cargo.lock, so CI is reproducible and fails loudly if
+      # the lockfile drifts from Cargo.toml.
+      # One feature variant: lightyear compiles unconditionally (the PVP client is the product), and
+      # `--all-targets` covers every bin whose required features are on. `dev_ui` (both sandbox
+      # bins, bevy_egui) is named here because cargo SKIPS a bin whose `required-features` are off —
+      # without it those bins were never linted. An additive feature: the game library plus the
+      # developer tools and their optional dependencies.
+      # The retired `--no-default-features` pair proved the sim didn't depend on netcode; that guard
+      # now lives in `src/net/tests/net_boundary.rs` (a source scan) + `src/headless_test.rs`
+      # (boots the sim with no netcode mounted) — no second full build required.
+      # `--workspace`: the game and the asset tools (`tools/`), one feature set, so the game library
+      # compiles once for both.
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
+
+      # The bakes' determinism and invariants. They link the game library, which the game's own tests
+      # do not: in this lane its compile (8 min, MEASURED, run 52796386944) runs beside theirs.
+      - name: The asset tools' tests
+        if: matrix.task == 'clippy'
+        run: cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+
+      # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
+      # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
+      # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
+      - name: Far-shape measure
+        if: matrix.task == 'tests'
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check numpy
+          python3 scripts/lod/test_refusals.py
+
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone: every script
+      # that ends in `drawn.main`.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: for script in $(grep -l 'drawn\.main(' scripts/prop/*.py); do python3 "$script" --check || exit 1; done
+
+      # Clippy's feature set, so the dependencies are compiled once for both lanes.
+      - name: Tests
+        if: matrix.task == 'tests'
+        run: |
+          cat > /tmp/add.py <<'PYEOF'
+          def app(path, text):
+              t = open(path).read().rstrip()
+              open(path, "w").write(t + "\n\n" + text)
+          def sub(path, a, b):
+              t = open(path).read(); assert t.count(a) == 1, (path, a, t.count(a)); open(path, "w").write(t.replace(a, b))
+          sub("src/track/sim.rs", "Self { rpm, burn: 0 }", "Self { rpm, burn: 200 }")
+          sub("src/sfx/tracks/synth.rs", "const PIECES: usize = ", "const PIECES: usize = 4096 + ")
+          sub("src/sfx/mod.rs", "mod breaking;\n", "#[cfg(test)]\nmod battle_probe;\nmod breaking;\n")
+          app("src/sfx/graph.rs", '''#[cfg(test)]
+          pub(super) fn probe_unfurnished(world: &mut World) {
+              world.insert_resource(Unfurnished);
+          }
+          ''')
+          app("src/sfx/studio.rs", '''impl Studio {
+              /// A picture, and how long the sound that belongs to it took, ms.
+              pub(super) fn timed(&mut self) -> f32 {
+                  self.app.update();
+                  let mut tape = self.app.world_mut().resource_mut::<Tape>();
+                  let began = Instant::now();
+                  std::hint::black_box(tape.pull());
+                  began.elapsed().as_secs_f32() * 1e3
+              }
+          }
+          ''')
+          app("src/sfx/tracks.rs", '''#[cfg(test)]
+          pub(super) fn probe_bank(world: &mut World) {
+              use bevy::ecs::system::RunSystemOnce;
+              world.run_system_once(gather).unwrap();
+              let names = crate::terrain_surface::surface().grounds();
+              println!("PROBE grounds {names:?}");
+              let loud = names.iter().position(|name| *name == "black earth").unwrap();
+              let mut bank = world.resource_mut::<Bank>();
+              bank.grounds = [bank.grounds[loud]; 4];
+          }
+          ''')
+          app("src/sfx/turret.rs", '''#[cfg(test)]
+          pub(super) fn probe_bank(world: &mut World, tank: Entity) {
+              use bevy::ecs::system::RunSystemOnce;
+              world.run_system_once(gather).unwrap();
+              let kind = world.get::<Kind>(tank).unwrap().share();
+              let yaw = (kind.sheet().servos.values()).find(|servo| servo.role() == crate::tank::ServoRole::Yaw);
+              let servo = yaw.unwrap().clone();
+              let yaw = world.get::<Rig>(tank).unwrap().gunner_yaw;
+              world.entity_mut(yaw).insert((servo, ServoIndex(0)));
+              world.entity_mut(tank).insert(StreamedServoPose(vec![0.0]));
+          }
+          #[cfg(test)]
+          pub(super) fn probe_turn(world: &mut World, tank: Entity) {
+              let mut pose = world.get_mut::<StreamedServoPose>(tank).unwrap();
+              pose.0[0] = shortest_angle(pose.0[0] + 0.002);
+          }
+          ''')
+          app("src/sfx/engine.rs", '''#[cfg(test)]
+          pub(super) fn probe_bank(world: &mut World) {
+              use synth::fixture::{fans, loops, song};
+              let recorded = ArcGc::new(Recorded { outside: loops(0.2, 0.05), inside: loops(0.2, 0.05) });
+              let sings = ArcGc::new(song(0.1));
+              world.insert_resource(Engines {
+                  petrol: recorded.clone(),
+                  diesel: recorded,
+                  whine: sings.clone(),
+                  howl: sings,
+                  fans: ArcGc::new(fans(0.1)),
+              });
+          }
+          ''')
+          app("src/sfx/engine/synth.rs", '''#[cfg(test)]
+          pub(in crate::sfx) fn probe(node: EngineNode, blocks: usize) -> f32 {
+              let mut engine = Engine::new(node, &mix().engine);
+              let began = std::time::Instant::now();
+              for _ in 0..blocks * 8 {
+                  std::hint::black_box(engine.step(STEP));
+              }
+              began.elapsed().as_secs_f32() * 1e3 / blocks as f32
+          }
+          ''')
+          app("src/sfx/tracks/synth.rs", '''#[cfg(test)]
+          pub(in crate::sfx) fn probe(node: TracksNode, blocks: usize) -> (f32, Vec<usize>) {
+              let mut tracks = Tracks::new(node, &mix().tracks);
+              let (mut took, mut counts) = (0.0, Vec::new());
+              for n in 0..blocks * 8 {
+                  let began = std::time::Instant::now();
+                  std::hint::black_box(tracks.step(STEP));
+                  if n >= 800 {
+                      took += began.elapsed().as_secs_f32() * 1e3;
+                      counts.push(tracks.pieces.sounding.len());
+                  }
+              }
+              counts.sort_unstable();
+              (took / (blocks - 100) as f32, counts)
+          }
+          ''')
+          import os, re
+          if not os.path.exists("src/sfx/head.rs"):
+              sub("src/sfx/turret.rs", """    let yaw = world.get::<Rig>(tank).unwrap().gunner_yaw;
+              world.entity_mut(yaw).insert((servo, ServoIndex(0)));
+          """, """    let part = world.spawn((servo, ServoIndex(0))).id();
+              let rig = Rig { hull: part, turret: part, gunner_yaw: part, gun: part, muzzle: part };
+              world.entity_mut(tank).insert(rig);
+          """)
+              sub("src/sfx/tracks/synth.rs", "Tracks::new(node, &mix().tracks);\n    let (mut took", "Tracks::new(node, mix());\n    let (mut took")
+              p = "src/sfx/battle_probe.rs"; t = open(p).read()
+              for a, b in [
+                  ("use super::graph::{self, Layer, dulled};\nuse super::hearing::placed;\n", "use super::graph::{self, Layer, dulled, placed};\n"),
+                  ("use super::studio::{Studio, built};", "use super::studio::Studio;"),
+                  ("use crate::settings::{AudioOutput, Settings};\n", "#[derive(Clone, Copy, PartialEq)]\nenum AudioOutput { Headphones, Speakers }\n"),
+                  ("    world.resource_mut::<Settings>().audio_output = output;\n", "    let _ = output;\n"),
+                  ("        built(world, tank);\n", ""),
+                  ("                    belts: [11.0; 2],\n", "                    belt: 11.0,\n"),
+              ]:
+                  assert t.count(a) == 1, a
+                  t = t.replace(a, b)
+              open(p, "w").write(t)
+          PYEOF
+          cat > /tmp/battle.rs <<'RUST'
+          use avian3d::prelude::LinearVelocity;
+          use bevy::prelude::*;
+          use bevy_seedling::prelude::{AudioSample, SamplePlayer, SpatialListener3D, sample_effects};
+          use firewheel::collector::ArcGc;
+          
+          use super::clips::Clips;
+          use super::engine::{self, synth::EngineNode};
+          use super::graph::{self, Layer, dulled};
+          use super::hearing::placed;
+          use super::output::RATE;
+          use super::studio::{Studio, built};
+          use super::tracks::{self, synth::TracksNode};
+          use super::turret;
+          use crate::battle_mode::Lineup;
+          use crate::ground_field::GroundField;
+          use crate::ground_types::GroundTypes;
+          use crate::settings::{AudioOutput, Settings};
+          use crate::tank::Controlled;
+          use crate::track::sim::{EngineRun, TankTransmission, TrackDrive, TrackDriveSide};
+          use crate::vfx::ViewRng;
+          
+          /// s, as the game's recordings are long.
+          const LENGTHS: [(&str, f32); 12] = [
+              ("link", 0.17),
+              ("clunk", 0.34),
+              ("squeak", 0.37),
+              ("bump", 0.7),
+              ("clod", 0.44),
+              ("dirt", 15.0),
+              ("mud", 16.0),
+              ("rumble", 13.5),
+              ("room", 0.45),
+              ("shotL", 4.2),
+              ("teeth", 5.0),
+              ("ring", 11.5),
+          ];
+          
+          fn studio(tanks: usize, shots: usize, output: AudioOutput) -> (Studio, Option<Entity>) {
+              let mut studio = Studio::new(100);
+              let world = studio.app.world_mut();
+              world.resource_mut::<Settings>().audio_output = output;
+              let mut seed = 1_u32;
+              let clips = {
+                  let mut samples = world.resource_mut::<Assets<AudioSample>>();
+                  Clips::of(|name| {
+                      let of = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                      let long = (LENGTHS.iter()).find(|(name, _)| *name == of).map_or(0.5, |(_, long)| *long);
+                      let sound = (0..(long * 48_000.0) as usize)
+                          .map(|_| {
+                              seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                              seed as i32 as f32 / 2.2e10
+                          })
+                          .collect();
+                      samples.add(AudioSample::new(vec![sound], RATE))
+                  })
+              };
+              let shot = clips.shot_big.first().clone();
+              world.insert_resource(clips);
+              world.insert_resource(GroundField::unpainted(&GroundTypes::load_shipped()));
+              world.insert_resource(ViewRng::seeded(7));
+              graph::probe_unfurnished(world);
+              engine::probe_bank(world);
+              tracks::probe_bank(world);
+              let kinds: Vec<_> = (world.resource::<Lineup>().kinds()).map(|kind| kind.share()).collect();
+              println!("PROBE kinds {:?}", kinds.iter().map(|kind| kind.id().to_string()).collect::<Vec<_>>());
+              let mut own = None;
+              for n in 0..tanks {
+                  // The last kind first.
+                  let kind = kinds[kinds.len() - 1 - n % kinds.len()].share();
+                  let far = if n == 0 { 10.0 } else { 15.0 + 20.0 * n as f32 };
+                  let at = Quat::from_rotation_y(n as f32 * 2.4) * Vec3::NEG_Z * far - Vec3::Y * 2.0;
+                  let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
+                  let mut drive = TrackDrive::default();
+                  drive.sides = [0, 1].map(|_| TrackDriveSide {
+                      speed: 11.0,
+                      phase: 0.0,
+                  });
+                  let moves = LinearVelocity(Vec3::NEG_Z * 11.0);
+                  let run = EngineRun::at_rpm(2000);
+                  let stands = Transform::from_translation(at);
+                  let tank = world.spawn((kind, gearbox, drive, moves, run, stands)).id();
+                  built(world, tank);
+                  if n == 0 {
+                      world.entity_mut(tank).insert(Controlled);
+                      turret::probe_bank(world, tank);
+                      own = Some(tank);
+                  }
+              }
+              for n in 0..shots {
+                  let at = Quat::from_rotation_y(n as f32) * Vec3::NEG_Z * (100.0 + 15.0 * n as f32);
+                  world.spawn((
+                      Layer::Shot,
+                      SamplePlayer::new(shot.clone()).looping(),
+                      Transform::from_translation(at),
+                      sample_effects![placed(50.0, 0.45), dulled(3_000.0)],
+                  ));
+              }
+              (studio, own)
+          }
+          
+          fn run(studio: &mut Studio, own: Option<Entity>, turns: bool, pictures: usize) -> Vec<f32> {
+              let mut took = Vec::new();
+              for n in 0..pictures {
+                  let world = studio.app.world_mut();
+                  let mut ears = world.query_filtered::<&mut Transform, With<SpatialListener3D>>();
+                  ears.single_mut(world).unwrap().rotation = Quat::from_rotation_y(if turns { n as f32 * 0.0168 } else { 0.0 });
+                  if let Some(own) = own {
+                      turret::probe_turn(world, own);
+                  }
+                  let one = studio.timed();
+                  if n >= 200 {
+                      took.push(one);
+                  }
+              }
+              took.sort_by(f32::total_cmp);
+              took
+          }
+          
+          #[test]
+          fn whole_battle() {
+              let (phones, loud) = (AudioOutput::Headphones, AudioOutput::Speakers);
+              for (what, tanks, shots, output, turns) in [
+                  ("nothing", 0, 0, phones, true),
+                  ("the own tank", 1, 0, phones, true),
+                  ("thirty tanks", 30, 0, phones, true),
+                  ("thirty tanks and 32 shots", 30, 32, phones, true),
+                  ("the same, the camera still", 30, 32, phones, false),
+                  ("the same through speakers", 30, 32, loud, true),
+              ] {
+                  let (mut studio, own) = studio(tanks, shots, output);
+                  let took = run(&mut studio, own, turns, 3000);
+                  let world = studio.app.world_mut();
+                  let heard = (world.query::<&TracksNode>().iter(world)).filter(|node| node.heard).count();
+                  let engines = world.query::<&EngineNode>().iter(world).count();
+                  let turrets = (world.query::<&turret::synth::TurretNode>().iter(world)).count();
+                  let shots = world.query::<&Layer>().iter(world).count();
+                  let mean = took.iter().sum::<f32>() / took.len() as f32;
+                  println!(
+                      "PROBE battle {what} ({engines} engines, {heard} tracks heard, {turrets} turrets, \
+                       {shots} shots): mean {mean:.3} ms, p99 {:.3}, worst {:.3} of 10.67",
+                      took[took.len() * 99 / 100],
+                      took[took.len() - 1],
+                  );
+              }
+          }
+          
+          #[test]
+          fn each_maker() {
+              let (mut studio, _) = studio(3, 0, AudioOutput::Headphones);
+              for _ in 0..5 {
+                  studio.timed();
+              }
+              let world = studio.app.world_mut();
+              let engines: Vec<EngineNode> = world.query::<&EngineNode>().iter(world).cloned().collect();
+              for node in &engines {
+                  for own in [true, false] {
+                      for rpm in [700.0, 2500.0] {
+                          let node = EngineNode {
+                              own,
+                              rpm,
+                              burn: 1.0,
+                              belts: [11.0; 2],
+                              ..node.clone()
+                          };
+                          let ms = engine::synth::probe(node, 4000);
+                          let share = ms / 10.667 * 100.0;
+                          println!("PROBE engine own {own} {rpm} rpm: {ms:.4} ms a block, {share:.2} %");
+                      }
+                  }
+              }
+              let running: Vec<TracksNode> = world.query::<&TracksNode>().iter(world).cloned().collect();
+              for node in &running {
+                  let make = node.make.clone();
+                  println!(
+                      "PROBE running gear: {} links of {} m, wheels {:?}",
+                      make.links, make.pitch_m, make.wheels_m
+                  );
+                  for (own, mps) in [
+                      (true, 14.0),
+                      (false, 14.0),
+                      (false, -14.0),
+                      (false, 11.0),
+                      (false, 8.0),
+                      (false, 4.0),
+                      (false, 1.0),
+                  ] {
+                      let node = TracksNode {
+                          make: ArcGc::clone(&make),
+                          belts: [mps; 2],
+                          rolls: f32::abs(mps),
+                          weights: [1.0, 0.0, 0.0, 0.0],
+                          own,
+                          heard: true,
+                      };
+                      let (ms, counts) = tracks::synth::probe(node, 12_000);
+                      let at = |share: f64| counts[((counts.len() - 1) as f64 * share) as usize];
+                      let over = |bound: usize| {
+                          counts.iter().filter(|n| **n > bound).count() as f32 / counts.len() as f32
+                      };
+                      println!(
+                          "PROBE tracks own {own} {mps} m/s: {ms:.4} ms a block, {:.2} %; pieces half {} \
+                           p99 {} p99.9 {} most {}; over 96 {:.4}, over 128 {:.4}",
+                          ms / 10.667 * 100.0,
+                          at(0.5),
+                          at(0.99),
+                          at(0.999),
+                          at(1.0),
+                          over(96),
+                          over(128),
+                      );
+                  }
+              }
+          }
+          RUST
+          try() {
+            cp /tmp/battle.rs src/sfx/battle_probe.rs
+            python3 /tmp/add.py || return 1
+            git log -1 --format='PROBE commit %h %s'
+            cargo test --locked --profile perf -p overmatch --lib --features dev_ui -- --nocapture --test-threads=1 battle_probe
+          }
+          lscpu | grep "Model name"
+          BAD=0
+          try || BAD=1
+          git fetch --depth 1 origin 8c49cda65490a7af9207e696e04918a36b6e66a7 && git checkout -f FETCH_HEAD && git clean -fdq src && try || BAD=1
+          exit $BAD
+
