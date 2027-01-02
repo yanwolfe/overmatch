@@ -6,6 +6,7 @@ use bevy::ecs::system::RunSystemOnce;
 
 use super::super::tests::{composed_kind, seamed};
 use super::*;
+use crate::avian_ext::contact_reduction::ReducibleContacts;
 use crate::construction::fracture::bound::Price;
 use crate::construction::tests::{STRONG_MORTAR, wall_construction};
 
@@ -345,9 +346,18 @@ fn a_body_pushed_out_held_or_resting_does_no_work() {
     }
     assert_eq!(work(&app, root).iter().sum::<f64>(), 0.0);
 
-    // Fixture: the acceleration that holds the box on the face, m/s².
-    for (gravity, held) in [(false, 5.0_f32), (true, 9.81)] {
+    // Fixture: the acceleration that holds the box on the face, m/s², and whether it is a loose
+    // piece, whose contacts Avian keeps while it lies still (`avian_ext::narrow_phase`).
+    for (gravity, held, loose) in [
+        (false, 5.0_f32, false),
+        (true, 9.81, false),
+        (false, 5.0, true),
+        (true, 9.81, true),
+    ] {
         let (mut app, root, body) = wall_and_box(mass, Vec3::new(0.0, 1.0, face + 0.001), 0.0);
+        if loose {
+            (app.world_mut().entity_mut(body)).insert(ReducibleContacts);
+        }
         if gravity {
             app.insert_resource(Gravity(Vec3::Z * held));
         } else {
@@ -362,6 +372,11 @@ fn a_body_pushed_out_held_or_resting_does_no_work() {
             app.update();
         }
         let grown = work(&app, root).iter().sum::<f64>() - settled;
+        // A point found this step lies as deep as it was found.
+        let kept = (app.world().resource::<ContactGraph>().iter_active())
+            .flat_map(|pair| pair.manifolds.iter().flat_map(|manifold| &manifold.points))
+            .any(|point| point.penetration != point.base_penetration);
+        assert_eq!(kept, loose, "fixture: a loose piece's contacts are kept");
         let added = f64::from(held) * step(&app);
         let mutant = f64::from(steps) * f64::from(mass) * added * added / 2.0;
         assert!(

@@ -104,7 +104,7 @@ pub(crate) struct AvianStep {
     pub(crate) parallel_contact_visits: u32,
     /// Prepared manifold incidence on the busiest still-live dynamic body; zero if none.
     pub(crate) max_dynamic_manifold_degree: u32,
-    /// Reused narrow-phase pairs; zero while the shared physics policy disables recycling.
+    /// Pairs that kept their contacts from the step before (`avian_ext::narrow_phase`).
     pub(crate) recycled_pairs: u32,
     /// Body-pair reduction: groups offered, those left whole for a landing or the normal ceiling,
     /// and points kept by relief; then the warm-start selection counters, points that held a warm

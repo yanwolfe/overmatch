@@ -385,6 +385,12 @@ impl Bounds {
         });
     }
 
+    /// Counts the work `points`, all of dynamic body `body`, do between them over the step
+    /// ([`Self::work`]), and limits none of it: a budget no step spends.
+    pub fn count(&mut self, body: Entity, points: impl IntoIterator<Item = At>) {
+        self.budget(body, points, f32::MAX);
+    }
+
     fn record_of(&self, located: Located) -> &Record {
         &self.points[self.manifolds[located.manifold].record(located.point)]
     }
@@ -643,16 +649,11 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 ///
 /// The budgets are walked on one thread. A body's budgets share its `limit_scratch` (a body
 /// pressing several blocks holds a budget for each, `breakage::bounded`), so a split is by body;
-/// and a call is small. In the junction rubble on the two-core host, a form of this module that
-/// found each point by lookup cost 1.16 to 1.31 ms (DERIVED from a 3.5 to 3.7 % share MEASURED
-/// by sampling) of a 25.6 to 26.2 ms tick (MEASURED by the recorder;
-/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one but for [`ask`],
-/// which that form had not (DERIVED): about 0.1 ms a call over 13 calls a step, six substeps
-/// giving six of [`deal`] and seven of this (DERIVED). A call of this walks about 740 points
-/// against [`deal`]'s 4,882 group members (means in the junction rubble on the local drive,
-/// MEASURED, `.agents/scratch/reaction-bound-table-report.md`), so it is under the mean: about
-/// 50 µs a core at most, split over two (DERIVED), the size of region the idle-core design gives as
-/// not paying for its wake there, 16 to 50 µs (DERIVED,
+/// and a call is small. MEASURED hosted, 2027-01-02, on one core, each of a step's seven calls: 69 µs
+/// while three town houses come down in ticks of some 35 ms (means: 412 budgets, 2,407 points; the
+/// worst second 91 µs), under 5 µs once they lie and for a tank inside a house. Split over the host's
+/// two cores a call is some 35 µs a core, 46 in the worst second (DERIVED), a size of region the
+/// idle-core design gives as not paying for its wake there, 16 to 50 µs (DERIVED,
 /// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,
