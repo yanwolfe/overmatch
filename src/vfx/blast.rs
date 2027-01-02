@@ -511,7 +511,9 @@ impl Blaster<'_> {
             above: (out.at.y - self.ground(out.at.xz())).max(0.0),
             smoke: powder,
             soil: powder,
-            thick: thrown.dust(),
+            // A cubic metre of it holds as much dust in a small cloud as in a large one, so it is as thick a metre,
+            // where the film's is as thick over its whole width at every size.
+            thick: thrown.dust() * size,
             sunlit: self.sunlit(out.at, size),
             ..Filmed::of_burst(pour, axes, out.at, size, 0.0)
         };
@@ -1288,9 +1290,10 @@ pub(super) mod tests {
     }
 
     /// WHAT LEAVES A WALL BY ITS BACK IS WHAT WAS THROWN OUT, AS FAST AND THAT WAY: its chips hold as much and
-    /// leave at that speed in the mean, and its cloud goes with its volume, without the fire and the light of
-    /// a burst. What does not fly as chips gives the cloud alone. Mutants: a burst's own speed for the chips;
-    /// a cloud as large whatever left; one that burns.
+    /// leave at that speed in the mean, and its cloud goes with its volume, as thick a metre at every size and
+    /// without the fire and the light of a burst. What does not fly as chips gives the cloud alone. Mutants: a
+    /// burst's own speed for the chips; a cloud as large whatever left; a puff that hides as much as a large
+    /// cloud; one that burns.
     #[test]
     fn what_leaves_a_wall_is_what_was_thrown_out() {
         let splinters = SurfaceFeedback::throwing(128, 255, 48);
@@ -1334,6 +1337,8 @@ pub(super) mod tests {
         let (one, eight) = (thrown(0.01, false, 8.0), thrown(0.08, false, 8.0));
         assert!(clouds(&one)[0].1.is_empty(), "its bricks fly one by one");
         assert!((size(&eight) / size(&one) - 2.0).abs() < 1e-3);
+        let a_metre = |app: &App| clouds(app)[0].0.thick / size(app);
+        assert!((a_metre(&eight) / a_metre(&one) - 1.0).abs() < 1e-3);
     }
 
     /// A shell that lands on crushed rubble bursts on the ground under it, for rounds pass through, and is
