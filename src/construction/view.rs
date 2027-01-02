@@ -84,7 +84,7 @@ use super::breakage::{
 };
 use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
-use super::hole::{self, Hole, Made, PAST_M, Solid};
+use super::hole::{self, Hole, Made, Solid};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
@@ -3658,7 +3658,11 @@ pub(crate) mod tests {
                 "COAT_ONLY",
                 format!("u32 = {COAT_ONLY}u"),
             ),
-            ("construction_holes", "PAST_M", format!("f32 = {PAST_M}")),
+            (
+                "construction_holes",
+                "PAST_M",
+                format!("f32 = {}", hole::PAST_M),
+            ),
             (
                 "construction_torn",
                 "LAID_RECORDS",
