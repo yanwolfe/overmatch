@@ -13,12 +13,12 @@
     budget: (
         limits: ((moving: 128, kept: 512, flying: 1024),
             Resolution("client cost of small rubble that moves. One for every level, for a lump can hide a part of a tank")),
-        low: ((near: 1024, far: 5120, finest: Shard, laid: Bat),
-            Resolution("client cost of small rubble: 90,112 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and a bed of 39 bits a square metre (DERIVED)")),
-        medium: ((near: 2048, far: 8192, finest: Chip, laid: Shard),
-            Resolution("client cost of small rubble: 155,648 triangles a pass at the most (DERIVED), a bed of 69 bits a square metre (DERIVED)")),
-        high: ((near: 4096, far: 12288, finest: Chip, laid: Chip),
-            Resolution("client cost of small rubble: 262,144 triangles a pass at the most (DERIVED): a house driven flat is some 80 m2 of bed at 94 bits a square metre, and as much again")),
+        low: ((near: 1024, far: 7168, finest: Shard, laid: Bat),
+            Resolution("client cost of small rubble: 114,688 triangles a pass at the most (DERIVED). Coarser, never emptier: no chips, and a bed of 39 bits a square metre (DERIVED)")),
+        medium: ((near: 2048, far: 10240, finest: Chip, laid: Shard),
+            Resolution("client cost of small rubble: 180,224 triangles a pass at the most (DERIVED), a bed of 69 bits a square metre (DERIVED)")),
+        high: ((near: 4096, far: 16384, finest: Chip, laid: Chip),
+            Resolution("client cost of small rubble: 311,296 triangles a pass at the most (DERIVED). Of it 12,800 bits may stay: a house driven flat is some 80 m2 of bed at 94 bits a square metre, and more than half as much again")),
     ),
     look: (
         chipped: (0.45, Taste("small rubble silhouette: a corner is knocked off by up to this share of half a brick's height along each edge: enough that no two bricks look alike, little enough that a brick reads as one")),
