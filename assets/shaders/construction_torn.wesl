@@ -103,16 +103,20 @@ fn edge_at(laid: Laid, gave: Given, at: vec2<f32>) -> vec2<f32> {
     return gave.ends + gave.uneven * vec2(0.5 - off, off - 0.5);
 }
 
+// A place among the strips that wood tears in, ever one noise apart: as long as its fibres, and three of them wide.
+fn strips_at(at: vec3<f32>) -> vec2<f32> {
+    return vec2(at.x / surface.fibre_run_m, (at.y + at.z) / (3.0 * surface.fibre_m));
+}
+
 // Whether a grained face is torn off `at` a place of it `struck` beside a break (`HoleHit`): in strips along its
 // grain, bark and weathered wood with the splinters under them.
 fn stripped(laid: Laid, at: vec3<f32>, struck: f32) -> bool {
     if of_units(laid) || struck > surface.stripped {
         return false;
     }
-    let strips = at.x / surface.fibre_run_m;
-    let across = at.y + at.z;
-    let wide = noise_at(vec2(strips, across / (3.0 * surface.fibre_m))).x;
-    let fine = noise_at(vec2(2.0 * strips, across / surface.fibre_m) + 5.1).x;
+    let strips = strips_at(at);
+    let wide = noise_at(strips).x;
+    let fine = noise_at(strips * vec2(2.0, 3.0) + 5.1).x;
     return struck < surface.stripped * (0.5 + 0.35 * wide + 0.25 * fine);
 }
 
