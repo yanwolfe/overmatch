@@ -79,15 +79,6 @@ enum Meets {
     Edges(usize, usize),
 }
 
-/// Which way a box goes out of another.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Way {
-    /// The shortest but for down.
-    Shortest,
-    /// Up.
-    Up,
-}
-
 /// The corners of the patch in which two boxes stand in each other, and how deep each does, m.
 pub(super) type Patch = SmallVec<[(Vec3, f32); 8]>;
 
@@ -152,47 +143,65 @@ impl Other {
         own / (own + self.half.element_product())
     }
 
-    /// How the box of half sides `half` at `at`, its sides along `sides`, stands in it, and the `way` out.
-    fn overlap(&self, at: Vec3, sides: &Mat3, half: Vec3, way: Way) -> Option<Overlap> {
-        let off = at - self.at;
+    /// The ways in which a box of half sides `half` at `at`, its sides along `sides`, may be clear of it, each unit and
+    /// toward that box, with how deep it stands in it that way, m: 0 or less where it is clear.
+    fn apart(
+        &self,
+        at: Vec3,
+        sides: &Mat3,
+        half: Vec3,
+    ) -> impl Iterator<Item = (Meets, Vec3, f32)> {
+        let (own, off) = (*sides, at - self.at);
         let reach = |sides: &Mat3, half: Vec3, way: Vec3| (sides.transpose() * way).abs().dot(half);
-        let moves = matches!(self.on, Footing::Moving(_));
-        let ways = (0..3)
-            .map(|side| (Meets::Its, self.sides.col(side)))
-            .chain((0..3).map(|side| (Meets::Own, sides.col(side))))
-            .chain((0..9).filter_map(|edges| {
-                let (its, own) = (edges / 3, edges % 3);
-                let across = self.sides.col(its).cross(sides.col(own));
+        (0..3)
+            .map(move |side| (Meets::Its, self.sides.col(side)))
+            .chain((0..3).map(move |side| (Meets::Own, own.col(side))))
+            .chain((0..9).filter_map(move |edges| {
+                let (its, side) = (edges / 3, edges % 3);
+                let across = self.sides.col(its).cross(own.col(side));
                 let sin = across.length();
-                (sin > CROSS_SIN).then(|| (Meets::Edges(its, own), across / sin))
-            }));
+                (sin > CROSS_SIN).then(|| (Meets::Edges(its, side), across / sin))
+            }))
+            .map(move |(meets, way)| {
+                let out = if way.dot(off) < 0.0 { -way } else { way };
+                let both = reach(&own, half, out) + reach(&self.sides, self.half, out);
+                (meets, out, both - out.dot(off))
+            })
+    }
+
+    /// How the box of half sides `half` at `at`, its sides along `sides`, stands in it, and the shortest way out but
+    /// for down.
+    fn overlap(&self, at: Vec3, sides: &Mat3, half: Vec3) -> Option<Overlap> {
+        let moves = matches!(self.on, Footing::Moving(_));
         let mut least: Option<(f32, Overlap)> = None;
-        for (meets, side) in ways {
-            let (both, along) = (
-                reach(sides, half, side) + reach(&self.sides, self.half, side),
-                side.dot(off),
-            );
-            if along.abs() >= both {
+        for (meets, out, deep) in self.apart(at, sides, half) {
+            if deep <= 0.0 {
                 return None;
             }
-            let faces = if way == Way::Up { side.y } else { along };
-            let out = if faces < 0.0 { -side } else { side };
-            let deep = both - out.dot(off);
-            // One under one at rest is not pushed into what it lies on, but aside.
-            let goes = match way {
-                Way::Shortest => moves || out.y > -BEARING_COS,
-                Way::Up => out.y > BEARING_COS,
-            };
             let counts = match meets {
                 Meets::Edges(..) => deep / EDGE,
                 Meets::Own | Meets::Its => deep,
             };
+            // One under one at rest is not pushed into what it lies on, but aside.
+            let goes = moves || out.y > -BEARING_COS;
             if goes && least.as_ref().is_none_or(|&(least, _)| counts < least) {
                 least = Some((counts, Overlap { deep, out, meets }));
             }
         }
         // And one under one that moves stays: that yields.
         (least.map(|(_, overlap)| overlap)).filter(|least| least.out.y > -BEARING_COS)
+    }
+
+    /// How far `crumb`, which stands in it, has to rise to be clear of it, m.
+    pub(super) fn rises(&self, crumb: &Crumb) -> f32 {
+        let (sides, off) = (Mat3::from_quat(crumb.turn), crumb.at - self.at);
+        (self.apart(crumb.at, &sides, crumb.half))
+            // Up is the long way round where it lies lower that way.
+            .map(|(_, out, deep)| {
+                let long = if out.y < 0.0 { 2.0 * out.dot(off) } else { 0.0 };
+                (deep + long) / out.y.abs()
+            })
+            .fold(f32::INFINITY, f32::min)
     }
 
     /// Whether `crumb` touches it, or did `dt` s ago.
@@ -203,20 +212,20 @@ impl Other {
             ..*self
         };
         let sides = Mat3::from_quat(crumb.turn);
-        (at_rest.overlap(crumb.at, &sides, crumb.half, Way::Shortest)).is_some()
+        (at_rest.overlap(crumb.at, &sides, crumb.half)).is_some()
     }
 
     /// How deep `crumb`, were it at `at` and turned by `turn`, would stand in it `dt` s on, m; 0 beside it.
     pub(super) fn deep(&self, crumb: &Crumb, (at, turn): (Vec3, Quat), dt: f32) -> f32 {
         let sides = Mat3::from_quat(turn);
-        let overlap = self.overlap(at - self.went(dt), &sides, crumb.half, Way::Shortest);
+        let overlap = self.overlap(at - self.went(dt), &sides, crumb.half);
         overlap.map_or(0.0, |overlap| overlap.deep)
     }
 
-    /// The `way` out of it for `crumb`, and where that stands in it.
-    pub(super) fn stands(&self, crumb: &Crumb, way: Way) -> Option<(Vec3, Patch)> {
+    /// The shortest way out of it for `crumb` but for down, and where that stands in it.
+    pub(super) fn stands(&self, crumb: &Crumb) -> Option<(Vec3, Patch)> {
         let sides = Mat3::from_quat(crumb.turn);
-        let Overlap { deep, out, meets } = self.overlap(crumb.at, &sides, crumb.half, way)?;
+        let Overlap { deep, out, meets } = self.overlap(crumb.at, &sides, crumb.half)?;
         let (moves, lies) = (
             (crumb.at, sides, crumb.half),
             (self.at, self.sides, self.half),
@@ -395,7 +404,7 @@ mod tests {
             let up = 2.0 * half.y - 0.003;
             let mut crumb = Crumb::fixture(matter, Vec3::new(aside, up, 0.0), Place::Lost);
             crumb.turn = turn;
-            let (out, corners) = lies.stands(&crumb, Way::Shortest).expect("it stands in it");
+            let (out, corners) = lies.stands(&crumb).expect("it stands in it");
             assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
             assert!((corners.iter()).all(|&(_, deep)| (deep - 0.003).abs() < 1e-5));
             let area: f32 = (1..corners.len() - 1)
@@ -407,7 +416,7 @@ mod tests {
             assert!((area / patch - 1.0).abs() < 1e-3, "{area}, not {patch} m²");
         }
         let beside = Crumb::fixture(matter, Vec3::Z * 2.01 * half.z, Place::Lost);
-        assert!(lies.stands(&beside, Way::Shortest).is_none());
+        assert!(lies.stands(&beside).is_none());
     }
 
     /// TWO BRICKS THAT CROSS EDGE OVER EDGE MEET WHERE THE EDGES CROSS, and not before: by their sides alone they
@@ -432,9 +441,9 @@ mod tests {
             crumb
         };
         let lies = Other::of(&lying).expect("a brick at rest");
-        assert!(lies.stands(&over(0.001), Way::Shortest).is_none());
+        assert!(lies.stands(&over(0.001)).is_none());
         let crumb = over(-0.003);
-        let (out, corners) = lies.stands(&crumb, Way::Shortest).expect("it stands in it");
+        let (out, corners) = lies.stands(&crumb).expect("it stands in it");
         assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
         let [(at, deep)] = corners[..] else {
             panic!("{corners:?}")
@@ -447,7 +456,7 @@ mod tests {
     /// OF TWO THAT MOVE ONE YIELDS, OR BOTH A PART: the upper one rises off the lower, which stays as it lies, and two
     /// side by side part by what the other weighs; and one that found no way out aside goes up. Were it otherwise
     /// a brick under another would be pushed into the ground or out of the heap, and two would part twice as far.
-    /// Mutants: the lower one pushed too; each taking all of it; the shortest way where up is asked for.
+    /// Mutants: the lower one pushed too; each taking all of it; one that rises by how deep it stands.
     #[test]
     fn of_two_that_move_the_upper_yields() {
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
@@ -456,18 +465,18 @@ mod tests {
         let half = one.half;
         let other = Other::of(&one).expect("a brick that moves");
         let over = flies(Vec3::Y * 1.9 * half.y);
-        let (out, _) = other.stands(&over, Way::Shortest).expect("it stands in it");
+        let (out, _) = other.stands(&over).expect("it stands in it");
         assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
         assert_eq!(other.yields(&over, out), 0.0);
         let upper = Other::of(&over).expect("a brick that moves");
-        assert!(upper.stands(&one, Way::Shortest).is_none());
+        assert!(upper.stands(&one).is_none());
         let beside = flies(Vec3::Z * 1.9 * half.z);
-        let (out, _) = other
-            .stands(&beside, Way::Shortest)
-            .expect("it stands in it");
+        let (out, _) = other.stands(&beside).expect("it stands in it");
         assert!(out.abs_diff_eq(Vec3::Z, 1e-5), "{out}");
         assert!((other.yields(&beside, out) - 0.5).abs() < 1e-6);
-        let (out, _) = other.stands(&beside, Way::Up).expect("it stands in it");
-        assert!(out.abs_diff_eq(Vec3::Y, 1e-5), "{out}");
+        // Level with it, it rises by its height; leaning on it and lower, by more.
+        assert!((other.rises(&beside) - 2.0 * half.y).abs() < 1e-5);
+        let lower = flies(Vec3::new(0.0, -0.5 * half.y, 1.9 * half.z));
+        assert!((other.rises(&lower) - 2.5 * half.y).abs() < 1e-5);
     }
 }

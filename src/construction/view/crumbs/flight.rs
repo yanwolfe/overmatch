@@ -13,7 +13,7 @@ use bevy::prelude::*;
 
 use super::fine::Floor;
 use super::motion::{BEARING_COS, Bounds, Site, Step, slope};
-use super::stack::{Footing, Other, Way};
+use super::stack::{Footing, Other};
 use super::{Crumb, Place, Rest};
 use crate::track::derive::G;
 
@@ -367,17 +367,15 @@ impl Scene<'_> {
         }
         let late = self.is_late(&flight);
         for other in others {
-            let Some(mut stands) = other.stands(crumb, Way::Shortest) else {
+            let Some((out, patch)) = other.stands(crumb) else {
                 continue;
             };
-            if late && other.on.goes().is_none() && stands.1.iter().any(|&(_, deep)| deep > RESTS_M)
-            {
-                let Some(up) = other.stands(crumb, Way::Up) else {
-                    continue;
-                };
-                stands = up;
+            let deepest = patch.iter().map(|&(_, deep)| deep).fold(0.0, f32::max);
+            if late && other.on.goes().is_none() && deepest > RESTS_M {
+                // As a whole, whatever else it lies on.
+                meet(Vec3::ZERO, Vec3::Y, other.rises(crumb), other.on, Some(0.0));
+                continue;
             }
-            let (out, patch) = stands;
             let yields = Some(other.yields(crumb, out));
             for (corner, deep) in patch {
                 meet(corner - crumb.at, out, deep, other.on, yields);
