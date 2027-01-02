@@ -1,17 +1,19 @@
 //! How a loose bit moves by itself, in the game's environment destruction (game state only, view only):
-//! a box under gravity whose corners meet the fine rubble, the ground and the whole pieces. It lands with
+//! a box under gravity whose corners meet the fine rubble, the ground and the whole pieces, and which meets
+//! the bits at rest that are as large as it side on side ([`super::stack`]). It lands with
 //! its substance's restitution and friction, turns as its inertia has it, and rests as it comes to lie.
 //! Where it comes down does not depend on how long the frames are: it falls as a thrown thing does, and
 //! each step ends where a corner first meets something ([`Scene::goes`]).
 //! The law and the page it was judged on: `.agents/scratch/crushed-rubble-into-the-game-2027-01-01.md`.
 //!
-//! Bits do not meet each other, nor the lumps among them ([`super::bodies`]): where many come to lie
-//! they stand in each other, which a heap of broken brick hides.
+//! Two that move pass through each other, and so do shards, and bits and the lumps among them
+//! ([`super::bodies`]).
 
 use bevy::prelude::*;
 
 use super::fine::Floor;
 use super::motion::{BEARING_COS, Bounds, Site, Step, slope};
+use super::stack::Lying;
 use super::{Crumb, Place, Rest};
 use crate::track::derive::G;
 
@@ -21,6 +23,9 @@ const STEPS: f32 = 8.0;
 /// Resolution: how many times a frame a step may end early, where the bit meets something. What is left of
 /// the frame after as many is lost: it lies in a corner by then.
 const MEETS: usize = 4;
+/// Resolution: how often the step in which a bit comes down on another is halved to where it meets it: to a
+/// few millimetres.
+const HALVES: usize = 5;
 /// Resolution: how often a step goes over its contacts. Each settles what the others changed.
 const TURNS: usize = 4;
 /// Resolution: how far out along a bit's half sides the corners are that meet things: a broken one's are
@@ -93,7 +98,7 @@ struct Contact {
     deep: f32,
     /// How what it stands in moves there.
     under: Vec3,
-    /// The site and chunk that is; `None` is the ground.
+    /// The site and chunk that is, or that carries the bit that it is; `None` is the ground.
     on: Option<(usize, usize)>,
     /// How fast it goes along the normal before it is met, m/s; and what it has been pushed and held back
     /// by since, a kilogram of the bit.
@@ -101,6 +106,9 @@ struct Contact {
     pushed: f32,
     held: f32,
 }
+
+/// What is near a bit that moves: the chunks, the normal of the ground if that is, and the bits at rest.
+type Near<'a> = (&'a [(usize, usize)], Option<Vec3>, &'a [Lying]);
 
 /// How near a face the middle of a bit at rest may lie, its least half side `half`, m: one that is nearer has
 /// been moved onto.
@@ -123,19 +131,25 @@ fn corners(half: Vec3, turn: Quat) -> [Vec3; 8] {
 }
 
 impl Scene<'_> {
-    /// Moves `crumb`, in `flight`, through this frame: the fastest it came down on something, m/s, and none
-    /// where nothing was struck.
-    pub(super) fn fly(&self, crumb: &mut Crumb, mut flight: Flight) -> f32 {
+    /// How far from its middle `crumb`, in `flight`, may meet something in this frame, m.
+    pub(super) fn meets_within(&self, crumb: &Crumb, flight: &Flight) -> f32 {
+        let dt = self.step.dt;
+        crumb.half.length() + (flight.velocity.length() + G * dt) * dt
+    }
+
+    /// Moves `crumb`, in `flight`, through this frame among the bits `lying` near it: the fastest it came down
+    /// on something, m/s, and none where nothing was struck.
+    pub(super) fn fly(&self, crumb: &mut Crumb, mut flight: Flight, lying: &[Lying]) -> f32 {
         let dt = self.step.dt;
         let steps = (dt / STEP_S).round().clamp(1.0, STEPS);
         let reach = crumb.half.length();
-        let way = (flight.velocity.length() + G * dt) * dt;
+        let within = self.meets_within(crumb, &flight);
         let mut about = Bounds::default();
-        about.grow(crumb.at, reach + way);
+        about.grow(crumb.at, within);
         let near: Vec<(usize, usize)> = (self.sites.iter().enumerate())
             .flat_map(|(s, site)| site.near(&about).map(move |c| (s, c)))
             .filter(|&(s, c)| !self.sites[s].gone(c))
-            .filter(|&(s, c)| self.sites[s].nearest(c, crumb.at).0 < reach + way)
+            .filter(|&(s, c)| self.sites[s].nearest(c, crumb.at).0 < within)
             .collect();
         let mut struck: f32 = 0.0;
         let mut left = dt;
@@ -148,7 +162,8 @@ impl Scene<'_> {
             let came = flight.velocity;
             flight.velocity.y -= G * h;
             let lies = self.lies(crumb, flight.velocity.length() * h);
-            let mut contacts = self.contacts(crumb, flight, (&near, lies));
+            let near: Near = (&near, lies, lying);
+            let mut contacts = self.contacts(crumb, flight, near);
             met = !contacts.is_empty();
             if !met {
                 (flight.calm_s, flight.touched_s) = (0.0, 0.0);
@@ -156,7 +171,7 @@ impl Scene<'_> {
                     velocity: came.midpoint(flight.velocity),
                     ..flight
                 };
-                let went = h * self.goes(crumb, &mean, h, (&near, lies));
+                let went = h * self.goes(crumb, &mean, h, near);
                 flight.velocity = came - Vec3::Y * G * went;
                 left -= went;
                 continue;
@@ -183,7 +198,7 @@ impl Scene<'_> {
                 return struck;
             }
             // Once what it stands in holds it up: it would sink by a step's fall first.
-            let went = h * self.goes(crumb, &flight, h, (&near, lies));
+            let went = h * self.goes(crumb, &flight, h, near);
             left -= went;
             flight.touched_s += went;
             flight.calm_s += if calm { went } else { 0.0 };
@@ -205,23 +220,16 @@ impl Scene<'_> {
         (over < crumb.half.length() + 2.0 * way).then(|| slope(height, crumb.at.xz()))
     }
 
-    /// Moves `crumb` as `flight` does for `h` s, but no farther than to where a corner first stands
-    /// [`SLOP_M`] deep in one of the chunks `near` or in the ground, whose normal is `lies`: the share of
-    /// `h` it went.
-    fn goes(
-        &self,
-        crumb: &mut Crumb,
-        flight: &Flight,
-        h: f32,
-        (near, lies): (&[(usize, usize)], Option<Vec3>),
-    ) -> f32 {
+    /// Moves `crumb` as `flight` does for `h` s, but no farther than to where it first stands [`SLOP_M`] deep in
+    /// something near: the share of `h` it went.
+    fn goes(&self, crumb: &mut Crumb, flight: &Flight, h: f32, (near, lies, lying): Near) -> f32 {
         let after = |share: f32| {
             let turned = Quat::from_scaled_axis(flight.spin * h * share) * crumb.turn;
             (crumb.at + flight.velocity * h * share, turned.normalize())
         };
         let (at, turn) = after(1.0);
         let mut share: f32 = 1.0;
-        if near.is_empty() && lies.is_none() {
+        if near.is_empty() && lies.is_none() && lying.is_empty() {
             (crumb.at, crumb.turn) = (at, turn);
             return share;
         }
@@ -241,18 +249,27 @@ impl Scene<'_> {
                 share = share.min(meets.unwrap_or(1.0));
             }
         }
+        for bit in lying {
+            let clear = |share: f32| bit.deep(crumb, after(share)) <= SLOP_M;
+            if clear(share) || !clear(0.0) {
+                continue;
+            }
+            let mut before = 0.0;
+            for _ in 0..HALVES {
+                let half = f32::midpoint(before, share);
+                if clear(half) {
+                    before = half;
+                } else {
+                    share = half;
+                }
+            }
+        }
         (crumb.at, crumb.turn) = after(share);
         share
     }
 
-    /// Where `crumb` stands in one of the chunks `near`, or in the ground, whose normal is `lies` where it
-    /// is as near.
-    fn contacts(
-        &self,
-        crumb: &Crumb,
-        flight: Flight,
-        (near, lies): (&[(usize, usize)], Option<Vec3>),
-    ) -> Vec<Contact> {
+    /// Where `crumb` stands in something near.
+    fn contacts(&self, crumb: &Crumb, flight: Flight, (near, lies, lying): Near) -> Vec<Contact> {
         let reach = crumb.half.length();
         let corners = corners(crumb.half, crumb.turn);
         let mut contacts = Vec::new();
@@ -290,6 +307,14 @@ impl Scene<'_> {
                 if (-INSIDE_M..0.0).contains(&gap) {
                     meet(from, normal, -gap, Some((s, c)));
                 }
+            }
+        }
+        for bit in lying {
+            let Some((out, patch)) = bit.stands(crumb) else {
+                continue;
+            };
+            for (corner, deep) in patch {
+                meet(corner - crumb.at, out, deep, bit.on);
             }
         }
         contacts
@@ -394,7 +419,7 @@ mod tests {
             crumb.place = Place::Air(Flight::of(velocity, spin));
             let (mut struck, mut frames) = (0.0_f32, 0);
             while let Place::Air(flight) = crumb.place {
-                struck = struck.max(scene.fly(&mut crumb, flight));
+                struck = struck.max(scene.fly(&mut crumb, flight, &[]));
                 frames += 1;
                 // An absurd end: a brick let go from a table lies still long before this.
                 assert!(frames < 60 * 8, "throw {k} still moves at {}", crumb.at);
@@ -446,7 +471,7 @@ mod tests {
                     let spin = Vec3::new(any(), any(), any());
                     crumb.place = Place::Air(Flight::of(Vec3::X * 2.0, spin));
                     while let Place::Air(flight) = crumb.place {
-                        scene.fly(&mut crumb, flight);
+                        scene.fly(&mut crumb, flight, &[]);
                     }
                     assert!(
                         matches!(crumb.place, Place::Ground(_)),

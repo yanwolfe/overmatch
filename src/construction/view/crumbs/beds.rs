@@ -11,6 +11,7 @@ use super::draw::Records;
 use super::fine::Floor;
 use super::flight::Flight;
 use super::matter::Budget;
+use super::stack::Lying;
 use super::{Crumb, Laid, Part, Place};
 use crate::fill::NODE;
 
@@ -201,6 +202,32 @@ impl Crumbs {
         }
     }
 
+    /// The bits `beds` carry that others lie on, as far as they reach `within` m of `at`.
+    pub(super) fn lying(
+        &self,
+        beds: impl Iterator<Item = Bed>,
+        (at, within): (Vec3, f32),
+    ) -> impl Iterator<Item = (usize, Lying)> {
+        beds.flat_map(move |bed| self.beds.get(&bed).into_iter().flatten())
+            .map(move |&i| (i, &self.all[i]))
+            .filter(move |(_, crumb)| crumb.at.distance(at) < within + crumb.half.length())
+            .filter_map(|(i, crumb)| Some((i, Lying::of(crumb)?)))
+    }
+
+    /// Lets go of what `beds` carry that lay over one gone from `at`, which reached so far from there, m: it
+    /// comes to rest again where it is held.
+    pub(super) fn let_fall(&mut self, beds: impl Iterator<Item = Bed>, (at, reach): (Vec3, f32)) {
+        let over: Vec<usize> = (self.lying(beds, (at, reach)))
+            .map(|(i, _)| i)
+            .filter(|&i| self.all[i].at.y > at.y)
+            .collect();
+        for i in over {
+            self.unfile(i);
+            self.all[i].place = Place::falling(Vec3::ZERO);
+            self.file(i);
+        }
+    }
+
     /// Crumb `i` is drawn differently than it was.
     pub(super) fn redraw(&mut self, i: usize) {
         if let Some(record) = self.all[i].record {
@@ -370,7 +397,7 @@ impl Crumbs {
     }
 
     /// Lets crumb `i`, at rest, sink into what it lies on.
-    fn melt(&mut self, i: usize) {
+    pub(super) fn melt(&mut self, i: usize) {
         self.unfile(i);
         let crumb = &mut self.all[i];
         crumb.place = Place::Melting(crumb.at.y - crumb.tall());
