@@ -210,8 +210,10 @@ fn a_face_whose_back_holds_keeps_a_pit_of_what_was_crushed() {
 }
 
 /// A PIT TAKES WHAT WAS CRUSHED, WHATEVER PITS IT LIES OVER: a wide one over a narrow deep one, an even one on the
-/// bare face and one again in the same place. What a wall still holds relies on it, struck again and again. Mutant:
-/// the floor as far under the mean of where the pushes landed, which took half as much again of the first.
+/// bare face and one again in the same place; and it is told of all that was crushed where it is, for what lies
+/// under its floor wears the wall. What a wall still holds relies on it, struck again and again. Mutants: the floor
+/// as far under the mean of where all pushes landed, which took half as much again of the first; what was crushed
+/// under it taken a second time in it.
 /// Fixture: 2.5 l crushed evenly over a disc 20 cm in radius.
 #[test]
 fn a_pit_over_another_takes_what_was_crushed() {
@@ -255,13 +257,18 @@ fn a_pit_over_another_takes_what_was_crushed() {
             bored: 0.0,
             hits: hits.collect(),
         };
+        let landed: Vec<Vec3> = face.hits.iter().map(|hit| hit.at).collect();
         let pit = pitted(face, Vec3::ZERO).expect("it is deep enough for one");
-        let (_, took) = (pit.cut.solid().takes(&block, &old)).expect("it takes some");
-        assert!(
-            (took / pit.crushed - 1.0).abs() < 0.05,
-            "{took} m³ of {} m³ over a pit {wide} m wide and {under} m deep",
-            pit.crushed
-        );
+        let solid = pit.cut.solid();
+        let inside = landed.iter().filter(|&&at| solid.holds(at)).count();
+        let inside = crushed * inside as f32 / PUSHES as f32;
+        let (_, took) = solid.takes(&block, &old).expect("it takes some");
+        for (what, m3) in [("taken", took), ("told", pit.crushed)] {
+            assert!(
+                (m3 / inside - 1.0).abs() < 0.05,
+                "{m3} m³ {what} of {inside} m³ over a pit {wide} m wide and {under} m deep"
+            );
+        }
     }
 }
 
