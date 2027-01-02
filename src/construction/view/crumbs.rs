@@ -2019,7 +2019,7 @@ mod tests {
     /// WHAT COMES OFF A CRUSHED CHUNK LIES STILL WITHIN SECONDS, ON THE GROUND, AND ITS BRICKS WITH IT:
     /// pieces that hang, sink or go on trembling show that they are no masonry. Mutants: the bricks of a
     /// clump left where it broke off; one at rest woken by how deep it lay from the start; a bit that never
-    /// comes to rest.
+    /// comes to rest; a clump at rest drawn anew for ever, which wakes what lies on it.
     #[test]
     fn what_comes_off_a_crushed_chunk_lies_still_on_the_ground() {
         let kind = shipped_house();

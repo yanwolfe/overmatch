@@ -417,11 +417,13 @@ mod tests {
     fn two_edges_meet_where_they_cross() {
         use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
         let matter = matter::matter("Brick").expect("the shipped brick sheds rubble");
-        // Fixture: one brick on its long edge along x, another along z over it, a little aside.
+        // Fixture: one brick on its long edge along x, another along z over it, a little aside. They are wider than
+        // high, so that edge is not over the middle.
         let on_edge = Quat::from_rotation_x(FRAC_PI_4);
         let mut lying = Crumb::fixture(matter, Vec3::ZERO, Place::Ground(0.0));
         lying.turn = on_edge;
         let high = (lying.half.y + lying.half.z) / 2.0_f32.sqrt();
+        let skew = (lying.half.z - lying.half.y) / 2.0_f32.sqrt();
         let aside = Vec3::new(0.3 * lying.half.x, 0.0, 0.3 * lying.half.x);
         let over = |up: f32| {
             let at = aside + Vec3::Y * (2.0 * high + up);
@@ -438,7 +440,7 @@ mod tests {
             panic!("{corners:?}")
         };
         assert!((deep - 0.003).abs() < 1e-5, "{deep}");
-        let crosses = Vec3::new(aside.x, high - 0.0015, 0.0);
+        let crosses = Vec3::new(aside.x + skew, high - 0.0015, -skew);
         assert!(at.abs_diff_eq(crosses, 1e-5), "{at}, not {crosses}");
     }
 

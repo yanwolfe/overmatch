@@ -354,12 +354,19 @@ impl Scene<'_> {
                 }
             }
         }
+        let late = self.is_late(&flight);
         for other in others {
-            let late = self.is_late(&flight) && other.on.goes().is_none();
-            let way = if late { Way::Up } else { Way::Shortest };
-            let Some((out, patch)) = other.stands(crumb, way) else {
+            let Some(mut stands) = other.stands(crumb, Way::Shortest) else {
                 continue;
             };
+            if late && other.on.goes().is_none() && stands.1.iter().any(|&(_, deep)| deep > RESTS_M)
+            {
+                let Some(up) = other.stands(crumb, Way::Up) else {
+                    continue;
+                };
+                stands = up;
+            }
+            let (out, patch) = stands;
             let yields = Some(other.yields(crumb, out));
             for (corner, deep) in patch {
                 meet(corner - crumb.at, out, deep, other.on, yields);

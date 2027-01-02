@@ -89,6 +89,9 @@ const STUCK_S: f32 = 2.0;
 /// Resolution: a body is drawn as if pulled along on a thread this long, m: what works to and fro by less
 /// is not seen.
 const THREAD_M: f32 = 0.007;
+/// Resolution: and pulled until this share of it is left, a kilometre from the middle of the map too: were it all,
+/// rounding would draw one at rest anew in every frame, and wake what lies on it.
+const PULLED: f32 = 0.9;
 /// Resolution: how near something is looked for about a body, past what both reach, m: farther than either
 /// goes in the steps of a frame.
 const NEAR_M: f32 = 0.15;
@@ -1076,7 +1079,7 @@ impl Body {
             rotation: self.before.rotation.slerp(self.pose.rotation, share),
             translation: self.before.translation.lerp(self.pose.translation, share),
         };
-        let pulled = |far: f32| (1.0 - THREAD_M / far).max(0.0);
+        let pulled = |far: f32| 1.0 - PULLED * THREAD_M / far;
         let far = self.drawn.translation.distance(to.translation);
         let round = turning(self.drawn.rotation, to.rotation).length() * self.solid.reach;
         self.redrawn = far > THREAD_M || round > THREAD_M;
